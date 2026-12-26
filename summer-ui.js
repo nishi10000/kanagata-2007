@@ -3,30 +3,12 @@ let s,en=location.search.includes('en'),tab='work',memory=false,block=0
 try{s=JSON.parse(localStorage.getItem(key))}catch{memory=true}
 const t=x=>x.includes('|')?x.split('|')[+en]:x
 const B=(a,l,extra='',c='',disabled=false)=>`<button data-a="${a}" class="${c}" ${disabled?'disabled':''}>${t(l)}${extra?'<span>'+extra+'</span>':''}</button>`
-const labels=['品質|Quality','予算|Budget','進捗|Work','余力|Energy']
-function dif(d){return d.map((n,i)=>n?`<b class="${n>0?'plus':'minus'}">${'QC▶H'[i]}${n>0?'+':''}${n}</b>`:'').filter(Boolean).join(' ')}
+const labels=['品質|Quality','予算|Budget','進捗|Work','体力|Energy']
+function dif(d){return d.map((n,i)=>n?`<b class="${n>0?'plus':'minus'}">${t(['品質|Q','予算|Cost','進捗|Work','体力|HP'][i])}${n>0?'+':''}${n}</b>`:'').filter(Boolean).join(' ')}
 const save=()=>{try{localStorage.setItem(key,JSON.stringify(s))}catch{memory=true}}
 const row=r=>`<div class="last">${t(r.txt)} <div>${dif(r.d)}</div></div>`
-const rule='週の目標まで ▶ を進めよう。金曜に不足すると品質−3、予算−4。夏の目標は品質60以上、予算20以上、遅れ3週以内。|Fill ▶ by Friday or lose 3 quality and 4 budget. Finish with quality ≥60, budget ≥20 and at most 3 late weeks.'
-const how='黄ボタンは今週の仕事。3経験で1レベル、最大3。上達すると疲れにくくなる。週の最初の技能を育てると木曜の確認でヒントが出る。|Gold jobs advance this week’s work. Every 3 XP earns a level up to 3, reducing fatigue. Train the first skill for a Thursday hint.'
-function hud(w){
- let goal=target({turn:w*10+1}),n=s.turn-w*10
- return `<div class="pad"><div class="row"><h2>${w+1}/12　${t(weeks[w][0])}</h2><b>${s.turn}/120</b></div><div class="stats">${labels.map((l,i)=>`<div>${t(l)}<br><strong>${'QC▶H'[i]} ${s.v[i]}${i===2?'/'+goal:''}</strong><b><i style="width:${Math.min(100,Math.max(0,s.v[i]*(i===2?100/goal:1)))}%"></i></b></div>`).join('')}</div></div>`
-}
-function jobs(w){
- let ids=weeks[w].slice(1,4)
- let day=(en?['Mon','Tue','Wed','Thu','Fri']:[...'月火水木金'].map(x=>x+'曜'))[Math.floor(s.turn%10/2)]
- let html=`<div class="banner"><div class="row"><b>${day}　${s.turn%2?'PM':'AM'}</b><span>${t('残業|OT')} ${s.ot}h　${t('記録|Logs')} ${s.records}</span></div>${t(weeks[w][4])}</div>`
- if(s.log.length)html+=row(s.log.at(-1))
- else html+='<div class="last">'+t(rule)+'</div>'
- html+='<nav>'+['現場|Work','交流|Meet','技能|Skills','手帳|Book'].map((x,i)=>B(['work','meet','skills','book'][i],x,'',tab===['work','meet','skills','book'][i]?'on':'')).join('')+'</nav>'
- const job=i=>B(i,tab==='skills'?skills[i]:work[i],`Lv.${level(s,i)} ${level(s,i)<3?s.xp[i]%3+'/3':'★'}<br>`+dif(workDelta(s,i)),ids.includes(i)?'gold':'',s.v[3]<8)
- if(tab==='work')html+='<div class="grid">'+ids.map(job).join('')+B(14,'休憩する|Rest',dif([0,0,0,25]))+'</div>'+B(19,'残業する ＋2h|Stay late +2h',dif([3,0,3,-15]),'',s.v[3]<16)
- if(tab==='skills')html+=t(how)+'<div class="grid">'+skills.map((_,i)=>job(i)).join('')+'</div>'
- if(tab==='meet')html+=t('半日を一緒に過ごす。4回目まで個別の会話と経験＋1。|Spend half a day together. Story and +1 XP on the first four visits.')+'<div class="grid">'+friends.map((f,i)=>B(15+i,f,'♥ '+s.bond[i]+' · '+t(skills[[4,11,13,6][i]])+'<br>'+dif([[3,0,0,3],[0,2,1,0],[0,0,0,14],[4,0,0,2]][i]))).join('')+'</div>'
- if(tab==='book')html+=account()+'<div class="sheet">'+s.log.slice().reverse().map(r=>'<b>#'+r.turn+'</b>'+row(r)).join('')+'</div>'+B('reset','最初からやり直す|Restart summer')
- return html+'<details><summary>'+t('遊び方・目標|How to play')+'</summary>'+t(rule)+'<hr>'+t(how)+'<hr>'+t('記録3件で実工数を見積もりに反映できる。外注管理や係長との交流で移管に備えよう。新工程ごとに未確認分で品質−8、材料費で予算−4。週末は余力＋12、進捗の余りは最大2持越し。自動保存。|Keep 3 logs to prove hours. Supplier skills and the chief help a die move. New work costs 8 quality and 4 budget. Weekends restore 12 energy and carry up to 2 spare progress. Autosave.')+'</details>'
-}
+const rule='毎週の進捗目標を達成しよう。金曜に不足すると品質−3、予算−4。夏の目標は品質60以上、予算20以上、遅れ3週以内。|Meet your progress target by Friday or lose 3 quality and 4 budget. Finish with quality ≥60, budget ≥20 and at most 3 late weeks.'
+const how='今週の作業は「仕事」から。3経験で1レベル、最大3。上達すると疲れにくくなる。週の最初の技能を育てると木曜の確認でヒントが出る。|Work commands advance this week’s work. Every 3 XP earns a level up to 3, reducing fatigue. Train the first skill for a Thursday hint.'
 function account(){return `<div class="paper">${t('遅れ|Late weeks')} ${s.late}　${t('確認|Checks')} ${s.score}/12<br>${t('自分の残業|My overtime')} ${s.ot}h<br>${t('現地に残った作業|Work left on site')} ${s.site}h<br>${t('記録|Records')} ${s.records}　${t('既読結末|Endings')} ${s.seen.length}/8</div>`}
 function ending(){
  let f=s.flags
@@ -58,7 +40,6 @@ function render(){
  if(p==='event'||p==='reply')html+='<div class="smallart">'+scene(episodes[stage(s)].who,true,p==='reply'?1:0)+'</div>'
  html+='<div class="pad">'
  if(p==='work'){
- if(tab==='work')html+='<div class="line '+(w>=4?'separate':'')+'" aria-hidden="true"><div class="dies"><i></i><i></i><i></i><div class="feed"></div></div><b>'+(w<4?'A · PRG':'B · TRF')+'</b></div>'
  html+=jobs(w)
  }
  if(p==='event'){
@@ -78,7 +59,7 @@ function render(){
  html+='</div>'
  }
  }
- $('section').innerHTML=html
+ $('section').className=s?.phase||'intro';$('section').innerHTML=html
 }
 document.addEventListener('click',e=>{
  let b=e.target.closest('button')
@@ -86,8 +67,10 @@ document.addEventListener('click',e=>{
  let a=b.id||b.dataset.a
  if(a==='home'||a==='back'){location.href='index.html'+(en?'?en':'?ja');return}
  if(a==='lang'){en=!en;history.replaceState(null,'','summer.html'+(en?'?en':''));render();return}
- if(performance.now()<block)return
- if(['work','skills','meet','book'].includes(a))tab=a
+ if(performance.now()<block&&!menuIds.includes(a))return
+ if(menuIds.includes(a))tab=a
+ else if(a==='prev'||a==='more')skillPage=(skillPage+(a==='more'?1:4))%5
+ else if(a==='goal')showGoal=!showGoal
  else{
  if(a==='reset'&&s.phase!=='end'&&!confirm(t('今の夏の進行を消しますか？|Erase this run?')))return
  if(a==='begin'||a==='reset')s=fresh(s)
@@ -95,8 +78,8 @@ document.addEventListener('click',e=>{
  else if(a[0]==='e')resolve(s,+a[1])
  else if(a[0]==='c')check(s,+a[1])
  else action(s,+a)
- tab='work';save()
- block=performance.now()+(s.phase==='work'?130:330)
+ tab='work';showGoal=false;save()
+ block=performance.now()+(s.phase==='work'?210:350)
  }
  render();window.scrollTo(0,0)
 })
