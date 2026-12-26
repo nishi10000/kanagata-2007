@@ -1,6 +1,8 @@
 let s,en=false,page='title',memory=false,lock=0
 const $=q=>document.querySelector(q),key='kanagata-2007-v2'
 try{let data=JSON.parse(localStorage.getItem(key));if(data?.s?.version===2)s=data.s;en=!!data?.en;localStorage.setItem(key,JSON.stringify({s,en}))}catch{memory=true}
+if(location.search.includes('en'))en=true
+else if(location.search.includes('ja'))en=false
 const t=str=>str.split('|')[+en],btn=(act,str,cls='',disabled=false)=>`<button data-act="${act}" class="${cls}" ${disabled?'disabled':''}>${t(str)}</button>`
 function save(){try{localStorage.setItem(key,JSON.stringify({s,en}))}catch{memory=true}}
 const week=()=>en?['Mon','Tue','Wed','Thu','Fri']:[...'月火水木金'].map(x=>x+'曜')
@@ -13,7 +15,7 @@ let html='',active=s&&s.stage!=='end',labels=en?['Quality','Budget','Time','Ener
 const section=$('section')
 section.className=''
 if(page==='title'){
-html=`<div class="cover"><h1>${t('金型青春録|Mold Shop Summer')}</h1><div class="sub">${t('2007年、工場の夏|Summer of 2007')}</div></div>${scene()}<div class="pad"><div class="quote">${t('「納期は守りました」<br>「で、お前は何時に帰ったの？」|“We shipped on time.”<br>“So when did you get home?”')}</div>${btn('start','出勤する　▶|Clock in　▶','gold')}<div class="row">${btn('resume','続きから|Continue','',!active)}${btn('book','手帳|Notebook')}</div><p class="fine">${t('全5日間 ・ 結末 4種 ・ フィクション|5 days · 4 endings · Fiction')}</p></div>`
+html=`<div class="cover"><h1>${t('金型青春録|Mold Shop Summer')}</h1><div class="sub">${t('2007年、工場の夏|Summer of 2007')}</div></div>${scene()}<div class="pad"><div class="quote">${t('「納期は守りました」<br>「で、お前は何時に帰ったの？」|“We shipped on time.”<br>“So when did you get home?”')}</div>${btn('summer','長編　ひと夏の工程表　▶|The Summer Schedule　▶','gold')}<p class="fine">${t('12週間・120手・8結末・自動保存|12 weeks · 120 turns · 8 endings · Autosave')}</p><hr>${btn('start','短編　5日間の出勤|Short story · Five days')}<div class="row">${btn('resume','続きから|Continue','',!active)}${btn('book','手帳|Notebook')}</div><p class="fine">${t('全5日間 ・ 結末 4種 ・ フィクション|5 days · 4 endings · Fiction')}</p></div>`
 }else if(page==='book'){
 html=`<div class="pad"><h2>${t('俺の手帳|My notebook')}</h2><div class="paper">${s?.book||s?.flags.skill?t(tip):t('コツはまだ書かれていない。|No tips yet.')}</div>${endings.map((e,i)=>'<div>'+(s?.seen.includes(i)?'✓ '+t(e):'□　？？？')+'</div>').join('')}${s?.stage==='end'?btn('resume','前回の週報|Last report'):''}${btn('home','戻る|Back')}</div>`
 }else if(s.stage==='end'){
@@ -47,6 +49,7 @@ section.innerHTML=html
 document.addEventListener('click',e=>{
  const b=e.target.closest('button');if(!b||b.disabled)return
  const a=b.id||b.dataset.act
+ if(a==='summer'){location.href='summer.html'+(en?'?en':'');return}
  if(a==='lang')en=!en
  else if(a==='home')page='title'
  else if(a==='book')page='book'
