@@ -8,6 +8,15 @@
   const ISO_HW = 28;
   const ISO_HH = 14;
 
+  function hexToRgba(hex, alpha = 255) {
+    if (!hex || hex[0] !== '#') return [0, 0, 0, alpha];
+    const v = parseInt(hex.slice(1), 16);
+    if (hex.length === 4) {
+      return [((v >> 8) & 0xf) * 17, ((v >> 4) & 0xf) * 17, (v & 0xf) * 17, alpha];
+    }
+    return [(v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff, alpha];
+  }
+
   function drawSprite(ctx, grid, pal, x, y, scale = 1, alpha = 1) {
     const h = grid.length, w = grid[0].length;
     const sx = Math.floor(x - (w * scale) / 2);
@@ -26,97 +35,53 @@
     ctx.globalAlpha = 1;
   }
 
-  // Exact 56x28 pixel isometric diamond with floor markings
+  // Exact zero-gap, zero-overlap 56x28 isometric diamond tiling.
+  // Lattice condition: u = dx + 2*dy, v = 2*dy - dx in [-28, 28) partitions the whole plane seamlessly.
   function drawPixelIsoDiamond(ctx, cx, cy, colA, colB, borderCol, floorId = 'normal') {
     const x0 = Math.floor(cx), y0 = Math.floor(cy);
-    for (let row = -13; row <= 13; row++) {
-      const absR = Math.abs(row);
-      const halfW = 27 - absR * 2;
-      for (let dx = -halfW; dx <= halfW; dx++) {
-        const edgeDist = halfW - Math.abs(dx);
-        let col = ((x0 + dx + y0 + row) & 7) === 0 ? colB : colA;
+    for (let dy = -14; dy <= 14; dy++) {
+      for (let dx = -28; dx <= 28; dx++) {
+        const u = dx + 2 * dy;
+        const v = 2 * dy - dx;
+        if (u < -28 || u >= 28 || v < -28 || v >= 28) continue;
+
+        const isEdge = (u === -28 || u === 27 || v === -28 || v === 27);
+        const edgeDist = Math.min(u + 28, 27 - u, v + 28, 27 - v);
+        let col = ((x0 + dx + y0 + dy) & 7) === 0 ? colB : colA;
+
         if (floorId === 'safety') {
-          if (edgeDist <= 2) col = '#eab308';
-          else if (edgeDist === 3) col = '#334155';
-          else if (Math.abs(row) <= 1 && Math.abs(dx) <= 6) col = '#f8fafc';
+          if (edgeDist <= 3) col = '#eab308';
+          else if (edgeDist === 4) col = '#334155';
+          else if (Math.abs(dy) <= 1 && Math.abs(dx) <= 7) col = '#f8fafc';
+          else if (isEdge) col = '#b45309';
         } else if (floorId === 'epoxy') {
-          if (edgeDist <= 1 && borderCol) col = borderCol;
-          else if ((dx + row * 2) === -6 || (dx + row * 2) === -5) col = '#b6edc0';
+          if (isEdge && borderCol) col = borderCol;
+          else if (u + v === -12 || u + v === -11) col = '#b6edc0';
         } else if (floorId === 'clean') {
-          if (edgeDist <= 1 && borderCol) col = borderCol;
-          else if (row === 0 || dx === 0) col = '#dbeefe';
-          else if ((Math.abs(dx) + Math.abs(row)) % 10 === 0) col = '#ffffff';
-        } else if (edgeDist <= 1 && borderCol) {
+          if (isEdge && borderCol) col = borderCol;
+          else if (u === 0 || v === 0) col = '#dbeefe';
+          else if (edgeDist === 12) col = '#e6f4ff';
+        } else if (isEdge && borderCol) {
           col = borderCol;
         }
         ctx.fillStyle = col;
-        ctx.fillRect(x0 + dx, y0 + row, 1, 1);
+        ctx.fillRect(x0 + dx, y0 + dy, 1, 1);
       }
     }
   }
 
-  /* ==================== PIXEL-CRISP 3D ISOMETRIC TOOLKIT ==================== */
-  function drawIsoLinePx(ctx, p0, p1, col) {
-    let x0 = Math.round(p0.x), y0 = Math.round(p0.y);
-    const x1 = Math.round(p1.x), y1 = Math.round(p1.y);
-    const dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
-    const dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
-    let err = dx + dy;
-    ctx.fillStyle = col;
-    for (let guard = 0; guard < 500; guard++) {
-      ctx.fillRect(x0, y0, 1, 1);
-      if (x0 === x1 && y0 === y1) break;
-      const e2 = 2 * err;
-      if (e2 >= dy) { err += dy; x0 += sx; }
-      if (e2 <= dx) { err += dx; y0 += sy; }
-    }
-  }
-
-  // Crisp anti-alias-free quad rasterizer using integer scanlines
-  function fillIsoQuadPx(ctx, p0, p1, p2, p3, col) {
-    const pts = [
-      { x: Math.round(p0.x), y: Math.round(p0.y) },
-      { x: Math.round(p1.x), y: Math.round(p1.y) },
-      { x: Math.round(p2.x), y: Math.round(p2.y) },
-      { x: Math.round(p3.x), y: Math.round(p3.y) }
-    ];
-    let minY = pts[0].y, maxY = pts[0].y;
-    for (let i = 1; i < 4; i++) {
-      if (pts[i].y < minY) minY = pts[i].y;
-      if (pts[i].y > maxY) maxY = pts[i].y;
-    }
-    ctx.fillStyle = col;
-    for (let y = minY; y <= maxY; y++) {
-      let lx = 1e9, rx = -1e9;
-      for (let i = 0; i < 4; i++) {
-        const a = pts[i], b = pts[(i + 1) % 4];
-        if (a.y === b.y) {
-          if (y === a.y) {
-            if (a.x < lx) lx = a.x;
-            if (a.x > rx) rx = a.x;
-            if (b.x < lx) lx = b.x;
-            if (b.x > rx) rx = b.x;
-          }
-          continue;
-        }
-        const ymin = Math.min(a.y, b.y), ymax = Math.max(a.y, b.y);
-        if (y >= ymin && y <= ymax) {
-          const t = (y - a.y) / (b.y - a.y);
-          const x = Math.round(a.x + (b.x - a.x) * t);
-          if (x < lx) lx = x;
-          if (x > rx) rx = x;
-        }
-      }
-      if (rx >= lx) ctx.fillRect(lx, y, rx - lx + 1, 1);
-    }
-  }
-
-  // Create axis-aware isometric projector.
-  // Model space is (u in [0, baseW], v in [0, baseH], z >= 0).
-  // When rot === 1, coordinates swap u <-> v so the machine occupies [0, baseH] x [0, baseW]
-  // while keeping all front faces oriented cleanly toward the camera.
-  function makeIsoContext(ctx, ox, oy, rot = 0) {
+  /* ==================== ANALYTICAL 3D Z-BUFFER ISOMETRIC RASTERIZER ==================== */
+  // Orthographic 2:1 projection:
+  //   px = ox + (a - b) * ISO_HW
+  //   py = oy + (a + b) * ISO_HH - z
+  // Exact view-depth along camera ray (da, db, dz) = (t, t, 28t):
+  //   depth = a + b + z / 28  (strictly larger = closer to camera)
+  function makeIsoZContext(w, h, ox, oy, rot = 0) {
+    const data = new Uint8ClampedArray(w * h * 4);
+    const depthBuf = new Float32Array(w * h);
+    depthBuf.fill(-1e9);
     const map = (u, v) => (rot === 1 ? [v, u] : [u, v]);
+
     const pt = (u, v, z = 0) => {
       const [mu, mv] = map(u, v);
       return {
@@ -124,7 +89,6 @@
         y: Math.round(oy + (mu + mv) * ISO_HH - z)
       };
     };
-    // Direct screen-aligned projection in already-rotated grid coordinates (a = screen-right axis, b = screen-left axis)
     const spt = (a, b, z = 0) => ({
       x: Math.round(ox + (a - b) * ISO_HW),
       y: Math.round(oy + (a + b) * ISO_HH - z)
@@ -138,651 +102,680 @@
       };
     };
 
-    function shadow(u0, v0, u1, v1, alpha = 0.24) {
+    function putPx(px, py, depth, rgba) {
+      if (px < 0 || px >= w || py < 0 || py >= h) return;
+      const idx = py * w + px;
+      if (depth >= depthBuf[idx]) {
+        depthBuf[idx] = depth;
+        const o = idx * 4;
+        data[o] = rgba[0];
+        data[o + 1] = rgba[1];
+        data[o + 2] = rgba[2];
+        data[o + 3] = rgba[3];
+      }
+    }
+
+    // Soft ground contact shadow (written at z = -0.2 so every box cleanly covers it)
+    function shadow(u0, v0, u1, v1, alpha = 0.22) {
       const { a0, a1, b0, b1 } = toAB(u0, v0, u1, v1);
-      ctx.save();
-      ctx.globalAlpha *= alpha;
-      fillIsoQuadPx(ctx, spt(a0, b0, 0), spt(a1, b0, 0), spt(a1, b1, 0), spt(a0, b1, 0), '#0f172a');
-      ctx.restore();
+      const c0 = spt(a0, b0, 0), c1 = spt(a1, b0, 0), c2 = spt(a1, b1, 0), c3 = spt(a0, b1, 0);
+      const minX = Math.max(0, Math.min(c0.x, c1.x, c2.x, c3.x) - 1);
+      const maxX = Math.min(w - 1, Math.max(c0.x, c1.x, c2.x, c3.x) + 1);
+      const minY = Math.max(0, Math.min(c0.y, c1.y, c2.y, c3.y) - 1);
+      const maxY = Math.min(h - 1, Math.max(c0.y, c1.y, c2.y, c3.y) + 1);
+      const saAlpha = Math.round(255 * alpha);
+      for (let py = minY; py <= maxY; py++) {
+        const sa = (py - oy) / ISO_HH;
+        for (let px = minX; px <= maxX; px++) {
+          const sb = (px - ox) / ISO_HW;
+          const a = (sa + sb) * 0.5;
+          const b = (sa - sb) * 0.5;
+          if (a >= a0 && a <= a1 && b >= b0 && b <= b1) {
+            const idx = py * w + px;
+            if (depthBuf[idx] < -1e8) {
+              depthBuf[idx] = -1000;
+              const o = idx * 4;
+              data[o] = 15; data[o + 1] = 23; data[o + 2] = 42; data[o + 3] = saAlpha;
+            }
+          }
+        }
+      }
+    }
+
+    function rasterTop(a0, b0, a1, b1, z, fillHex, edgeHex = null, hiHex = null, bias = 0) {
+      const fill = hexToRgba(fillHex);
+      const edge = edgeHex ? hexToRgba(edgeHex) : null;
+      const hi = hiHex ? hexToRgba(hiHex) : null;
+      const c0 = spt(a0, b0, z), c1 = spt(a1, b0, z), c2 = spt(a1, b1, z), c3 = spt(a0, b1, z);
+      const minX = Math.max(0, Math.min(c0.x, c1.x, c2.x, c3.x) - 1);
+      const maxX = Math.min(w - 1, Math.max(c0.x, c1.x, c2.x, c3.x) + 1);
+      const minY = Math.max(0, Math.min(c0.y, c1.y, c2.y, c3.y) - 1);
+      const maxY = Math.min(h - 1, Math.max(c0.y, c1.y, c2.y, c3.y) + 1);
+      const eAB = 1 / 34;
+      const eInner = 1 / 17;
+      for (let py = minY; py <= maxY; py++) {
+        const sa = (py - oy + z) / ISO_HH;
+        for (let px = minX; px <= maxX; px++) {
+          const sb = (px - ox) / ISO_HW;
+          const a = (sa + sb) * 0.5;
+          const b = (sa - sb) * 0.5;
+          if (a < a0 || a > a1 || b < b0 || b > b1) continue;
+          let col = fill;
+          if (edge && (a - a0 < eAB || a1 - a < eAB || b - b0 < eAB || b1 - b < eAB)) {
+            col = edge;
+          } else if (hi && (a1 - a < eInner || b1 - b < eInner)) {
+            col = hi;
+          }
+          putPx(px, py, a + b + z / 28 + bias, col);
+        }
+      }
+    }
+
+    function rasterLeft(a0, a1, b, z0, z1, fillHex, edgeHex = null, hiHex = null, bias = 0) {
+      const fill = hexToRgba(fillHex);
+      const edge = edgeHex ? hexToRgba(edgeHex) : null;
+      const hi = hiHex ? hexToRgba(hiHex) : null;
+      const c0 = spt(a0, b, z1), c1 = spt(a1, b, z1), c2 = spt(a1, b, z0), c3 = spt(a0, b, z0);
+      const minX = Math.max(0, Math.min(c0.x, c1.x, c2.x, c3.x) - 1);
+      const maxX = Math.min(w - 1, Math.max(c0.x, c1.x, c2.x, c3.x) + 1);
+      const minY = Math.max(0, Math.min(c0.y, c1.y, c2.y, c3.y) - 1);
+      const maxY = Math.min(h - 1, Math.max(c0.y, c1.y, c2.y, c3.y) + 1);
+      const eA = 1 / 28;
+      for (let px = minX; px <= maxX; px++) {
+        const a = b + (px - ox) / ISO_HW;
+        if (a < a0 || a > a1) continue;
+        const onAEdge = (a - a0 < eA || a1 - a < eA);
+        const onAHi = (a1 - a < eA * 2 && a1 - a >= eA);
+        for (let py = minY; py <= maxY; py++) {
+          const z = (a + b) * ISO_HH - (py - oy);
+          if (z < z0 || z > z1) continue;
+          let col = fill;
+          if (edge && (onAEdge || z - z0 < 1.05 || z1 - z < 1.05)) col = edge;
+          else if (hi && onAHi) col = hi;
+          putPx(px, py, a + b + z / 28 + bias, col);
+        }
+      }
+    }
+
+    function rasterRight(b0, b1, a, z0, z1, fillHex, edgeHex = null, hiHex = null, bias = 0) {
+      const fill = hexToRgba(fillHex);
+      const edge = edgeHex ? hexToRgba(edgeHex) : null;
+      const hi = hiHex ? hexToRgba(hiHex) : null;
+      const c0 = spt(a, b0, z1), c1 = spt(a, b1, z1), c2 = spt(a, b1, z0), c3 = spt(a, b0, z0);
+      const minX = Math.max(0, Math.min(c0.x, c1.x, c2.x, c3.x) - 1);
+      const maxX = Math.min(w - 1, Math.max(c0.x, c1.x, c2.x, c3.x) + 1);
+      const minY = Math.max(0, Math.min(c0.y, c1.y, c2.y, c3.y) - 1);
+      const maxY = Math.min(h - 1, Math.max(c0.y, c1.y, c2.y, c3.y) + 1);
+      const eB = 1 / 28;
+      for (let px = minX; px <= maxX; px++) {
+        const b = a - (px - ox) / ISO_HW;
+        if (b < b0 || b > b1) continue;
+        const onBEdge = (b - b0 < eB || b1 - b < eB);
+        for (let py = minY; py <= maxY; py++) {
+          const z = (a + b) * ISO_HH - (py - oy);
+          if (z < z0 || z > z1) continue;
+          let col = fill;
+          if (edge && (onBEdge || z - z0 < 1.05 || z1 - z < 1.05)) col = edge;
+          else if (hi && (b1 - b < eB * 2 && b1 - b >= eB)) col = hi;
+          putPx(px, py, a + b + z / 28 + bias, col);
+        }
+      }
+    }
+
+    function abBox(a0, b0, a1, b1, z0, z1, pal) {
+      if (pal.left) rasterLeft(a0, a1, b1, z0, z1, pal.left, pal.edge || null, pal.hi || null, 0);
+      if (pal.right) rasterRight(b0, b1, a1, z0, z1, pal.right, pal.edge || null, null, 0);
+      if (pal.top) rasterTop(a0, b0, a1, b1, z1, pal.top, pal.edge || null, pal.hi || null, 0);
     }
 
     function box(u0, v0, u1, v1, z0, z1, pal) {
       const { a0, a1, b0, b1 } = toAB(u0, v0, u1, v1);
-      const p00t = spt(a0, b0, z1), p10t = spt(a1, b0, z1), p11t = spt(a1, b1, z1), p01t = spt(a0, b1, z1);
-      const p10b = spt(a1, b0, z0), p11b = spt(a1, b1, z0), p01b = spt(a0, b1, z0);
-
-      // Left front face (b = b1)
-      if (pal.left) fillIsoQuadPx(ctx, p01t, p11t, p11b, p01b, pal.left);
-      // Right front face (a = a1)
-      if (pal.right) fillIsoQuadPx(ctx, p10t, p11t, p11b, p10b, pal.right);
-      // Top face (z = z1)
-      if (pal.top) fillIsoQuadPx(ctx, p00t, p10t, p11t, p01t, pal.top);
-
-      if (pal.hi) {
-        drawIsoLinePx(ctx, p01t, p11t, pal.hi);
-        drawIsoLinePx(ctx, p10t, p11t, pal.hi);
-        drawIsoLinePx(ctx, p11t, p11b, pal.hi);
-      }
-      if (pal.edge) {
-        drawIsoLinePx(ctx, p00t, p10t, pal.edge);
-        drawIsoLinePx(ctx, p10t, p11t, pal.edge);
-        drawIsoLinePx(ctx, p11t, p01t, pal.edge);
-        drawIsoLinePx(ctx, p01t, p00t, pal.edge);
-        drawIsoLinePx(ctx, p01t, p01b, pal.edge);
-        drawIsoLinePx(ctx, p11t, p11b, pal.edge);
-        drawIsoLinePx(ctx, p10t, p10b, pal.edge);
-        drawIsoLinePx(ctx, p01b, p11b, pal.edge);
-        drawIsoLinePx(ctx, p11b, p10b, pal.edge);
-      }
-    }
-
-    // Raw box in rotated screen-aligned coordinates (a, b)
-    function abBox(a0, b0, a1, b1, z0, z1, pal) {
-      const p00t = spt(a0, b0, z1), p10t = spt(a1, b0, z1), p11t = spt(a1, b1, z1), p01t = spt(a0, b1, z1);
-      const p10b = spt(a1, b0, z0), p11b = spt(a1, b1, z0), p01b = spt(a0, b1, z0);
-      if (pal.left) fillIsoQuadPx(ctx, p01t, p11t, p11b, p01b, pal.left);
-      if (pal.right) fillIsoQuadPx(ctx, p10t, p11t, p11b, p10b, pal.right);
-      if (pal.top) fillIsoQuadPx(ctx, p00t, p10t, p11t, p01t, pal.top);
-      if (pal.hi) {
-        drawIsoLinePx(ctx, p01t, p11t, pal.hi);
-        drawIsoLinePx(ctx, p10t, p11t, pal.hi);
-        drawIsoLinePx(ctx, p11t, p11b, pal.hi);
-      }
-      if (pal.edge) {
-        drawIsoLinePx(ctx, p00t, p10t, pal.edge);
-        drawIsoLinePx(ctx, p10t, p11t, pal.edge);
-        drawIsoLinePx(ctx, p11t, p01t, pal.edge);
-        drawIsoLinePx(ctx, p01t, p00t, pal.edge);
-        drawIsoLinePx(ctx, p01t, p01b, pal.edge);
-        drawIsoLinePx(ctx, p11t, p11b, pal.edge);
-        drawIsoLinePx(ctx, p10t, p10b, pal.edge);
-        drawIsoLinePx(ctx, p01b, p11b, pal.edge);
-        drawIsoLinePx(ctx, p11b, p10b, pal.edge);
-      }
-    }
-
-    // Draw hazard stripe on front-left edge (b = b1) or front-right edge (a = a1)
-    function hazardLeft(a0, a1, b, z0, z1, steps = 6) {
-      for (let i = 0; i < steps; i++) {
-        const s0 = a0 + (a1 - a0) * (i / steps);
-        const s1 = a0 + (a1 - a0) * ((i + 1) / steps);
-        fillIsoQuadPx(ctx, spt(s0, b, z1), spt(s1, b, z1), spt(s1, b, z0), spt(s0, b, z0), i % 2 === 0 ? '#facc15' : '#1e293b');
-      }
-    }
-    function hazardRight(b0, b1, a, z0, z1, steps = 6) {
-      for (let i = 0; i < steps; i++) {
-        const s0 = b0 + (b1 - b0) * (i / steps);
-        const s1 = b0 + (b1 - b0) * ((i + 1) / steps);
-        fillIsoQuadPx(ctx, spt(a, s0, z1), spt(a, s1, z1), spt(a, s1, z0), spt(a, s0, z0), i % 2 === 0 ? '#eab308' : '#0f172a');
-      }
+      abBox(a0, b0, a1, b1, z0, z1, pal);
     }
 
     function faceLeft(a0, a1, b, z0, z1, fill, edge = null) {
-      const p0 = spt(a0, b, z1), p1 = spt(a1, b, z1), p2 = spt(a1, b, z0), p3 = spt(a0, b, z0);
-      fillIsoQuadPx(ctx, p0, p1, p2, p3, fill);
-      if (edge) {
-        drawIsoLinePx(ctx, p0, p1, edge); drawIsoLinePx(ctx, p1, p2, edge);
-        drawIsoLinePx(ctx, p2, p3, edge); drawIsoLinePx(ctx, p3, p0, edge);
-      }
+      rasterLeft(a0, a1, b, z0, z1, fill, edge, null, 0.04);
     }
     function faceRight(b0, b1, a, z0, z1, fill, edge = null) {
-      const p0 = spt(a, b0, z1), p1 = spt(a, b1, z1), p2 = spt(a, b1, z0), p3 = spt(a, b0, z0);
-      fillIsoQuadPx(ctx, p0, p1, p2, p3, fill);
-      if (edge) {
-        drawIsoLinePx(ctx, p0, p1, edge); drawIsoLinePx(ctx, p1, p2, edge);
-        drawIsoLinePx(ctx, p2, p3, edge); drawIsoLinePx(ctx, p3, p0, edge);
-      }
+      rasterRight(b0, b1, a, z0, z1, fill, edge, null, 0.04);
     }
     function topQuad(a0, b0, a1, b1, z, fill, edge = null) {
-      const p0 = spt(a0, b0, z), p1 = spt(a1, b0, z), p2 = spt(a1, b1, z), p3 = spt(a0, b1, z);
-      fillIsoQuadPx(ctx, p0, p1, p2, p3, fill);
-      if (edge) {
-        drawIsoLinePx(ctx, p0, p1, edge); drawIsoLinePx(ctx, p1, p2, edge);
-        drawIsoLinePx(ctx, p2, p3, edge); drawIsoLinePx(ctx, p3, p0, edge);
+      rasterTop(a0, b0, a1, b1, z, fill, edge, null, 0.04);
+    }
+
+    function hazardLeft(a0, a1, b, z0, z1, steps = 8) {
+      for (let i = 0; i < steps; i++) {
+        const s0 = a0 + (a1 - a0) * (i / steps);
+        const s1 = a0 + (a1 - a0) * ((i + 1) / steps);
+        rasterLeft(s0, s1, b, z0, z1, i % 2 === 0 ? '#facc15' : '#1e293b', null, null, 0.04);
+      }
+    }
+    function hazardRight(b0, b1, a, z0, z1, steps = 8) {
+      for (let i = 0; i < steps; i++) {
+        const s0 = b0 + (b1 - b0) * (i / steps);
+        const s1 = b0 + (b1 - b0) * ((i + 1) / steps);
+        rasterRight(s0, s1, a, z0, z1, i % 2 === 0 ? '#eab308' : '#0f172a', null, null, 0.04);
       }
     }
 
-    function signalTower(u, v, z, lit = 'green') {
-      const p = pt(u, v, z);
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(p.x - 1, p.y - 3, 2, 4);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(p.x - 2, p.y - 11, 4, 9);
-      ctx.fillStyle = lit === 'red' ? '#ef4444' : '#7f1d1d';
-      ctx.fillRect(p.x - 1, p.y - 10, 2, 2);
-      ctx.fillStyle = lit === 'yellow' ? '#fde047' : '#713f12';
-      ctx.fillRect(p.x - 1, p.y - 7, 2, 2);
-      ctx.fillStyle = lit === 'green' ? '#4ade80' : '#14532d';
-      ctx.fillRect(p.x - 1, p.y - 4, 2, 2);
-      return { x: p.x, y: p.y - 10 };
+    // Flush Z-buffer to canvas context and return signal tower painter
+    function flushTo(ctx) {
+      if (typeof ImageData !== 'undefined') {
+        const img = new ImageData(data, w, h);
+        ctx.putImageData(img, 0, 0);
+      }
     }
 
-    return { pt, spt, toAB, shadow, box, abBox, hazardLeft, hazardRight, faceLeft, faceRight, topQuad, signalTower, map };
+    function signalTowerPos(u, v, z, lit = 'green') {
+      const p = pt(u, v, z);
+      return { x: p.x, y: p.y, lit };
+    }
+
+    return { pt, spt, toAB, shadow, box, abBox, hazardLeft, hazardRight, faceLeft, faceRight, topQuad, flushTo, signalTowerPos };
   }
 
-  /* ==================== PALETTES (4-stage metallic industrial tones) ==================== */
+  function paintSignalTower(ctx, info) {
+    if (!info || !info.isTower) return { x: info?.x || 0, y: info?.y || 0 };
+    const { x, y, lit } = info;
+    ctx.fillStyle = '#334155'; ctx.fillRect(x - 1, y - 3, 2, 4);
+    ctx.fillStyle = '#0f172a'; ctx.fillRect(x - 2, y - 11, 4, 9);
+    ctx.fillStyle = lit === 'red' ? '#ef4444' : '#7f1d1d'; ctx.fillRect(x - 1, y - 10, 2, 2);
+    ctx.fillStyle = lit === 'yellow' ? '#fde047' : '#713f12'; ctx.fillRect(x - 1, y - 7, 2, 2);
+    ctx.fillStyle = lit === 'green' ? '#4ade80' : '#14532d'; ctx.fillRect(x - 1, y - 4, 2, 2);
+    return { x, y: y - 10 };
+  }
+
+  /* ==================== PALETTES (unified industrial metallic tones) ==================== */
+  const P_BASE  = { top: '#b0bccb', left: '#7d8c9e', right: '#5f6f82', edge: '#243244', hi: '#d9e3ee' };
+  const P_MAT   = { top: '#6e7e91', left: '#4c5a6b', right: '#374252', edge: '#1e293b' };
   const P_STEEL = { top: '#cbd5e1', left: '#94a3b8', right: '#64748b', edge: '#243244', hi: '#f1f5f9' };
   const P_CAST  = { top: '#64748b', left: '#475569', right: '#334155', edge: '#0f172a', hi: '#94a3b8' };
   const P_DARK  = { top: '#334155', left: '#1e293b', right: '#0f172a', edge: '#020617', hi: '#475569' };
-  const P_IVORY = { top: '#f8fafc', left: '#e2e8f0', right: '#cbd5e1', edge: '#334155', hi: '#ffffff' };
+  const P_IVORY = { top: '#f8fafc', left: '#e2e8f0', right: '#c4d0df', edge: '#334155', hi: '#ffffff' };
   const P_IND_BLUE = { top: '#5fa4db', left: '#2c6ea8', right: '#1d4c78', edge: '#102844', hi: '#a3d3f7' };
   const P_TEAL  = { top: '#4ebfb4', left: '#238c84', right: '#16635e', edge: '#0d3633', hi: '#9ce6de' };
+  const P_DEEP_TEAL = { top: '#2f8c85', left: '#1b6460', right: '#124644', edge: '#092625', hi: '#6ed4ca' };
   const P_PRESS_RED = { top: '#e06055', left: '#b8352a', right: '#8c2219', edge: '#3b0c09', hi: '#f5a59e' };
   const P_YELLOW = { top: '#fde047', left: '#eab308', right: '#b45309', edge: '#451a03', hi: '#fef9c3' };
   const P_ORANGE = { top: '#fb923c', left: '#ea580c', right: '#b43d09', edge: '#431407', hi: '#fed7aa' };
   const P_WOOD  = { top: '#e5b982', left: '#c28e54', right: '#996a38', edge: '#4d3115', hi: '#f5d7ad' };
   const P_GRANITE = { top: '#3f4754', left: '#2a303a', right: '#1b1f26', edge: '#0b0d10', hi: '#647082' };
 
-  /* ==================== PROCEDURAL HIGH-RES MACHINE ARTISTS ==================== */
+  /* ==================== PROCEDURAL HIGH-RES MACHINE ARTISTS (Z-BUFFERED) ==================== */
   const facCanvasCache = new Map();
 
-  function drawFacilityModel(ctx, sprKey, ox, oy, rot, frame) {
-    const iso = makeIsoContext(ctx, ox, oy, rot);
-    const { box, abBox, shadow, hazardLeft, hazardRight, faceLeft, faceRight, topQuad, signalTower, pt, spt, toAB } = iso;
-    let lamp = { x: ox, y: oy - 24 };
+  const FAC_DIMS = {
+    cad: [1, 1], mc: [1, 1], polish: [1, 1], press: [1, 1], shelf: [1, 1],
+    plant: [1, 1], vending: [1, 1], die_yard: [1, 1], weld: [1, 1],
+    wire: [2, 1], cae: [2, 1], mc5: [2, 1], cmm: [2, 1], heat_furnace: [2, 1],
+    spotting_press: [2, 2], gantry_mc: [2, 2], servo: [2, 2], smart_line: [2, 2],
+    tandem_press: [3, 2], giga_cast: [3, 2]
+  };
 
-    // Swap helper for model bounds
-    const dims = {
-      cad: [1, 1], mc: [1, 1], polish: [1, 1], press: [1, 1], shelf: [1, 1],
-      plant: [1, 1], vending: [1, 1], die_yard: [1, 1], weld: [1, 1],
-      wire: [2, 1], cae: [2, 1], mc5: [2, 1], cmm: [2, 1], heat_furnace: [2, 1],
-      spotting_press: [2, 2], gantry_mc: [2, 2], servo: [2, 2], smart_line: [2, 2],
-      tandem_press: [3, 2], giga_cast: [3, 2]
-    };
-    const [mw, mh] = dims[sprKey] || [1, 1];
+  function drawFacilityModel(ctx, sprKey, w, h, ox, oy, rot, frame) {
+    const iso = makeIsoZContext(w, h, ox, oy, rot);
+    const { box, abBox, shadow, hazardLeft, hazardRight, faceLeft, faceRight, topQuad, flushTo, pt, toAB } = iso;
+
+    const [mw, mh] = FAC_DIMS[sprKey] || [1, 1];
     const effW = rot === 1 ? mh : mw;
     const effH = rot === 1 ? mw : mh;
 
+    let tower = { x: ox, y: oy - 24, isTower: false };
+    const setTower = (u, v, z, lit = 'green') => {
+      const p = pt(u, v, z);
+      tower = { x: p.x, y: p.y, lit, isTower: true };
+    };
+    const setAnchor = (u, v, z) => {
+      const p = pt(u, v, z);
+      tower = { x: p.x, y: p.y, isTower: false };
+    };
+
     if (sprKey === 'cad') {
-      shadow(0.08, 0.1, 0.92, 0.9, 0.22);
-      // Office chair
-      box(0.32, 0.56, 0.58, 0.80, 0, 2, P_DARK);
-      box(0.38, 0.62, 0.52, 0.74, 2, 7, P_DARK);
-      box(0.30, 0.54, 0.60, 0.82, 7, 9, P_IND_BLUE);
-      box(0.30, 0.76, 0.60, 0.84, 9, 17, P_IND_BLUE);
-      // L-shaped CAD desk
-      box(0.10, 0.10, 0.90, 0.50, 0, 11, P_WOOD);
-      box(0.08, 0.08, 0.92, 0.52, 11, 13, { top: '#f5d7ad', left: '#c8955c', right: '#9f6e3a', edge: '#4d3115', hi: '#fff4df' });
-      box(0.68, 0.48, 0.90, 0.84, 0, 11, P_STEEL); // PC tower cabinet
+      // Grounding anti-static floor mat matching tile diamond
+      shadow(0.05, 0.05, 0.95, 0.95, 0.20);
+      abBox(0.06, 0.06, 0.94, 0.94, 0, 2, P_BASE);
+      // Desk at back, chair in front -> Z-buffer guarantees chair properly occludes desk!
+      box(0.10, 0.10, 0.90, 0.48, 2, 12, P_WOOD);
+      box(0.08, 0.08, 0.92, 0.50, 12, 14, { top: '#f5d7ad', left: '#c8955c', right: '#9f6e3a', edge: '#4d3115', hi: '#fff4df' });
+      box(0.70, 0.50, 0.90, 0.84, 2, 12, P_STEEL); // PC tower
       // Dual widescreen 3D CAD monitors
-      box(0.18, 0.16, 0.50, 0.26, 13, 25, P_DARK);
-      box(0.52, 0.16, 0.82, 0.26, 13, 25, P_DARK);
-      // Screen content (cyan CAD wireframe)
-      const ab1 = toAB(0.20, 0.26, 0.48, 0.26);
-      const ab2 = toAB(0.54, 0.26, 0.80, 0.26);
+      box(0.14, 0.14, 0.48, 0.22, 14, 27, P_DARK);
+      box(0.52, 0.14, 0.86, 0.22, 14, 27, P_DARK);
+      const ab1 = toAB(0.17, 0.22, 0.45, 0.22);
+      const ab2 = toAB(0.55, 0.22, 0.83, 0.22);
       if (rot === 0) {
-        faceLeft(ab1.a0, ab1.a1, ab1.b1 + 0.01, 15, 23, '#0284c7');
-        faceLeft(ab1.a0 + 0.06, ab1.a1 - 0.06, ab1.b1 + 0.015, 17, 21, '#bae6fd');
-        faceLeft(ab2.a0, ab2.a1, ab2.b1 + 0.01, 15, 23, '#0ea5e9');
-        faceLeft(ab2.a0 + 0.05, ab2.a1 - 0.05, ab2.b1 + 0.015, 17, 22, '#e0f2fe');
+        faceLeft(ab1.a0, ab1.a1, ab1.b1, 16, 25, '#0284c7');
+        faceLeft(ab1.a0 + 0.05, ab1.a1 - 0.05, ab1.b1, 18, 23, '#bae6fd');
+        faceLeft(ab2.a0, ab2.a1, ab2.b1, 16, 25, '#0ea5e9');
+        faceLeft(ab2.a0 + 0.04, ab2.a1 - 0.04, ab2.b1, 18, 23, '#e0f2fe');
       } else {
-        faceRight(ab1.b0, ab1.b1, ab1.a1 + 0.01, 15, 23, '#0284c7');
-        faceRight(ab1.b0 + 0.05, ab1.b1 - 0.05, ab1.a1 + 0.015, 17, 21, '#bae6fd');
-        faceRight(ab2.b0, ab2.b1, ab2.a1 + 0.01, 15, 23, '#0ea5e9');
-        faceRight(ab2.b0 + 0.05, ab2.b1 - 0.05, ab2.a1 + 0.015, 17, 22, '#e0f2fe');
+        faceRight(ab1.b0, ab1.b1, ab1.a1, 16, 25, '#0284c7');
+        faceRight(ab1.b0 + 0.05, ab1.b1 - 0.05, ab1.a1, 18, 23, '#bae6fd');
+        faceRight(ab2.b0, ab2.b1, ab2.a1, 16, 25, '#0ea5e9');
+        faceRight(ab2.b0 + 0.04, ab2.b1 - 0.04, ab2.a1, 18, 23, '#e0f2fe');
       }
-      // Blueprint roll & mouse
-      topQuad(0.22, 0.34, 0.46, 0.46, 13.5, '#f8fafc', '#64748b');
-      lamp = pt(0.5, 0.22, 26);
+      // Blueprint sheet on desk
+      topQuad(0.22, 0.30, 0.46, 0.44, 14, '#f8fafc', '#64748b');
+      // Blue swivel chair in front
+      box(0.32, 0.56, 0.56, 0.80, 2, 4, P_DARK);
+      box(0.40, 0.64, 0.48, 0.72, 4, 8, P_CAST);
+      box(0.28, 0.52, 0.60, 0.80, 8, 10, P_IND_BLUE);
+      box(0.28, 0.74, 0.60, 0.82, 10, 19, P_IND_BLUE);
+      setAnchor(0.5, 0.20, 28);
     } else if (sprKey === 'mc') {
-      shadow(0.04, 0.04, 0.96, 0.96, 0.28);
-      // Heavy base pan + hazard strip
-      abBox(0.06, 0.06, 0.94, 0.94, 0, 5, P_CAST);
-      hazardLeft(0.10, 0.90, 0.945, 1, 4, 6);
-      // Main enclosure (Ivory + industrial blue accent band)
-      abBox(0.08, 0.08, 0.92, 0.88, 5, 31, P_IVORY);
-      abBox(0.08, 0.08, 0.92, 0.88, 25, 31, P_IND_BLUE);
-      abBox(0.12, 0.12, 0.88, 0.84, 31, 35, P_STEEL); // Spindle head roof shroud
-      // Sliding splash-guard glass window on front-left
-      faceLeft(0.16, 0.62, 0.885, 9, 24, '#0f172a', '#475569');
-      faceLeft(0.19, 0.59, 0.89, 11, 22, '#1e3a5f');
-      // Inside workpiece & spindle silhouette
-      faceLeft(0.32, 0.48, 0.895, 12, 16, '#cbd5e1');
-      faceLeft(0.38, 0.43, 0.895, 16, 22, '#94a3b8');
-      if (frame === 1) faceLeft(0.36, 0.45, 0.898, 15, 17, '#fde047');
-      // Right-side NC operator pendant panel
-      abBox(0.66, 0.72, 0.96, 0.96, 12, 24, P_CAST);
-      faceLeft(0.69, 0.92, 0.965, 16, 22, '#0284c7');
-      faceLeft(0.72, 0.89, 0.97, 17, 21, '#7dd3fc');
-      // Chip box on side
-      faceRight(0.24, 0.68, 0.925, 6, 18, '#475569', '#1e293b');
-      lamp = signalTower(0.84, 0.16, 35, 'green');
+      shadow(0.04, 0.04, 0.96, 0.96, 0.26);
+      abBox(0.05, 0.05, 0.95, 0.95, 0, 5, P_CAST);
+      hazardLeft(0.08, 0.92, 0.95, 1, 4, 6);
+      abBox(0.08, 0.08, 0.92, 0.86, 5, 31, P_IVORY);
+      abBox(0.08, 0.08, 0.92, 0.86, 25, 31, P_IND_BLUE);
+      abBox(0.14, 0.14, 0.86, 0.80, 31, 35, P_STEEL);
+      // Recessed window showing spindle & die block
+      faceLeft(0.14, 0.60, 0.86, 9, 24, '#0f172a', '#475569');
+      faceLeft(0.18, 0.56, 0.86, 11, 22, '#1e3a5f');
+      faceLeft(0.30, 0.46, 0.86, 12, 16, '#cbd5e1');
+      faceLeft(0.36, 0.41, 0.86, 16, 22, frame === 1 ? '#fde047' : '#94a3b8');
+      // NC pendant projecting cleanly on right front
+      abBox(0.64, 0.74, 0.95, 0.95, 11, 23, P_CAST);
+      faceLeft(0.67, 0.92, 0.95, 15, 21, '#0284c7');
+      faceLeft(0.70, 0.89, 0.95, 16, 20, '#7dd3fc');
+      // Chip drawer on side
+      faceRight(0.22, 0.66, 0.92, 6, 18, '#475569', '#1e293b');
+      setTower(0.84, 0.18, 35, 'green');
     } else if (sprKey === 'polish') {
-      shadow(0.06, 0.06, 0.94, 0.94, 0.25);
-      // Workbench legs
-      abBox(0.10, 0.10, 0.90, 0.90, 0, 12, P_STEEL);
-      abBox(0.14, 0.14, 0.86, 0.86, 2, 10, P_DARK);
-      // Surface plate (black precision granite)
-      abBox(0.08, 0.08, 0.92, 0.92, 12, 16, P_GRANITE);
-      // Die block being hand-polished
-      abBox(0.22, 0.24, 0.70, 0.68, 16, 24, P_STEEL);
-      topQuad(0.28, 0.30, 0.64, 0.62, 24.2, '#e2e8f0', '#64748b');
-      // Polishing grinder & whetstone box
-      abBox(0.72, 0.20, 0.88, 0.48, 16, 20, P_ORANGE);
-      abBox(0.68, 0.56, 0.86, 0.82, 16, 19, P_YELLOW);
-      // Tool board frame at back (slim & crisp so die block is the star)
-      abBox(0.10, 0.10, 0.90, 0.16, 16, 23, P_CAST);
-      faceLeft(0.16, 0.82, 0.165, 18, 22, '#3b82f6');
-      lamp = pt(0.5, 0.2, 28);
+      shadow(0.05, 0.05, 0.95, 0.95, 0.22);
+      abBox(0.06, 0.06, 0.94, 0.94, 0, 2, P_BASE);
+      // Bench legs + shelf
+      abBox(0.12, 0.14, 0.88, 0.86, 2, 12, P_STEEL);
+      abBox(0.18, 0.20, 0.82, 0.80, 4, 10, P_DARK);
+      // Black granite surface plate
+      abBox(0.08, 0.10, 0.92, 0.90, 12, 16, P_GRANITE);
+      // Machined die block & whetstone kit in foreground
+      abBox(0.20, 0.26, 0.68, 0.72, 16, 24, P_STEEL);
+      topQuad(0.26, 0.32, 0.62, 0.66, 24, '#e2e8f0', '#64748b');
+      abBox(0.72, 0.24, 0.88, 0.50, 16, 20, P_ORANGE);
+      abBox(0.68, 0.58, 0.86, 0.82, 16, 19, P_YELLOW);
+      // Slim rear tool pegboard (Z-buffer ensures die block always stays in front)
+      abBox(0.10, 0.10, 0.90, 0.16, 16, 24, P_CAST);
+      faceLeft(0.16, 0.82, 0.16, 18, 22, '#3b82f6');
+      setAnchor(0.5, 0.22, 26);
     } else if (sprKey === 'press') {
-      // Authentic C-frame 150t tryout press (1x1)
+      // Authentic C-frame 150t tryout press (1x1) facing cleanly forward-left
       const slideDrop = frame === 1 ? 4 : 0;
-      shadow(0.06, 0.06, 0.94, 0.94, 0.30);
-      // Heavy cast iron base + hazard trim
-      abBox(0.08, 0.08, 0.92, 0.92, 0, 6, P_CAST);
-      hazardLeft(0.12, 0.88, 0.925, 1, 4, 6);
-      // Rear massive C-frame spine
-      abBox(0.14, 0.10, 0.86, 0.46, 6, 40, P_TEAL);
+      shadow(0.05, 0.05, 0.95, 0.95, 0.28);
+      abBox(0.06, 0.06, 0.94, 0.94, 0, 5, P_CAST);
+      hazardLeft(0.10, 0.90, 0.94, 1, 4, 6);
+      // Solid rear C-frame spine
+      abBox(0.18, 0.08, 0.82, 0.42, 5, 42, P_IVORY);
+      abBox(0.16, 0.08, 0.84, 0.42, 30, 42, P_TEAL);
       // Bolster plate jutting forward
-      abBox(0.14, 0.46, 0.86, 0.88, 6, 11, P_DARK);
-      // Lower die on bolster
-      abBox(0.24, 0.50, 0.76, 0.82, 11, 15, P_STEEL);
-      // Orange stamped sheet panel on die
-      topQuad(0.28, 0.54, 0.72, 0.78, 15.2, frame === 1 ? '#fde047' : '#cbd5e1', '#475569');
-      // Upper ram & upper die (animates downward!)
-      abBox(0.24, 0.50, 0.76, 0.82, 21 - slideDrop, 26 - slideDrop, P_STEEL);
-      abBox(0.20, 0.46, 0.80, 0.84, 26 - slideDrop, 32 - slideDrop, P_CAST);
-      // Heavy C-frame crown overhead
-      abBox(0.12, 0.08, 0.88, 0.88, 32, 42, P_TEAL);
-      // Top flywheel cover & safety railing
-      abBox(0.68, 0.14, 0.94, 0.44, 28, 46, P_YELLOW);
-      // Two-hand button stand
-      abBox(0.16, 0.84, 0.34, 0.96, 6, 14, P_YELLOW);
-      // Left safety light curtain rod
-      abBox(0.10, 0.78, 0.15, 0.85, 11, 32, P_YELLOW);
-      abBox(0.85, 0.78, 0.90, 0.85, 11, 32, P_YELLOW);
-      lamp = signalTower(0.80, 0.20, 42, frame === 1 ? 'red' : 'yellow');
+      abBox(0.14, 0.42, 0.86, 0.86, 5, 11, P_DARK);
+      // Lower die & stamped panel
+      abBox(0.24, 0.48, 0.76, 0.80, 11, 15, P_STEEL);
+      topQuad(0.28, 0.52, 0.72, 0.76, 15, frame === 1 ? '#fde047' : '#e2e8f0', '#475569');
+      // Moving upper ram & upper die
+      abBox(0.24, 0.48, 0.76, 0.80, 21 - slideDrop, 26 - slideDrop, P_STEEL);
+      abBox(0.20, 0.44, 0.80, 0.82, 26 - slideDrop, 32 - slideDrop, P_DEEP_TEAL);
+      // Overhead C-frame crown & flywheel guard
+      abBox(0.14, 0.08, 0.86, 0.84, 32, 42, P_TEAL);
+      abBox(0.70, 0.14, 0.94, 0.42, 26, 46, P_YELLOW);
+      // Two-hand button pedestal & safety light curtain posts
+      abBox(0.14, 0.84, 0.32, 0.96, 5, 14, P_YELLOW);
+      abBox(0.10, 0.78, 0.14, 0.84, 11, 32, P_YELLOW);
+      abBox(0.86, 0.78, 0.90, 0.84, 11, 32, P_YELLOW);
+      setTower(0.80, 0.18, 42, frame === 1 ? 'red' : 'yellow');
     } else if (sprKey === 'shelf') {
-      shadow(0.10, 0.12, 0.90, 0.88, 0.22);
-      // Four steel uprights
-      abBox(0.12, 0.12, 0.20, 0.20, 0, 28, P_CAST);
-      abBox(0.80, 0.12, 0.88, 0.20, 0, 28, P_CAST);
-      abBox(0.12, 0.58, 0.20, 0.66, 0, 28, P_CAST);
-      abBox(0.80, 0.58, 0.88, 0.66, 0, 28, P_CAST);
-      // 3 shelf levels with colorful tool bins
-      [4, 13, 22].forEach((z, li) => {
-        abBox(0.12, 0.12, 0.88, 0.66, z, z + 2, P_STEEL);
-        abBox(0.18, 0.20, 0.38, 0.58, z + 2, z + 7, li % 2 === 0 ? P_PRESS_RED : P_IND_BLUE);
-        abBox(0.42, 0.20, 0.60, 0.58, z + 2, z + 7, li === 1 ? P_YELLOW : P_TEAL);
-        abBox(0.64, 0.20, 0.82, 0.58, z + 2, z + 7, li === 2 ? P_ORANGE : P_IND_BLUE);
+      shadow(0.06, 0.06, 0.94, 0.94, 0.22);
+      abBox(0.06, 0.06, 0.94, 0.94, 0, 2, P_BASE);
+      // Uprights
+      abBox(0.12, 0.12, 0.19, 0.19, 2, 29, P_CAST);
+      abBox(0.81, 0.12, 0.88, 0.19, 2, 29, P_CAST);
+      abBox(0.12, 0.56, 0.19, 0.63, 2, 29, P_CAST);
+      abBox(0.81, 0.56, 0.88, 0.63, 2, 29, P_CAST);
+      [5, 14, 23].forEach((z, li) => {
+        abBox(0.12, 0.12, 0.88, 0.63, z, z + 2, P_STEEL);
+        abBox(0.20, 0.20, 0.38, 0.55, z + 2, z + 7, li % 2 === 0 ? P_PRESS_RED : P_IND_BLUE);
+        abBox(0.42, 0.20, 0.59, 0.55, z + 2, z + 7, li === 1 ? P_YELLOW : P_TEAL);
+        abBox(0.63, 0.20, 0.80, 0.55, z + 2, z + 7, li === 2 ? P_ORANGE : P_IND_BLUE);
       });
-      // Blue tool chest beside shelf
-      abBox(0.24, 0.70, 0.76, 0.92, 0, 12, P_IND_BLUE);
-      lamp = pt(0.5, 0.4, 29);
+      abBox(0.22, 0.70, 0.78, 0.92, 2, 12, P_IND_BLUE);
+      setAnchor(0.5, 0.4, 30);
     } else if (sprKey === 'plant') {
-      shadow(0.24, 0.24, 0.76, 0.76, 0.22);
-      // Terracotta planter box
-      abBox(0.26, 0.26, 0.74, 0.74, 0, 10, { top: '#78350f', left: '#c26938', right: '#9a4f26', edge: '#451a03', hi: '#e58e5e' });
+      shadow(0.14, 0.14, 0.86, 0.86, 0.20);
+      // Subtle grounding tile mat so plant sits cleanly in its square
+      abBox(0.10, 0.10, 0.90, 0.90, 0, 2, P_BASE);
+      // Terracotta pot + soil
+      abBox(0.26, 0.26, 0.74, 0.74, 2, 11, { top: '#78350f', left: '#c26938', right: '#9a4f26', edge: '#451a03', hi: '#e58e5e' });
       // Trunk
-      abBox(0.44, 0.44, 0.56, 0.56, 10, 19, { top: '#78350f', left: '#6b4226', right: '#4a2c18', edge: '#2b180b' });
-      // Layered voxel foliage crown
-      abBox(0.20, 0.20, 0.80, 0.80, 17, 25, { top: '#4ade80', left: '#22c55e', right: '#15803d', edge: '#0d4020', hi: '#86efac' });
-      abBox(0.28, 0.28, 0.72, 0.72, 24, 30, { top: '#86efac', left: '#4ade80', right: '#16a34a', edge: '#0d4020', hi: '#bbf7d0' });
-      abBox(0.36, 0.36, 0.64, 0.64, 29, 34, { top: '#bbf7d0', left: '#86efac', right: '#22c55e', edge: '#14532d' });
-      lamp = pt(0.5, 0.5, 34);
+      abBox(0.44, 0.44, 0.56, 0.56, 11, 20, { top: '#78350f', left: '#6b4226', right: '#4a2c18', edge: '#2b180b' });
+      // Organic crossed voxel canopy (not a flat box!)
+      const leafD = { top: '#4ade80', left: '#22c55e', right: '#15803d', edge: '#0d4020', hi: '#86efac' };
+      const leafL = { top: '#86efac', left: '#4ade80', right: '#16a34a', edge: '#0d4020', hi: '#bbf7d0' };
+      abBox(0.16, 0.30, 0.84, 0.70, 18, 25, leafD);
+      abBox(0.30, 0.16, 0.70, 0.84, 18, 25, leafD);
+      abBox(0.24, 0.24, 0.76, 0.76, 24, 30, leafL);
+      abBox(0.34, 0.34, 0.66, 0.66, 29, 34, { top: '#bbf7d0', left: '#86efac', right: '#22c55e', edge: '#14532d' });
+      setAnchor(0.5, 0.5, 34);
     } else if (sprKey === 'vending') {
-      shadow(0.12, 0.14, 0.88, 0.84, 0.25);
-      // Red/white beverage vending machine
-      abBox(0.16, 0.18, 0.84, 0.76, 0, 32, P_PRESS_RED);
-      abBox(0.14, 0.16, 0.86, 0.78, 30, 34, P_IVORY);
-      // Illuminated display window (front-left)
-      faceLeft(0.22, 0.78, 0.765, 14, 28, '#f8fafc', '#475569');
-      // Colorful canned drink rows
+      shadow(0.08, 0.08, 0.92, 0.92, 0.24);
+      abBox(0.06, 0.06, 0.94, 0.94, 0, 2, P_BASE);
+      abBox(0.16, 0.16, 0.84, 0.72, 2, 33, P_PRESS_RED);
+      abBox(0.14, 0.14, 0.86, 0.74, 30, 35, P_IVORY);
+      faceLeft(0.22, 0.78, 0.72, 14, 28, '#f8fafc', '#475569');
       [16, 21, 25].forEach(z => {
-        faceLeft(0.25, 0.37, 0.77, z, z + 3, '#3b82f6');
-        faceLeft(0.40, 0.52, 0.77, z, z + 3, '#22c55e');
-        faceLeft(0.55, 0.67, 0.77, z, z + 3, '#f59e0b');
-        faceLeft(0.70, 0.76, 0.77, z, z + 3, '#ef4444');
+        faceLeft(0.25, 0.37, 0.72, z, z + 3, '#3b82f6');
+        faceLeft(0.40, 0.52, 0.72, z, z + 3, '#22c55e');
+        faceLeft(0.55, 0.67, 0.72, z, z + 3, '#f59e0b');
+        faceLeft(0.70, 0.76, 0.72, z, z + 3, '#ef4444');
       });
-      // Pickup slot
-      faceLeft(0.24, 0.74, 0.765, 3, 9, '#1e293b', '#0f172a');
-      // Recycling bin next to machine
-      abBox(0.20, 0.78, 0.44, 0.94, 0, 9, P_IND_BLUE);
-      lamp = pt(0.5, 0.45, 34);
+      faceLeft(0.24, 0.74, 0.72, 4, 10, '#1e293b', '#0f172a');
+      abBox(0.18, 0.76, 0.44, 0.92, 2, 10, P_IND_BLUE);
+      setAnchor(0.5, 0.45, 35);
     } else if (sprKey === 'die_yard') {
-      shadow(0.06, 0.06, 0.94, 0.94, 0.25);
-      // Wooden heavy skid pallet
-      abBox(0.06, 0.06, 0.94, 0.94, 0, 4, P_WOOD);
-      // Heavy stacked automotive die blocks
-      abBox(0.12, 0.12, 0.84, 0.54, 4, 15, P_STEEL);
-      abBox(0.16, 0.16, 0.80, 0.50, 15, 22, P_CAST);
-      // Yellow guide pins / lifting eyebolts
-      abBox(0.18, 0.18, 0.26, 0.26, 22, 26, P_YELLOW);
-      abBox(0.70, 0.18, 0.78, 0.26, 22, 26, P_YELLOW);
-      abBox(0.18, 0.40, 0.26, 0.48, 22, 26, P_YELLOW);
-      abBox(0.70, 0.40, 0.78, 0.48, 22, 26, P_YELLOW);
-      // Second die insert in front
+      shadow(0.05, 0.05, 0.95, 0.95, 0.24);
+      abBox(0.05, 0.05, 0.95, 0.95, 0, 4, P_WOOD);
+      abBox(0.12, 0.12, 0.84, 0.52, 4, 15, P_STEEL);
+      abBox(0.16, 0.16, 0.80, 0.48, 15, 22, P_CAST);
+      [[0.18, 0.18], [0.70, 0.18], [0.18, 0.38], [0.70, 0.38]].forEach(([u, v]) => {
+        abBox(u, v, u + 0.08, v + 0.08, 22, 26, P_YELLOW);
+      });
       abBox(0.24, 0.60, 0.86, 0.88, 4, 12, P_DARK);
-      topQuad(0.30, 0.64, 0.80, 0.84, 12.2, '#94a3b8', '#334155');
-      // Corner caution bollard
+      topQuad(0.30, 0.64, 0.80, 0.84, 12, '#94a3b8', '#334155');
       abBox(0.06, 0.82, 0.14, 0.92, 4, 14, P_YELLOW);
-      lamp = pt(0.5, 0.4, 24);
+      setAnchor(0.5, 0.4, 24);
     } else if (sprKey === 'weld') {
-      shadow(0.06, 0.06, 0.94, 0.94, 0.25);
-      // Dark floor mat
-      abBox(0.06, 0.06, 0.94, 0.94, 0, 2, P_DARK);
-      // Translucent orange-tinted welding curtain walls (back-left & back-right)
-      abBox(0.08, 0.08, 0.88, 0.15, 2, 28, P_ORANGE);
-      abBox(0.08, 0.08, 0.15, 0.88, 2, 28, P_ORANGE);
-      faceLeft(0.18, 0.80, 0.155, 7, 24, '#9a3412');
-      // Steel welding table + die piece
-      abBox(0.26, 0.28, 0.74, 0.74, 2, 11, P_CAST);
+      shadow(0.05, 0.05, 0.95, 0.95, 0.24);
+      abBox(0.05, 0.05, 0.95, 0.95, 0, 2, P_MAT);
+      abBox(0.06, 0.06, 0.88, 0.14, 2, 28, P_ORANGE);
+      abBox(0.06, 0.06, 0.14, 0.88, 2, 28, P_ORANGE);
+      faceLeft(0.16, 0.80, 0.14, 6, 24, '#9a3412');
+      abBox(0.26, 0.28, 0.72, 0.74, 2, 11, P_CAST);
       abBox(0.34, 0.36, 0.64, 0.64, 11, 18, P_STEEL);
-      // Bright arc spark glow if frame === 1
-      if (frame === 1) topQuad(0.42, 0.44, 0.56, 0.58, 18.2, '#e0f2fe', '#38bdf8');
-      // Argon gas cylinder (green/gray) & TIG welder box
+      if (frame === 1) topQuad(0.42, 0.44, 0.56, 0.58, 18, '#e0f2fe', '#38bdf8');
       abBox(0.76, 0.18, 0.90, 0.34, 2, 24, { top: '#86efac', left: '#15803d', right: '#14532d', edge: '#052e16' });
       abBox(0.74, 0.56, 0.94, 0.84, 2, 13, P_PRESS_RED);
-      lamp = pt(0.5, 0.45, 28);
+      setAnchor(0.5, 0.45, 28);
     } else if (sprKey === 'wire') {
-      // 2x1 Wire EDM (Precision dielectric tank + brass wire spool + NC chiller)
-      shadow(0.04, 0.06, 1.96, 0.94, 0.25);
-      abBox(0.06, 0.08, effW - 0.06, effH - 0.08, 0, 5, P_CAST);
-      // Back cabinet with dual brass wire spools
-      box(0.08, 0.08, 1.15, 0.44, 5, 30, P_IVORY);
-      box(0.14, 0.14, 0.48, 0.44, 18, 28, P_YELLOW); // Brass spool 1
-      box(0.56, 0.14, 0.90, 0.44, 18, 28, P_YELLOW); // Brass spool 2
-      // Dielectric liquid open tank
-      box(0.10, 0.44, 1.15, 0.90, 5, 16, P_TEAL);
-      const tAb = toAB(0.16, 0.48, 1.09, 0.86);
-      topQuad(tAb.a0, tAb.b0, tAb.a1, tAb.b1, 16.2, '#38bdf8', '#0284c7');
-      // Wire guide head overhanging tank
-      box(0.46, 0.40, 0.72, 0.66, 16, 26, P_STEEL);
-      // Attached filtration chiller unit & NC panel on tile 2
-      box(1.22, 0.14, 1.92, 0.88, 5, 25, P_IVORY);
+      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
+      abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 4, P_CAST);
+      box(0.08, 0.08, 1.15, 0.42, 4, 30, P_IVORY);
+      box(0.14, 0.14, 0.48, 0.42, 18, 28, P_YELLOW);
+      box(0.56, 0.14, 0.90, 0.42, 18, 28, P_YELLOW);
+      box(0.10, 0.42, 1.15, 0.90, 4, 16, P_TEAL);
+      const tAb = toAB(0.16, 0.46, 1.09, 0.86);
+      topQuad(tAb.a0, tAb.b0, tAb.a1, tAb.b1, 16, '#38bdf8', '#0284c7');
+      box(0.46, 0.38, 0.72, 0.64, 16, 26, P_STEEL);
+      box(1.22, 0.14, 1.92, 0.88, 4, 25, P_IVORY);
       box(1.22, 0.14, 1.92, 0.88, 20, 25, P_TEAL);
       const pAb = toAB(1.36, 0.88, 1.78, 0.88);
-      if (rot === 0) faceLeft(pAb.a0, pAb.a1, pAb.b1 + 0.02, 11, 19, '#0284c7', '#0f172a');
-      else faceRight(pAb.b0, pAb.b1, pAb.a1 + 0.02, 11, 19, '#0284c7', '#0f172a');
-      lamp = signalTower(1.80, 0.24, 25, 'green');
+      if (rot === 0) faceLeft(pAb.a0, pAb.a1, pAb.b1, 10, 18, '#0284c7', '#0f172a');
+      else faceRight(pAb.b0, pAb.b1, pAb.a1, 10, 18, '#0284c7', '#0f172a');
+      setTower(1.80, 0.24, 25, 'green');
     } else if (sprKey === 'cae') {
-      // 2x1 3D-CAE server cluster & analysis console
-      shadow(0.05, 0.06, 1.95, 0.94, 0.24);
-      abBox(0.05, 0.06, effW - 0.05, effH - 0.06, 0, 3, P_DARK);
-      // 3 dark rack cabinets with glowing cyan/green LEDs
+      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
+      abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 3, P_DARK);
       [0.08, 0.56, 1.04].forEach((u, i) => {
         box(u, 0.10, u + 0.44, 0.58, 3, 33, P_DARK);
         const ab = toAB(u + 0.06, 0.58, u + 0.38, 0.58);
         [8, 14, 20, 26].forEach((z, row) => {
           const c = (row + i + frame) % 2 === 0 ? '#38bdf8' : '#4ade80';
-          if (rot === 0) faceLeft(ab.a0, ab.a1, ab.b1 + 0.015, z, z + 2, c);
-          else faceRight(ab.b0, ab.b1, ab.a1 + 0.015, z, z + 2, c);
+          if (rot === 0) faceLeft(ab.a0, ab.a1, ab.b1, z, z + 2, c);
+          else faceRight(ab.b0, ab.b1, ab.a1, z, z + 2, c);
         });
       });
-      // Analysis workstation desk showing stress contour mesh
       box(1.52, 0.18, 1.92, 0.88, 3, 13, P_STEEL);
       box(1.58, 0.24, 1.88, 0.72, 13, 24, P_DARK);
       const sAb = toAB(1.60, 0.72, 1.86, 0.72);
       if (rot === 0) {
-        faceLeft(sAb.a0, sAb.a1, sAb.b1 + 0.02, 15, 22, '#22c55e');
-        faceLeft(sAb.a0 + 0.05, sAb.a1 - 0.05, sAb.b1 + 0.025, 17, 20, '#ef4444');
+        faceLeft(sAb.a0, sAb.a1, sAb.b1, 15, 22, '#22c55e');
+        faceLeft(sAb.a0 + 0.05, sAb.a1 - 0.05, sAb.b1, 17, 20, '#ef4444');
       } else {
-        faceRight(sAb.b0, sAb.b1, sAb.a1 + 0.02, 15, 22, '#22c55e');
-        faceRight(sAb.b0 + 0.05, sAb.b1 - 0.05, sAb.a1 + 0.025, 17, 20, '#ef4444');
+        faceRight(sAb.b0, sAb.b1, sAb.a1, 15, 22, '#22c55e');
+        faceRight(sAb.b0 + 0.05, sAb.b1 - 0.05, sAb.a1, 17, 20, '#ef4444');
       }
-      lamp = signalTower(0.20, 0.18, 33, 'green');
+      setTower(0.20, 0.18, 33, 'green');
     } else if (sprKey === 'mc5') {
-      // 2x1 High-end 5-Axis Simultaneous MC + Chip Conveyor
-      shadow(0.03, 0.05, 1.97, 0.95, 0.28);
+      shadow(0.03, 0.05, effW - 0.03, effH - 0.05, 0.26);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 5, P_CAST);
-      // Hazard base on front
-      if (rot === 0) hazardLeft(0.08, 1.48, 0.945, 1, 4, 8);
-      else hazardRight(0.08, 1.48, 0.945, 1, 4, 8);
-      // Main white/navy machining enclosure
-      box(0.06, 0.08, 1.46, 0.90, 5, 34, P_IVORY);
-      box(0.06, 0.08, 1.46, 0.90, 27, 34, P_IND_BLUE);
-      box(0.14, 0.14, 1.38, 0.82, 34, 39, P_STEEL); // Roof head unit
-      // Panoramic window showing tilted trunnion table
-      const wAb = toAB(0.16, 0.90, 1.02, 0.90);
+      if (rot === 0) hazardLeft(0.08, 1.48, 0.94, 1, 4, 8);
+      else hazardRight(0.08, 1.48, 0.94, 1, 4, 8);
+      box(0.06, 0.08, 1.46, 0.88, 5, 34, P_IVORY);
+      box(0.06, 0.08, 1.46, 0.88, 27, 34, P_IND_BLUE);
+      box(0.14, 0.14, 1.38, 0.80, 34, 39, P_STEEL);
+      const wAb = toAB(0.16, 0.88, 1.02, 0.88);
       if (rot === 0) {
-        faceLeft(wAb.a0, wAb.a1, wAb.b1 + 0.01, 10, 25, '#0f172a', '#475569');
-        faceLeft(wAb.a0 + 0.05, wAb.a1 - 0.05, wAb.b1 + 0.015, 12, 23, '#172e4d');
-        faceLeft(wAb.a0 + 0.22, wAb.a1 - 0.22, wAb.b1 + 0.02, 13, 17, '#94a3b8'); // trunnion
-        faceLeft(wAb.a0 + 0.36, wAb.a1 - 0.34, wAb.b1 + 0.02, 17, 23, frame === 1 ? '#fde047' : '#e2e8f0');
+        faceLeft(wAb.a0, wAb.a1, wAb.b1, 10, 25, '#0f172a', '#475569');
+        faceLeft(wAb.a0 + 0.05, wAb.a1 - 0.05, wAb.b1, 12, 23, '#172e4d');
+        faceLeft(wAb.a0 + 0.22, wAb.a1 - 0.22, wAb.b1, 13, 17, '#94a3b8');
+        faceLeft(wAb.a0 + 0.36, wAb.a1 - 0.34, wAb.b1, 17, 23, frame === 1 ? '#fde047' : '#e2e8f0');
       } else {
-        faceRight(wAb.b0, wAb.b1, wAb.a1 + 0.01, 10, 25, '#0f172a', '#475569');
-        faceRight(wAb.b0 + 0.05, wAb.b1 - 0.05, wAb.a1 + 0.015, 12, 23, '#172e4d');
-        faceRight(wAb.b0 + 0.22, wAb.b1 - 0.22, wAb.a1 + 0.02, 13, 17, '#94a3b8');
-        faceRight(wAb.b0 + 0.36, wAb.b1 - 0.34, wAb.a1 + 0.02, 17, 23, frame === 1 ? '#fde047' : '#e2e8f0');
+        faceRight(wAb.b0, wAb.b1, wAb.a1, 10, 25, '#0f172a', '#475569');
+        faceRight(wAb.b0 + 0.05, wAb.b1 - 0.05, wAb.a1, 12, 23, '#172e4d');
+        faceRight(wAb.b0 + 0.22, wAb.b1 - 0.22, wAb.a1, 13, 17, '#94a3b8');
+        faceRight(wAb.b0 + 0.36, wAb.b1 - 0.34, wAb.a1, 17, 23, frame === 1 ? '#fde047' : '#e2e8f0');
       }
-      // Angled NC pendant
       box(1.12, 0.72, 1.44, 0.96, 12, 26, P_CAST);
-      // Chip conveyor extending into tile 2 + chip bin
       box(1.46, 0.28, 1.90, 0.68, 5, 16, P_DARK);
       box(1.62, 0.24, 1.96, 0.74, 0, 11, P_YELLOW);
-      lamp = signalTower(1.32, 0.16, 39, 'green');
+      setTower(1.32, 0.16, 39, 'green');
     } else if (sprKey === 'cmm') {
-      // 2x1 Coordinate Measuring Machine (CMM) Booth on granite bed
-      shadow(0.04, 0.06, 1.96, 0.94, 0.24);
+      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 2, P_IVORY);
-      // Huge black granite surface table
-      box(0.08, 0.12, 1.38, 0.88, 2, 14, P_CAST);
-      box(0.08, 0.12, 1.38, 0.88, 14, 18, P_GRANITE);
-      // Moving white/blue portal bridge spanning across granite
-      box(0.56, 0.10, 0.78, 0.22, 18, 36, P_IVORY);
-      box(0.56, 0.78, 0.78, 0.90, 18, 36, P_IVORY);
-      box(0.54, 0.08, 0.80, 0.92, 32, 38, P_IND_BLUE);
-      // Z-quill probe with red ruby tip
-      box(0.62, 0.44, 0.72, 0.56, 23, 33, P_STEEL);
-      box(0.65, 0.47, 0.69, 0.53, 21, 23, P_PRESS_RED);
-      // Die sample block under probe
-      box(0.84, 0.34, 1.18, 0.68, 18, 23, P_STEEL);
-      // Measurement PC desk on tile 2
+      box(0.08, 0.12, 1.38, 0.88, 2, 13, P_CAST);
+      box(0.08, 0.12, 1.38, 0.88, 13, 17, P_GRANITE);
+      // Gantry bridge columns cleanly in front of granite & behind/around probe via Z-buffer
+      box(0.56, 0.10, 0.76, 0.22, 17, 36, P_IVORY);
+      box(0.56, 0.78, 0.76, 0.90, 17, 36, P_IVORY);
+      box(0.54, 0.08, 0.78, 0.92, 32, 38, P_IND_BLUE);
+      box(0.61, 0.44, 0.71, 0.56, 23, 32, P_STEEL);
+      box(0.64, 0.47, 0.68, 0.53, 21, 23, P_PRESS_RED);
+      box(0.86, 0.34, 1.18, 0.68, 17, 22, P_STEEL);
       box(1.48, 0.20, 1.92, 0.82, 2, 13, P_IVORY);
       box(1.56, 0.26, 1.86, 0.66, 13, 24, P_DARK);
-      lamp = signalTower(0.67, 0.16, 38, 'green');
+      setTower(0.66, 0.16, 38, 'green');
     } else if (sprKey === 'heat_furnace') {
-      // 2x1 Vacuum Heat Treatment Furnace
-      shadow(0.04, 0.06, 1.96, 0.94, 0.26);
+      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.26);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 4, P_CAST);
-      // Main cylindrical-like chamfered chamber body
-      box(0.08, 0.12, 1.38, 0.88, 4, 10, P_DARK);
-      box(0.06, 0.14, 1.40, 0.86, 10, 30, P_STEEL);
-      box(0.14, 0.20, 1.32, 0.80, 30, 34, P_CAST);
-      // Front bolted hatch door with glowing ember viewport
-      const dAb = toAB(0.14, 0.86, 0.80, 0.86);
+      box(0.08, 0.14, 1.38, 0.86, 4, 10, P_DARK);
+      box(0.06, 0.16, 1.40, 0.84, 10, 30, P_STEEL);
+      box(0.14, 0.22, 1.32, 0.78, 30, 34, P_CAST);
+      const dAb = toAB(0.14, 0.84, 0.80, 0.84);
       if (rot === 0) {
-        faceLeft(dAb.a0, dAb.a1, dAb.b1 + 0.015, 11, 29, '#475569', '#0f172a');
-        faceLeft(dAb.a0 + 0.16, dAb.a1 - 0.16, dAb.b1 + 0.02, 16, 24, '#f97316', '#7c2d12');
-        faceLeft(dAb.a0 + 0.24, dAb.a1 - 0.24, dAb.b1 + 0.025, 18, 22, '#fef08a');
+        faceLeft(dAb.a0, dAb.a1, dAb.b1, 11, 29, '#475569', '#0f172a');
+        faceLeft(dAb.a0 + 0.16, dAb.a1 - 0.16, dAb.b1, 16, 24, '#f97316', '#7c2d12');
+        faceLeft(dAb.a0 + 0.24, dAb.a1 - 0.24, dAb.b1, 18, 22, '#fef08a');
       } else {
-        faceRight(dAb.b0, dAb.b1, dAb.a1 + 0.015, 11, 29, '#475569', '#0f172a');
-        faceRight(dAb.b0 + 0.16, dAb.b1 - 0.16, dAb.a1 + 0.02, 16, 24, '#f97316', '#7c2d12');
-        faceRight(dAb.b0 + 0.24, dAb.b1 - 0.24, dAb.a1 + 0.025, 18, 22, '#fef08a');
+        faceRight(dAb.b0, dAb.b1, dAb.a1, 11, 29, '#475569', '#0f172a');
+        faceRight(dAb.b0 + 0.16, dAb.b1 - 0.16, dAb.a1, 16, 24, '#f97316', '#7c2d12');
+        faceRight(dAb.b0 + 0.24, dAb.b1 - 0.24, dAb.a1, 18, 22, '#fef08a');
       }
-      // Cooling N2 tanks & temperature control cabinet on tile 2
       box(1.46, 0.14, 1.70, 0.44, 4, 32, P_TEAL);
       box(1.72, 0.14, 1.94, 0.44, 4, 32, P_TEAL);
       box(1.46, 0.52, 1.92, 0.88, 4, 24, P_CAST);
-      lamp = signalTower(1.80, 0.60, 24, 'yellow');
+      setTower(1.80, 0.60, 24, 'yellow');
     } else if (sprKey === 'spotting_press') {
-      // 2x2 Hydraulic Die-Spotting Press (4-tile heavy)
+      // 2x2 Die-Spotting Press: slim rear 4-post frame + moving bolster pulled forward!
       const slideDrop = frame === 1 ? 6 : 0;
-      shadow(0.05, 0.05, 1.95, 1.95, 0.30);
-      abBox(0.06, 0.06, 1.94, 1.94, 0, 7, P_CAST);
-      hazardLeft(0.08, 1.92, 1.945, 1, 5, 10);
-      // Slide-out lower bolster track & die
-      abBox(0.28, 0.30, 1.72, 1.88, 7, 13, P_DARK);
-      abBox(0.42, 0.42, 1.58, 1.58, 13, 21, P_STEEL); // Lower die cavity
-      // 4 sturdy white/teal hydraulic uprights
-      [[0.14, 0.14], [1.62, 0.14], [0.14, 1.62], [1.62, 1.62]].forEach(([u, v]) => {
-        abBox(u, v, u + 0.24, v + 0.24, 7, 50, P_IVORY);
+      shadow(0.04, 0.04, 1.96, 1.96, 0.28);
+      abBox(0.04, 0.04, 1.96, 1.96, 0, 5, P_CAST);
+      hazardLeft(0.08, 1.92, 1.96, 1, 4, 12);
+      // Bolster rails extending forward
+      abBox(0.26, 0.20, 1.74, 1.88, 5, 9, P_DARK);
+      // Lower die slid partially out in foreground for spotting inspection
+      abBox(0.40, 1.12, 1.60, 1.80, 9, 17, P_STEEL);
+      topQuad(0.48, 1.20, 1.52, 1.72, 17, '#e2e8f0', '#475569');
+      // Slimmer 4-post hydraulic frame (v = 0.18..1.28)
+      [[0.16, 0.18], [1.60, 0.18], [0.16, 1.06], [1.60, 1.06]].forEach(([u, v]) => {
+        abBox(u, v, u + 0.24, v + 0.22, 5, 48, P_IVORY);
       });
-      // Upper die & slide platen
-      abBox(0.42, 0.42, 1.58, 1.58, 30 - slideDrop, 38 - slideDrop, P_STEEL);
-      abBox(0.32, 0.32, 1.68, 1.68, 38 - slideDrop, 45 - slideDrop, P_CAST);
-      // Top teal crown + dual hydraulic cylinders
-      abBox(0.10, 0.10, 1.90, 1.90, 48, 60, P_TEAL);
-      abBox(0.48, 0.48, 0.86, 0.86, 60, 70, P_DARK);
-      abBox(1.14, 0.48, 1.52, 0.86, 60, 70, P_DARK);
-      lamp = signalTower(1.82, 0.22, 60, 'green');
+      // Upper die & platen inside opening
+      abBox(0.42, 0.36, 1.58, 1.08, 28 - slideDrop, 35 - slideDrop, P_STEEL);
+      abBox(0.32, 0.28, 1.68, 1.14, 35 - slideDrop, 42 - slideDrop, P_CAST);
+      // Overhead teal crown + dual hydraulic cylinders
+      abBox(0.12, 0.14, 1.88, 1.30, 44, 54, P_TEAL);
+      abBox(0.48, 0.48, 0.86, 0.90, 54, 64, P_DARK);
+      abBox(1.14, 0.48, 1.52, 0.90, 54, 64, P_DARK);
+      setTower(1.80, 0.24, 54, 'green');
     } else if (sprKey === 'gantry_mc') {
-      // 2x2 Gantry 5-Face Machining Center (Twin columns + crossrail over large bed)
-      shadow(0.05, 0.05, 1.95, 1.95, 0.30);
-      abBox(0.05, 0.05, 1.95, 1.95, 0, 6, P_CAST);
-      // Long work table moving along bed + huge die casting block
-      abBox(0.28, 0.20, 1.72, 1.80, 6, 12, P_DARK);
-      abBox(0.42, 0.56, 1.58, 1.60, 12, 24, P_STEEL);
-      // Subtle machined pockets on workpiece
-      topQuad(0.56, 0.70, 1.44, 1.46, 24.3, '#64748b', '#1e293b');
-      // Massive gantry bridge (left/right columns + overhead crossrail)
-      box(0.08, 0.68, 0.34, 1.06, 6, 52, P_IND_BLUE);
-      box(1.66, 0.68, 1.92, 1.06, 6, 52, P_IND_BLUE);
-      box(0.06, 0.64, 1.94, 1.12, 42, 56, P_IVORY);
-      box(0.06, 0.64, 1.94, 1.12, 50, 56, P_IND_BLUE);
-      // 5-face RAM spindle head on crossrail
-      const ramOff = frame === 1 ? 0.25 : 0;
-      box(0.76 + ramOff, 0.74, 1.10 + ramOff, 1.18, 25, 44, P_CAST);
-      box(0.84 + ramOff, 0.84, 1.02 + ramOff, 1.08, 20, 25, P_YELLOW);
-      // Operator control deck at front corner
-      abBox(1.56, 1.56, 1.94, 1.94, 6, 24, P_CAST);
-      faceLeft(1.60, 1.90, 1.945, 14, 21, '#38bdf8');
-      lamp = signalTower(1.80, 0.84, 56, 'green');
+      // 2x2 Gantry 5-Face MC (Z-buffer renders bridge cleanly in front of bed & behind tool)
+      shadow(0.04, 0.04, 1.96, 1.96, 0.28);
+      abBox(0.04, 0.04, 1.96, 1.96, 0, 5, P_CAST);
+      hazardLeft(0.08, 1.92, 1.96, 1, 4, 12);
+      abBox(0.28, 0.16, 1.72, 1.82, 5, 11, P_DARK);
+      abBox(0.44, 0.48, 1.56, 1.58, 11, 22, P_STEEL);
+      topQuad(0.56, 0.62, 1.44, 1.44, 22, '#64748b', '#1e293b');
+      // Gantry twin columns & crossrail bridge
+      box(0.08, 0.68, 0.34, 1.06, 5, 50, P_IND_BLUE);
+      box(1.66, 0.68, 1.92, 1.06, 5, 50, P_IND_BLUE);
+      box(0.06, 0.64, 1.94, 1.12, 40, 54, P_IVORY);
+      box(0.06, 0.64, 1.94, 1.12, 48, 54, P_IND_BLUE);
+      const ramOff = frame === 1 ? 0.22 : 0;
+      box(0.76 + ramOff, 0.74, 1.10 + ramOff, 1.16, 24, 42, P_CAST);
+      box(0.84 + ramOff, 0.84, 1.02 + ramOff, 1.08, 19, 24, P_YELLOW);
+      // Operator console at front corner
+      abBox(1.56, 1.56, 1.94, 1.94, 5, 22, P_CAST);
+      faceLeft(1.60, 1.90, 1.94, 13, 20, '#38bdf8');
+      setTower(1.80, 0.84, 54, 'green');
     } else if (sprKey === 'servo') {
-      // 2x2 Flagship 1000t Straight-Side Servo Press (4-tile centerpiece!)
+      // 2x2 1000t Straight-Side Servo Press: authentic wide-frame silhouette (NOT a green hut!)
       const slideDrop = frame === 1 ? 8 : 0;
-      shadow(0.04, 0.04, 1.96, 1.96, 0.34);
-      // Concrete pit foundation rim + heavy cast bed
-      abBox(0.04, 0.04, 1.96, 1.96, 0, 8, P_CAST);
-      hazardLeft(0.08, 1.92, 1.965, 1, 5, 12);
-      hazardRight(0.08, 1.92, 1.965, 1, 5, 12);
-      // Huge machined bolster plate
-      abBox(0.22, 0.22, 1.78, 1.78, 8, 15, P_DARK);
-      // Lower die set inside daylight opening
-      abBox(0.42, 0.42, 1.58, 1.58, 15, 22, P_STEEL);
-      // Stamped automotive body panel gleaming on lower die
-      topQuad(0.50, 0.50, 1.50, 1.50, 22.3, frame === 1 ? '#fde047' : '#e2e8f0', '#475569');
-      // 4 massive straight-side corner columns (industrial teal/ivory steel)
-      [[0.12, 0.12], [1.56, 0.12], [0.12, 1.56], [1.56, 1.56]].forEach(([u, v]) => {
-        abBox(u, v, u + 0.32, v + 0.32, 8, 52, P_TEAL);
+      shadow(0.04, 0.04, 1.96, 1.96, 0.32);
+      // Concrete foundation pit rim + yellow/black safety border
+      abBox(0.04, 0.04, 1.96, 1.96, 0, 5, P_CAST);
+      hazardLeft(0.08, 1.92, 1.96, 1, 4, 12);
+      hazardRight(0.08, 1.92, 1.96, 1, 4, 12);
+      // Foreground moving bolster track & inspection apron (v = 1.44..1.90)
+      abBox(0.28, 1.44, 1.72, 1.88, 5, 9, P_DARK);
+      abBox(0.18, 0.22, 1.82, 1.44, 5, 13, P_DARK); // Heavy press bed
+      // Lower die & gleaming automotive panel inside wide daylight opening
+      abBox(0.42, 0.40, 1.58, 1.28, 13, 20, P_STEEL);
+      topQuad(0.50, 0.48, 1.50, 1.20, 20, frame === 1 ? '#fde047' : '#e2e8f0', '#475569');
+      // 4 sturdy straight-side corner columns (Ivory x Deep Teal — slim depth v = 0.22..1.44)
+      [[0.14, 0.22], [1.56, 0.22], [0.14, 1.16], [1.56, 1.16]].forEach(([u, v]) => {
+        abBox(u, v, u + 0.30, v + 0.28, 5, 52, P_IVORY);
+        abBox(u + 0.04, v + 0.04, u + 0.26, v + 0.24, 5, 52, P_DEEP_TEAL);
       });
       // Guide posts inside opening
-      [[0.46, 0.46], [1.46, 0.46], [0.46, 1.46], [1.46, 1.46]].forEach(([u, v]) => {
-        abBox(u, v, u + 0.08, v + 0.08, 22, 34, P_IVORY);
+      [[0.46, 0.42], [1.46, 0.42], [0.46, 1.20], [1.46, 1.20]].forEach(([u, v]) => {
+        abBox(u, v, u + 0.08, v + 0.08, 20, 32, P_IVORY);
       });
-      // Heavy moving slide (ram) + upper die
-      abBox(0.42, 0.42, 1.58, 1.58, 30 - slideDrop, 38 - slideDrop, P_STEEL);
-      abBox(0.30, 0.30, 1.70, 1.70, 38 - slideDrop, 48 - slideDrop, P_PRESS_RED);
-      // Safety light curtain yellow pillars on front openings
-      abBox(0.34, 1.74, 0.40, 1.82, 15, 48, P_YELLOW);
-      abBox(1.60, 1.74, 1.66, 1.82, 15, 48, P_YELLOW);
-      // Colossal overhead CROWN housing
-      abBox(0.08, 0.08, 1.92, 1.92, 50, 68, P_TEAL);
-      abBox(0.14, 0.14, 1.86, 1.86, 62, 68, P_IVORY);
-      // Load gauge & nameplate band on front-left of crown
-      faceLeft(0.30, 1.70, 1.925, 53, 60, '#0f172a', '#cbd5e1');
-      faceLeft(0.36, 0.84, 1.93, 55, 58, '#38bdf8');
-      faceLeft(0.96, 1.64, 1.93, 55, 58, '#fde047');
-      // Twin servo motor housings on roof + catwalk railing
-      abBox(0.30, 0.30, 0.86, 0.90, 68, 79, P_DARK);
-      abBox(1.14, 0.30, 1.70, 0.90, 68, 79, P_DARK);
-      abBox(0.10, 1.80, 1.90, 1.88, 68, 73, P_YELLOW);
-      // Operator console box
-      abBox(0.04, 1.68, 0.24, 1.94, 8, 26, P_CAST);
-      lamp = signalTower(1.82, 0.22, 68, frame === 1 ? 'red' : 'green');
+      // Moving slide (ram) & upper die
+      abBox(0.42, 0.40, 1.58, 1.28, 29 - slideDrop, 36 - slideDrop, P_STEEL);
+      abBox(0.32, 0.32, 1.68, 1.32, 36 - slideDrop, 46 - slideDrop, P_PRESS_RED);
+      // Yellow safety light curtain pillars in front of press opening
+      abBox(0.36, 1.46, 0.42, 1.52, 9, 44, P_YELLOW);
+      abBox(1.58, 1.46, 1.64, 1.52, 9, 44, P_YELLOW);
+      // Compact wide CROWN overhead (clearly distinct from columns & bed)
+      abBox(0.12, 0.20, 1.88, 1.44, 50, 65, P_DEEP_TEAL);
+      abBox(0.16, 0.24, 1.84, 1.40, 60, 65, P_IVORY);
+      // Crown nameplate & load monitor strip
+      faceLeft(0.34, 1.66, 1.44, 52, 58, '#0f172a', '#cbd5e1');
+      faceLeft(0.40, 0.86, 1.44, 54, 56, '#38bdf8');
+      faceLeft(0.98, 1.60, 1.44, 54, 56, '#fde047');
+      // Twin servo motor housings on crown roof
+      abBox(0.30, 0.42, 0.84, 1.06, 65, 76, P_DARK);
+      abBox(1.16, 0.42, 1.70, 1.06, 65, 76, P_DARK);
+      // Front safety catwalk rail
+      abBox(0.14, 1.38, 1.86, 1.44, 65, 70, P_YELLOW);
+      // Operator pedestal at front-left outside pit
+      abBox(0.06, 1.62, 0.26, 1.88, 5, 23, P_CAST);
+      faceLeft(0.09, 0.23, 1.88, 16, 21, '#38bdf8');
+      setTower(1.80, 0.30, 65, frame === 1 ? 'red' : 'green');
     } else if (sprKey === 'smart_line') {
-      // 2x2 Automated Smart Cell (Yellow safety fence + articulated 6-axis robot + conveyor + vision gate)
       shadow(0.04, 0.04, 1.96, 1.96, 0.26);
       abBox(0.04, 0.04, 1.96, 1.96, 0, 3, P_DARK);
-      // Perimeter yellow safety fence posts
       [[0.06, 0.06], [1.88, 0.06], [0.06, 1.88], [1.88, 1.88], [0.97, 0.06], [0.06, 0.97]].forEach(([u, v]) => {
         abBox(u, v, u + 0.06, v + 0.06, 3, 20, P_YELLOW);
       });
-      // Back translucent safety panels
       abBox(0.06, 0.06, 1.94, 0.12, 6, 18, P_TEAL);
       abBox(0.06, 0.06, 0.12, 1.94, 6, 18, P_TEAL);
-      // Automated roller conveyor traversing cell
       abBox(0.24, 1.18, 1.78, 1.68, 3, 12, P_STEEL);
-      topQuad(0.28, 1.24, 1.74, 1.62, 12.2, '#334155', '#0f172a');
-      // Vision inspection blue gate arch over conveyor
+      topQuad(0.28, 1.24, 1.74, 1.62, 12, '#334155', '#0f172a');
       abBox(1.22, 1.12, 1.46, 1.74, 12, 30, P_IND_BLUE);
-      faceLeft(1.26, 1.42, 1.745, 22, 27, '#7dd3fc');
-      // Central articulated 6-axis orange industrial robot arm
-      abBox(0.68, 0.36, 1.16, 0.84, 3, 14, P_CAST); // Pedestal
+      faceLeft(1.26, 1.42, 1.74, 22, 27, '#7dd3fc');
+      // 6-axis articulated robot arm
+      abBox(0.68, 0.36, 1.16, 0.84, 3, 14, P_CAST);
       const reach = frame === 1 ? 0.18 : 0;
-      abBox(0.76, 0.44, 1.08, 0.76, 14, 24, P_ORANGE); // Rotating waist
-      abBox(0.78, 0.46 + reach, 1.02, 0.72 + reach, 24, 42, P_ORANGE); // Lower arm
-      abBox(0.76, 0.56 + reach, 1.06, 1.18 + reach, 36, 44, P_ORANGE); // Forearm
-      abBox(0.82, 1.06 + reach, 1.00, 1.24 + reach, 24, 36, P_DARK); // Wrist & gripper
-      lamp = signalTower(1.80, 0.22, 24, 'green');
+      abBox(0.76, 0.44, 1.08, 0.76, 14, 24, P_ORANGE);
+      abBox(0.78, 0.46 + reach, 1.02, 0.72 + reach, 24, 42, P_ORANGE);
+      abBox(0.76, 0.56 + reach, 1.06, 1.18 + reach, 36, 44, P_ORANGE);
+      abBox(0.82, 1.06 + reach, 1.00, 1.24 + reach, 24, 36, P_DARK);
+      setTower(1.80, 0.22, 24, 'green');
     } else if (sprKey === 'tandem_press') {
-      // 3x2 Colossal 3-Press Tandem Line with transfer loaders!
+      // 3x2 Unified Industrial Tandem Press Line (Ivory + Deep Teal — 3 coherent portals!)
       const slideDrop = frame === 1 ? 6 : 0;
-      shadow(0.04, 0.04, effW - 0.04, effH - 0.04, 0.34);
-      abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 7, P_CAST);
-      if (rot === 0) hazardLeft(0.08, 2.92, 1.965, 1, 5, 16);
-      else hazardRight(0.08, 2.92, 1.965, 1, 5, 16);
+      shadow(0.03, 0.04, effW - 0.03, effH - 0.04, 0.32);
+      abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 5, P_CAST);
+      if (rot === 0) hazardLeft(0.08, 2.92, 1.96, 1, 4, 16);
+      else hazardRight(0.08, 2.92, 1.96, 1, 4, 16);
 
-      // 3 linked straight-side presses along model u axis (Draw / Trim / Flange)
-      [0.08, 1.08, 2.08].forEach((u0, pi) => {
-        const pal = pi === 0 ? P_PRESS_RED : (pi === 1 ? P_TEAL : P_IND_BLUE);
+      // Front yellow-railed inspection catwalk along v = 1.50..1.88
+      box(0.08, 1.52, 2.92, 1.86, 5, 8, P_DARK);
+      box(0.08, 1.84, 2.92, 1.90, 8, 15, P_YELLOW);
+
+      // 3 unified straight-side portals along u axis (Draw / Trim / Flange)
+      [0.14, 1.12, 2.10].forEach((u0, pi) => {
         // Bolster
-        box(u0 + 0.08, 0.22, u0 + 0.76, 1.78, 7, 13, P_DARK);
-        // Lower die
-        box(u0 + 0.18, 0.42, u0 + 0.66, 1.58, 13, 19, P_STEEL);
-        // 4 columns
-        box(u0 + 0.04, 0.16, u0 + 0.20, 0.38, 7, 46, pal);
-        box(u0 + 0.64, 0.16, u0 + 0.80, 0.38, 7, 46, pal);
-        box(u0 + 0.04, 1.62, u0 + 0.20, 1.84, 7, 46, pal);
-        box(u0 + 0.64, 1.62, u0 + 0.80, 1.84, 7, 46, pal);
+        box(u0 + 0.06, 0.24, u0 + 0.72, 1.44, 5, 11, P_DARK);
+        // Lower die & stamped panel flowing down the line
+        box(u0 + 0.14, 0.42, u0 + 0.64, 1.26, 11, 17, P_STEEL);
+        const pAb = toAB(u0 + 0.18, 0.48, u0 + 0.60, 1.20);
+        topQuad(pAb.a0, pAb.b0, pAb.a1, pAb.b1, 17, '#e2e8f0', '#475569');
+        // 4 clean columns (Ivory outside, Deep Teal core)
+        [[u0 + 0.02, 0.20], [u0 + 0.58, 0.20], [u0 + 0.02, 1.24], [u0 + 0.58, 1.24]].forEach(([cu, cv]) => {
+          box(cu, cv, cu + 0.18, cv + 0.22, 5, 44, P_IVORY);
+        });
         // Moving slide + upper die
         const drop = (pi + frame) % 2 === 0 ? slideDrop : 0;
-        box(u0 + 0.18, 0.42, u0 + 0.66, 1.58, 26 - drop, 33 - drop, P_STEEL);
-        box(u0 + 0.12, 0.32, u0 + 0.72, 1.68, 33 - drop, 41 - drop, P_CAST);
-        // Top crown
-        box(u0 + 0.02, 0.12, u0 + 0.82, 1.88, 44, 58, pal);
-        // Drive motor cap
-        box(u0 + 0.22, 0.56, u0 + 0.62, 1.44, 58, 66, P_DARK);
+        box(u0 + 0.14, 0.42, u0 + 0.64, 1.26, 25 - drop, 31 - drop, P_STEEL);
+        box(u0 + 0.10, 0.34, u0 + 0.68, 1.32, 31 - drop, 38 - drop, P_DEEP_TEAL);
+        // Unified crown + drive unit
+        box(u0, 0.18, u0 + 0.78, 1.48, 42, 54, P_DEEP_TEAL);
+        box(u0 + 0.04, 0.22, u0 + 0.74, 1.44, 49, 54, P_IVORY);
+        box(u0 + 0.20, 0.52, u0 + 0.58, 1.14, 54, 62, P_DARK);
       });
-      // Orange robotic transfer bridges between presses
-      [0.88, 1.88].forEach(u => {
-        box(u, 0.82, u + 0.22, 1.18, 16, 26, P_ORANGE);
+      // Orange robotic transfer bridges connecting the 3 presses
+      [0.92, 1.90].forEach(u => {
+        box(u, 0.70, u + 0.20, 0.98, 13, 24, P_ORANGE);
       });
-      lamp = signalTower(2.80, 0.24, 58, frame === 1 ? 'red' : 'green');
+      setTower(2.80, 0.28, 54, frame === 1 ? 'red' : 'green');
     } else if (sprKey === 'giga_cast') {
-      // 3x2 Giga-Casting Mega Die-Casting Machine (platens, tie-bars, furnace & robot)
-      shadow(0.04, 0.04, effW - 0.04, effH - 0.04, 0.34);
-      abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 7, P_DARK);
-      if (rot === 0) hazardLeft(0.08, 2.92, 1.965, 1, 5, 16);
-      else hazardRight(0.08, 2.92, 1.965, 1, 5, 16);
-      // Giant fixed & moving platens + extreme tie bars
-      box(0.18, 0.20, 0.56, 1.80, 7, 56, P_CAST);
-      box(0.96, 0.20, 1.32, 1.80, 7, 56, P_TEAL);
-      box(1.62, 0.24, 1.96, 1.76, 7, 52, P_DARK);
-      // Huge tie bars
-      [[0.24, 0.24], [0.24, 1.64]].forEach(([_, v]) => {
-        box(0.18, v, 1.96, v + 0.14, 14, 20, P_IVORY);
-        box(0.18, v, 1.96, v + 0.14, 42, 48, P_IVORY);
+      // 3x2 Giga-Casting Mega Die-Casting Machine (Z-buffer renders tie-bars cleanly through platens!)
+      shadow(0.03, 0.04, effW - 0.03, effH - 0.04, 0.32);
+      abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 5, P_DARK);
+      if (rot === 0) hazardLeft(0.08, 2.92, 1.96, 1, 4, 16);
+      else hazardRight(0.08, 2.92, 1.96, 1, 4, 16);
+      // Giant fixed & moving platens
+      box(0.16, 0.22, 0.52, 1.76, 5, 54, P_CAST);
+      box(0.96, 0.22, 1.30, 1.76, 5, 54, P_DEEP_TEAL);
+      box(1.62, 0.28, 1.94, 1.70, 5, 50, P_DARK);
+      // 4 massive tie bars
+      [[0.26], [1.60]].forEach(([v]) => {
+        box(0.12, v, 1.98, v + 0.14, 14, 20, P_IVORY);
+        box(0.12, v, 1.98, v + 0.14, 40, 46, P_IVORY);
       });
       // Center giant aluminum die core
-      const openOff = frame === 1 ? 0 : 0.12;
-      box(0.56, 0.52, 0.96 - openOff, 1.48, 16, 44, P_STEEL);
-      // Molten aluminum holding furnace & dosing sleeve
-      box(2.04, 0.24, 2.86, 1.18, 7, 34, P_CAST);
-      const mAb = toAB(2.14, 0.34, 2.76, 1.08);
-      topQuad(mAb.a0, mAb.b0, mAb.a1, mAb.b1, 34.3, '#f97316', '#7c2d12');
-      // Take-out orange robot arm on front right
-      box(2.16, 1.32, 2.66, 1.78, 7, 16, P_DARK);
+      const openOff = frame === 1 ? 0 : 0.10;
+      box(0.52, 0.52, 0.96 - openOff, 1.46, 16, 42, P_STEEL);
+      // Molten aluminum holding furnace
+      box(2.04, 0.22, 2.86, 1.18, 5, 34, P_CAST);
+      const mAb = toAB(2.14, 0.32, 2.76, 1.08);
+      topQuad(mAb.a0, mAb.b0, mAb.a1, mAb.b1, 34, '#f97316', '#7c2d12');
+      // Take-out orange robot arm
+      box(2.16, 1.32, 2.66, 1.78, 5, 16, P_DARK);
       box(2.26, 1.42, 2.56, 1.68, 16, 42, P_ORANGE);
       box(1.76, 1.42, 2.46, 1.68, 36, 44, P_ORANGE);
-      lamp = signalTower(0.30, 0.26, 56, frame === 1 ? 'red' : 'green');
+      setTower(0.30, 0.28, 54, frame === 1 ? 'red' : 'green');
     }
 
-    return lamp;
+    flushTo(ctx);
+    return paintSignalTower(ctx, tower);
   }
 
   function getFacilityCanvas(sprKey, rot = 0, frame = 0) {
     const key = `${sprKey}:${rot ? 1 : 0}:${frame ? 1 : 0}`;
     if (facCanvasCache.has(key)) return facCanvasCache.get(key);
 
-    const dims = {
-      cad: [1, 1], mc: [1, 1], polish: [1, 1], press: [1, 1], shelf: [1, 1],
-      plant: [1, 1], vending: [1, 1], die_yard: [1, 1], weld: [1, 1],
-      wire: [2, 1], cae: [2, 1], mc5: [2, 1], cmm: [2, 1], heat_furnace: [2, 1],
-      spotting_press: [2, 2], gantry_mc: [2, 2], servo: [2, 2], smart_line: [2, 2],
-      tandem_press: [3, 2], giga_cast: [3, 2]
-    };
-    const [mw, mh] = dims[sprKey] || [1, 1];
+    const [mw, mh] = FAC_DIMS[sprKey] || [1, 1];
     const effW = rot ? mh : mw;
     const effH = rot ? mw : mh;
 
@@ -802,7 +795,7 @@
       cv.height = h;
       const c = cv.getContext('2d');
       c.imageSmoothingEnabled = false;
-      const lamp = drawFacilityModel(c, sprKey, ox, oy, rot ? 1 : 0, frame ? 1 : 0);
+      const lamp = drawFacilityModel(c, sprKey, w, h, ox, oy, rot ? 1 : 0, frame ? 1 : 0);
       entry.canvas = cv;
       entry.lampX = lamp.x;
       entry.lampY = lamp.y;
@@ -837,7 +830,6 @@
   ];
   const PAL_CLIENT = { K:'#111827', W:'#f8fafc', A:'#2563eb', G:'#38bdf8', S:'#f5d0a9', C:'#1e3a8a', T:'#eab308', B:'#92400e', P:'#1f2937' };
 
-  // Higher-density 14x19 Kairosoft-style factory craftsman sprites (frame A / B)
   const SPR_WORKER_A = [
     '....KKKKKK....',
     '...KHHHHHHK...',

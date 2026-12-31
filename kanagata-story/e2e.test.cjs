@@ -99,6 +99,11 @@ async function runE2E() {
     };
     await sleep(450);
     await saveShot('factory_4x4.png');
+    await evalJs(`document.getElementById('cam-in').click(); document.getElementById('cam-in').click(); document.getElementById('cam-in').click();`);
+    await sleep(250);
+    await saveShot('closeup_4x4.png');
+    await evalJs(`document.getElementById('cam-reset').click();`);
+    await sleep(150);
 
     // 2. Order 2 projects, verify 0% QCD projection is NOT Q 4点, cutin does not overlap assign modal, and quick staff assign works
     await evalJs(`document.getElementById('dock-new').click()`);
@@ -291,8 +296,13 @@ async function runE2E() {
     await sleep(600);
     await evalJs(`document.getElementById('btn-title-continue').click()`);
     await sleep(550);
-    // Capture screenshot 2: 10x10 Mother Factory Showcase
+    // Capture screenshot 2: 10x10 Mother Factory Showcase & Closeup
     await saveShot('factory_10x10.png');
+    await evalJs(`document.getElementById('cam-in').click(); document.getElementById('cam-in').click(); document.getElementById('cam-in').click(); document.getElementById('cam-in').click();`);
+    await sleep(250);
+    await saveShot('closeup_10x10.png');
+    await evalJs(`document.getElementById('cam-reset').click();`);
+    await sleep(150);
 
     // Open R&D via #rp-float tap
     await evalJs(`document.getElementById('rp-float').click()`);

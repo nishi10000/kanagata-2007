@@ -178,11 +178,26 @@
         : (G.placed.find(p => p.id === buildMode.placeId)?.type || 'cad');
       const ignoreId = buildMode.mode === 'move' ? buildMode.placeId : null;
       const rot = buildMode.rot || 0;
-      if (!sim.canPlaceAt(G, tile.c, tile.r, checkType, ignoreId, rot)) {
-        SFX.bug(); showToast('⚠ 置けないマスです（回転や端位置を確認）');
-        return;
+      let targetC = tile.c, targetR = tile.r;
+      if (!sim.canPlaceAt(G, targetC, targetR, checkType, ignoreId, rot)) {
+        // Auto-snap multi-tile anchor so tapping an outer/edge cell of an open area still works
+        const sz = sim.getEffectiveSize(checkType, rot);
+        let snapped = false;
+        for (let dc = 0; dc < sz.w && !snapped; dc++) {
+          for (let dr = 0; dr < sz.h && !snapped; dr++) {
+            if (dc === 0 && dr === 0) continue;
+            const nc = tile.c - dc, nr = tile.r - dr;
+            if (sim.canPlaceAt(G, nc, nr, checkType, ignoreId, rot)) {
+              targetC = nc; targetR = nr; snapped = true;
+            }
+          }
+        }
+        if (!snapped) {
+          SFX.bug(); showToast('⚠ 置けないマスです（回転や端位置を確認）');
+          return;
+        }
       }
-      buildMode.ghost = { c: tile.c, r: tile.r };
+      buildMode.ghost = { c: targetC, r: targetR };
       updateBuildBannerInfo();
       document.getElementById('build-confirm').classList.add('show');
       SFX.tap();
