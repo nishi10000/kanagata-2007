@@ -8,7 +8,8 @@
     : KG.data;
 
   const {
-    FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, TRENDS,
+    FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, FACILITY_ADDONS, RD_TECHS,
+    CLIENT_RANKS, CERT_LEVELS, TRENDS,
     OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
@@ -21,14 +22,55 @@
   function getFacility(type) { return FACILITIES.find(f => f.id === type) || FACILITIES[0]; }
   function getFactory(G) { return FACTORIES[G.factoryLv] || FACTORIES[0]; }
   function getFloorType(id) { return FLOOR_TYPES.find(f => f.id === id) || FLOOR_TYPES[0]; }
+  function getAddon(id) { return FACILITY_ADDONS.find(a => a.id === id) || null; }
+  function getRdTech(id) { return RD_TECHS.find(t => t.id === id) || null; }
   function getJob(id) { return JOBS.find(j => j.id === id) || JOBS[0]; }
   function getTrait(id) { return STAFF_TRAITS.find(t => t.id === id) || STAFF_TRAITS[0]; }
+  function getCertLevel(lv) { return CERT_LEVELS[Math.max(0, Math.min(CERT_LEVELS.length - 1, lv || 0))]; }
   function getOem(id) { return OEMS.find(o => o.id === id) || OEMS[0]; }
   function getMethod(id) { return METHODS.find(m => m.id === id) || METHODS[0]; }
   function getPart(id) { return PARTS.find(p => p.id === id) || PARTS[0]; }
   function getPolicy(id) { return POLICIES.find(p => p.id === id) || POLICIES[0]; }
   function getTreatment(id) { return TREATMENTS.find(t => t.id === id) || TREATMENTS[0]; }
   function getComboRank(m, p) { return COMBO_TABLE[`${m}:${p}`] || 'B'; }
+
+  function getStaffTraits(s) {
+    const out = [];
+    if (s?.trait) out.push(getTrait(s.trait));
+    if (s?.subTrait && s.subTrait !== s.trait) out.push(getTrait(s.subTrait));
+    return out;
+  }
+  function staffHasTrait(s, traitId) {
+    return s?.trait === traitId || s?.subTrait === traitId;
+  }
+
+  function getEffectiveSize(type, rot = 0) {
+    const f = getFacility(type);
+    const bw = f.w || 1, bh = f.h || 1;
+    return rot === 1 ? { w: bh, h: bw } : { w: bw, h: bh };
+  }
+
+  function getClientRankInfo(G, oemId) {
+    const rep = Math.max(0, (G.clientRep && G.clientRep[oemId]) || 0);
+    let cur = CLIENT_RANKS[0];
+    let next = CLIENT_RANKS[1] || null;
+    for (let i = 0; i < CLIENT_RANKS.length; i++) {
+      if (rep >= CLIENT_RANKS[i].min) {
+        cur = CLIENT_RANKS[i];
+        next = CLIENT_RANKS[i + 1] || null;
+      }
+    }
+    const oem = getOem(oemId);
+    return { rep, rank: cur.rank, label: cur.label, cls: cur.cls, payMult: cur.payMult, nextMin: next ? next.min : null, nextRank: next ? next.rank : null, makerName: oem.makerName || oem.name };
+  }
+
+  function isSeriesOrderEligible(G, oemId, partId) {
+    const rk = getClientRankInfo(G, oemId);
+    if (rk.rank !== 'A' && rk.rank !== 'S') return false;
+    const recentSame = (G.lastOemId === oemId && G.lastPartId && G.lastPartId !== partId);
+    const activeSame = (G.projects || []).some(p => p.type === 'main' && p.oemId === oemId && p.partId !== partId);
+    return !!(recentSame || activeSame);
+  }
 
   function comboMeta(rank) {
     if (rank === 'S') return { label: '傑作!!', mult: 1.4, cls: 'tag-s' };
@@ -55,7 +97,7 @@
     const methodLv = {}; METHODS.forEach(m => { methodLv[m.id] = carry?.methodLv?.[m.id] || 1; });
 
     return {
-      schemaVersion: 6,
+      schemaVersion: 7,
       companyName: '浜風金型工業',
       tutStep: 0, tutDone: false, bailoutDebt: 0, lastBailoutYr: 0,
       introShown: false,
@@ -71,18 +113,30 @@
       discoveredSpecs: carry?.discoveredSpecs || {},
       discoveredDirParts: carry?.discoveredDirParts || {},
       claimedMissions: carry?.claimedMissions || {},
+      researched: carry?.researched ? { ...carry.researched } : {},
+      clientRep: { g1: 0, g2: 0, g3: 0, g4: 0, g5: 0, g6: 0, ...(carry?.clientRep || {}) },
+      lastOemId: null,
+      lastPartId: null,
+      stampingRuns: [],
+      nextStampId: 1,
       activeTrend: null,
       floorPaint: {},
       placed: [
-        { id: 1, type: 'cad', c: 0, r: 1 },
-        { id: 2, type: 'mc', c: 1, r: 0 },
-        { id: 3, type: 'polish', c: 2, r: 2 },
-        { id: 4, type: 'plant', c: 0, r: 3 }
+        { id: 1, type: 'cad', c: 0, r: 1, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+        { id: 2, type: 'mc', c: 1, r: 0, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+        { id: 3, type: 'polish', c: 2, r: 2, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+        { id: 4, type: 'plant', c: 0, r: 3, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] }
       ],
       nextPlaceId: 5,
-      staff: INITIAL_STAFF_DEFS.map(d => ({
+      staff: INITIAL_STAFF_DEFS.map((d, idx) => ({
         ...d,
+        c: idx === 0 ? 1.1 : 2.3,
+        r: idx === 0 ? 2.5 : 1.1,
+        tc: idx === 0 ? 1.1 : 2.3,
+        tr: idx === 0 ? 2.5 : 1.1,
         jobLv: { ...(d.jobLv || { [d.job]: 1 }) },
+        certLv: 0,
+        subTrait: null,
         assignedProjId: null,
         fire: 0, bubble: '', bubbleT: 0
       })),
@@ -166,6 +220,7 @@
       challengeDone: !!raw.challengeDone,
       isRush: !!raw.isRush,
       isLowball: !!raw.isLowball,
+      isSeriesOrder: !!raw.isSeriesOrder,
       priority: raw.priority || (raw.isRush ? 'high' : 'normal'),
       deadlineWeeks,
       elapsedWeeks: raw.elapsedWeeks || 0,
@@ -186,22 +241,91 @@
     const base = createInitialState();
     if (!parsed || typeof parsed !== 'object') return base;
     const G = { ...base, ...parsed };
-    G.schemaVersion = 6;
+    G.schemaVersion = 7;
     G.stats = { maxConcurrent: 0, rushCleared: 0, totalProfit: 0, ...(parsed.stats || {}) };
     G.discoveredDirParts = { ...(parsed.discoveredDirParts || {}) };
     G.claimedMissions = { ...(parsed.claimedMissions || {}) };
+    G.researched = { ...(parsed.researched || {}) };
+    G.clientRep = { g1: 0, g2: 0, g3: 0, g4: 0, g5: 0, g6: 0, ...(parsed.clientRep || {}) };
+    G.lastOemId = parsed.lastOemId || null;
+    G.lastPartId = parsed.lastPartId || null;
+    G.stampingRuns = Array.isArray(parsed.stampingRuns)
+      ? parsed.stampingRuns.filter(r => r && r.weeksLeft > 0).map((r, i) => ({
+        id: r.id || (i + 1),
+        title: r.title || '量産プレス品',
+        oemId: r.oemId || 'g1',
+        weeksLeft: r.weeksLeft,
+        totalWeeks: r.totalWeeks || r.weeksLeft,
+        perWeek: r.perWeek || 30,
+        capUsed: r.capUsed || 0.7
+      }))
+      : [];
+    G.nextStampId = parsed.nextStampId || (G.stampingRuns.length + 1);
     G.milestoneQueue = Array.isArray(parsed.milestoneQueue) ? parsed.milestoneQueue : [];
     G.eventCooldown = typeof parsed.eventCooldown === 'number' ? Math.max(2, parsed.eventCooldown) : 8;
     G.rushOffer = parsed.rushOffer && typeof parsed.rushOffer === 'object' ? parsed.rushOffer : null;
     G.rushCooldown = typeof parsed.rushCooldown === 'number' ? Math.max(0, parsed.rushCooldown) : 5;
 
-    // Staff trait & assignedProjId migration
+    // Normalize & safely relocate enlarged multi-tile facilities so zero overlaps/OOB happen
+    const rawPlaced = Array.isArray(parsed.placed) ? parsed.placed : base.placed;
+    const placedFinal = [];
+    const refunds = [];
+    const grid = getFactory(G).grid;
+    const tempG = { ...G, placed: placedFinal };
+    let nextPId = parsed.nextPlaceId || 1;
+    // Place smaller ones last or keep order so existing machines stay put when possible
+    rawPlaced.forEach(item => {
+      if (!item || !item.type) return;
+      const f = getFacility(item.type);
+      const norm = {
+        id: item.id || nextPId++,
+        type: f.id,
+        c: typeof item.c === 'number' ? item.c : 0,
+        r: typeof item.r === 'number' ? item.r : 0,
+        rot: item.rot ? 1 : 0,
+        lv: Math.max(1, Math.min(5, item.lv || 1)),
+        xp: Math.max(0, item.xp || 0),
+        cond: typeof item.cond === 'number' ? Math.max(0, Math.min(100, item.cond)) : 100,
+        addons: Array.isArray(item.addons) ? item.addons.slice(0, 2) : []
+      };
+      if (norm.id >= nextPId) nextPId = norm.id + 1;
+      if (canPlaceAt(tempG, norm.c, norm.r, norm.type, null, norm.rot)) {
+        placedFinal.push(norm);
+        return;
+      }
+      // Try auto-relocation (both rotations)
+      let placedOk = false;
+      for (const tryRot of [norm.rot, norm.rot ? 0 : 1]) {
+        for (let r = 0; r < grid && !placedOk; r++) {
+          for (let c = 0; c < grid && !placedOk; c++) {
+            if (canPlaceAt(tempG, c, r, norm.type, null, tryRot)) {
+              norm.c = c; norm.r = r; norm.rot = tryRot;
+              placedFinal.push(norm);
+              placedOk = true;
+            }
+          }
+        }
+      }
+      if (!placedOk) {
+        G.money = (G.money || 0) + f.cost;
+        refunds.push(f.name);
+      }
+    });
+    G.placed = placedFinal;
+    G.nextPlaceId = nextPId;
+    if (refunds.length) {
+      G.ticker = `♻ 大型化に伴い空き不足の「${refunds.join('・')}」を100%返金しました`;
+    }
+
+    // Staff trait, certLv, subTrait & assignedProjId migration
     G.staff = (Array.isArray(parsed.staff) ? parsed.staff : base.staff).map((s, idx) => {
       const poolDef = HIRE_POOL.find(h => h.name === s.name) || INITIAL_STAFF_DEFS.find(h => h.name === s.name);
       return {
         ...s,
         id: s.id || (idx + 1),
         jobLv: s.jobLv || { [s.job || 'cad']: 1 },
+        certLv: s.certLv || 0,
+        subTrait: s.subTrait || null,
         trait: s.trait || poolDef?.trait || STAFF_TRAITS[idx % STAFF_TRAITS.length].id,
         assignedProjId: s.assignedProjId ?? null,
         fire: s.fire || 0, bubble: s.bubble || '', bubbleT: s.bubbleT || 0
@@ -241,35 +365,58 @@
     return G;
   }
 
-  /* ==================== LAYOUT, SYNERGY & CAPACITY ==================== */
-  function getFootprint(c, r, type) {
-    const f = getFacility(type), w = f.w || 1, h = f.h || 1, cells = [];
+  /* ==================== LAYOUT, SYNERGY, FLOOR & CAPACITY ==================== */
+  function getFootprint(c, r, type, rot = 0) {
+    const { w, h } = getEffectiveSize(type, rot);
+    const cells = [];
     for (let dc = 0; dc < w; dc++) for (let dr = 0; dr < h; dr++) cells.push({ c: c + dc, r: r + dr });
     return cells;
   }
 
   function getPlacedAt(G, c, r) {
-    return G.placed.find(p => getFootprint(p.c, p.r, p.type).some(cell => cell.c === c && cell.r === r));
+    return G.placed.find(p => getFootprint(p.c, p.r, p.type, p.rot || 0).some(cell => cell.c === c && cell.r === r));
   }
 
-  function canPlaceAt(G, c, r, type, ignoreId = null) {
+  function canPlaceAt(G, c, r, type, ignoreId = null, rot = 0) {
     const grid = getFactory(G).grid;
-    for (const cell of getFootprint(c, r, type)) {
+    for (const cell of getFootprint(c, r, type, rot)) {
       if (cell.c < 0 || cell.c >= grid || cell.r < 0 || cell.r >= grid) return false;
-      const hit = G.placed.find(p => p.id !== ignoreId && getFootprint(p.c, p.r, p.type).some(o => o.c === cell.c && o.r === cell.r));
+      const hit = G.placed.find(p => p.id !== ignoreId && getFootprint(p.c, p.r, p.type, p.rot || 0).some(o => o.c === cell.c && o.r === cell.r));
       if (hit) return false;
     }
     return true;
   }
 
   function minItemDist(a, b) {
-    const ca = getFootprint(a.c, a.r, a.type), cb = getFootprint(b.c, b.r, b.type);
+    const ca = getFootprint(a.c, a.r, a.type, a.rot || 0);
+    const cb = getFootprint(b.c, b.r, b.type, b.rot || 0);
     let best = 999;
     for (const x of ca) for (const y of cb) {
       const d = Math.max(Math.abs(x.c - y.c), Math.abs(x.r - y.r));
       if (d < best) best = d;
     }
     return best;
+  }
+
+  function itemHasAdjacentFloor(G, item, floorId) {
+    const grid = getFactory(G).grid;
+    const fp = getFootprint(item.c, item.r, item.type, item.rot || 0);
+    const fpSet = new Set(fp.map(x => `${x.c},${x.r}`));
+    for (const cell of fp) {
+      for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nc = cell.c + dc, nr = cell.r + dr;
+        if (nc < 0 || nc >= grid || nr < 0 || nr >= grid) continue;
+        const key = `${nc},${nr}`;
+        if (fpSet.has(key)) continue;
+        if ((G.floorPaint && G.floorPaint[key]) === floorId) return true;
+      }
+    }
+    return false;
+  }
+
+  function itemOnFloor(G, item, floorId) {
+    const fp = getFootprint(item.c, item.r, item.type, item.rot || 0);
+    return fp.some(cell => (G.floorPaint && G.floorPaint[`${cell.c},${cell.r}`]) === floorId);
   }
 
   function computeLayoutBonuses(G, extraItem = null, ignoreId = null) {
@@ -316,36 +463,306 @@
     });
 
     let desBonus = 0, macBonus = 0, finBonus = 0, adjBonus = 0, energyBonus = 0;
+    let safetyLinkedCount = 0, epoxyLinkedCount = 0, cleanLinkedCount = 0;
+    let addonSpdBonus = 0, addonBugMult = 1.0, toolBreakMult = 1.0;
+    let spottingBugCut = 0;
+
     list.forEach(p => {
       const f = getFacility(p.type);
-      if (f.bonus.des) desBonus += f.bonus.des;
-      if (f.bonus.mac) macBonus += f.bonus.mac;
-      if (f.bonus.fin) finBonus += f.bonus.fin;
-      if (f.bonus.adj) adjBonus += f.bonus.adj;
-      if (f.bonus.energy) energyBonus += f.bonus.energy;
+      const lvMult = 1 + ((p.lv || 1) - 1) * 0.20;
+      if (f.bonus.des) desBonus += Math.round(f.bonus.des * lvMult);
+      if (f.bonus.mac) macBonus += Math.round(f.bonus.mac * lvMult);
+      if (f.bonus.fin) finBonus += Math.round(f.bonus.fin * lvMult);
+      if (f.bonus.adj) adjBonus += Math.round(f.bonus.adj * lvMult);
+      if (f.bonus.energy) energyBonus += Math.round(f.bonus.energy * lvMult);
+
+      // Facility addons
+      (p.addons || []).forEach(aid => {
+        const ad = getAddon(aid);
+        if (!ad) return;
+        if (ad.bonus?.des) desBonus += ad.bonus.des;
+        if (ad.bonus?.mac) macBonus += ad.bonus.mac;
+        if (ad.bonus?.fin) finBonus += ad.bonus.fin;
+        if (ad.bonus?.adj) adjBonus += ad.bonus.adj;
+        if (ad.spdAdd) addonSpdBonus += ad.spdAdd;
+        if (ad.bugMult) addonBugMult *= ad.bugMult;
+        if (ad.toolBreakMult) toolBreakMult *= ad.toolBreakMult;
+      });
+
+      // Floor tile practical bonuses
+      if (itemHasAdjacentFloor(G, p, 'safety')) {
+        safetyLinkedCount++;
+        adjBonus += 1;
+      }
+      if (itemOnFloor(G, p, 'epoxy') && ['mc', 'mc5', 'gantry_mc', 'wire', 'polish', 'weld', 'heat_furnace', 'spotting_press'].includes(p.type)) {
+        epoxyLinkedCount++;
+        if (f.phase === 'machining') macBonus += 2;
+        else finBonus += 2;
+      }
+      if (itemOnFloor(G, p, 'clean') && ['cad', 'cae_soft', 'cmm', 'wire', 'shelf'].includes(p.type)) {
+        cleanLinkedCount++;
+        desBonus += 3;
+        addonBugMult *= 0.96;
+      }
+      if (p.type === 'spotting_press') {
+        spottingBugCut += (p.lv || 1) >= 3 ? 2 : 1;
+      }
     });
+
+    const aisleSpdMult = 1 + Math.min(0.16, safetyLinkedCount * 0.02);
     let synMult = 1 + Math.min(0.8, activeSynergies.length * 0.08);
     activeSpecs.forEach(sp => { synMult *= sp.bonus.mult; });
-    return { counts, activeSynergies, activeSpecs, desBonus, macBonus, finBonus, adjBonus, energyBonus, synMult };
+    return {
+      counts, activeSynergies, activeSpecs,
+      desBonus, macBonus, finBonus, adjBonus, energyBonus, synMult,
+      safetyLinkedCount, epoxyLinkedCount, cleanLinkedCount, aisleSpdMult,
+      addonSpdBonus, addonBugMult: Math.max(0.5, addonBugMult), toolBreakMult: Math.max(0.35, toolBreakMult),
+      hasCmm: (counts.cmm || 0) > 0,
+      hasHeatFurnace: (counts.heat_furnace || 0) > 0,
+      spottingBugCut
+    };
+  }
+
+  function getStampingCapUsed(G) {
+    return (G.stampingRuns || []).reduce((sum, r) => sum + (r.capUsed || 0.7), 0);
+  }
+
+  function getMaxStampingSlots(G) {
+    const hasHeavyPress = G.placed.some(p => ['servo', 'tandem_press', 'giga_cast'].includes(p.type));
+    const hasAnyPress = G.placed.some(p => ['press', 'servo', 'tandem_press', 'giga_cast'].includes(p.type));
+    if (!hasAnyPress) return 0;
+    return 1 + (hasHeavyPress ? 1 : 0) + (G.researched?.stamping_iatf ? 1 : 0);
   }
 
   function computeMachineCapacities(G) {
     const raw = { design: 0, machining: 0, finishing: 0, tryout: 0 };
     G.placed.forEach(p => {
       const f = getFacility(p.type);
+      const lvMult = 1 + ((p.lv || 1) - 1) * 0.12;
+      const cond = typeof p.cond === 'number' ? p.cond : 100;
+      const condMult = cond >= 60 ? 1.0 : (cond >= 35 ? 0.85 : 0.65);
+      let addonCap = 0;
+      (p.addons || []).forEach(aid => { const ad = getAddon(aid); if (ad?.capAdd) addonCap += ad.capAdd; });
+
       if (f.capMap) {
-        Object.entries(f.capMap).forEach(([k, v]) => { raw[k] = (raw[k] || 0) + v; });
+        Object.entries(f.capMap).forEach(([k, v]) => { raw[k] = (raw[k] || 0) + (v + addonCap * 0.5) * lvMult * condMult; });
       } else if (f.phase && f.phase !== 'any' && f.cap) {
-        raw[f.phase] = (raw[f.phase] || 0) + f.cap;
+        raw[f.phase] = (raw[f.phase] || 0) + (f.cap + addonCap) * lvMult * condMult;
       }
     });
+    const stampingCapUsed = getStampingCapUsed(G);
     return {
       design: raw.design > 0 ? raw.design : 0.5,
       machining: raw.machining > 0 ? raw.machining : 0.45,
       finishing: raw.finishing > 0 ? raw.finishing : 0.6,
-      tryout: raw.tryout > 0 ? raw.tryout : 0,
+      tryout: Math.max(0, raw.tryout - stampingCapUsed),
+      rawTryout: raw.tryout,
+      stampingCapUsed,
       hasOwnPress: raw.tryout > 0
     };
+  }
+
+  /* ==================== FACILITY GROWTH, ADDONS & MAINTENANCE ==================== */
+  function getFacilityUpgradeCost(G, item) {
+    const f = getFacility(item.type);
+    const lv = item.lv || 1;
+    if (lv >= 5) return { max: true, cost: 0, rp: 0, discounted: false, reqXp: 0 };
+    const reqXp = lv * 16;
+    const discounted = (item.xp || 0) >= reqXp;
+    const baseCost = Math.round(f.cost * (0.42 + lv * 0.18));
+    const cost = discounted ? Math.round(baseCost * 0.75) : baseCost;
+    const rp = 4 + lv * 3;
+    return { max: false, cost, rp, discounted, reqXp };
+  }
+
+  function upgradeFacility(G, placeId) {
+    const item = G.placed.find(p => p.id === placeId);
+    if (!item) return { ok: false, reason: '設備が見つかりません' };
+    const info = getFacilityUpgradeCost(G, item);
+    if (info.max) return { ok: false, reason: 'すでに最大Lv5です' };
+    if (G.money < info.cost || G.rp < info.rp) return { ok: false, reason: '資金または研究Pが不足しています' };
+    G.money -= info.cost;
+    G.rp -= info.rp;
+    item.lv = (item.lv || 1) + 1;
+    item.cond = 100;
+    return { ok: true, item, cost: info.cost, rp: info.rp, discounted: info.discounted };
+  }
+
+  function getAvailableAddonsForFacility(G, item) {
+    if (!item) return [];
+    const owned = item.addons || [];
+    return FACILITY_ADDONS.filter(ad => ad.targets.includes(item.type) && !owned.includes(ad.id));
+  }
+
+  function equipFacilityAddon(G, placeId, addonId) {
+    const item = G.placed.find(p => p.id === placeId);
+    const ad = getAddon(addonId);
+    if (!item || !ad) return { ok: false, reason: '対象が見つかりません' };
+    item.addons = item.addons || [];
+    if (item.addons.length >= 2) return { ok: false, reason: '装着枠(最大2枠)がいっぱいです' };
+    if (item.addons.includes(addonId)) return { ok: false, reason: 'すでに装着済みです' };
+    if (!ad.targets.includes(item.type)) return { ok: false, reason: 'この設備には適合しません' };
+    if (ad.reqRd && !(G.researched && G.researched[ad.reqRd])) {
+      const rd = getRdTech(ad.reqRd);
+      return { ok: false, reason: `要R&D「${rd ? rd.name : ad.reqRd}」` };
+    }
+    if (G.money < ad.cost) return { ok: false, reason: '資金が不足しています' };
+    G.money -= ad.cost;
+    item.addons.push(addonId);
+    return { ok: true, item, addon: ad };
+  }
+
+  function removeFacilityAddon(G, placeId, addonId) {
+    const item = G.placed.find(p => p.id === placeId);
+    if (!item || !(item.addons || []).includes(addonId)) return { ok: false };
+    item.addons = item.addons.filter(id => id !== addonId);
+    return { ok: true, item };
+  }
+
+  function getFacilityMaintCost(G, item) {
+    const f = getFacility(item.type);
+    const wear = Math.max(0, 100 - (typeof item.cond === 'number' ? item.cond : 100));
+    if (wear <= 0) return 0;
+    const raw = Math.max(5, Math.round((wear * (0.35 + f.cost / 2400))));
+    return G.researched?.tpm_kaizen ? Math.max(3, Math.round(raw * 0.7)) : raw;
+  }
+
+  function maintainFacility(G, placeId) {
+    const item = G.placed.find(p => p.id === placeId);
+    if (!item) return { ok: false, reason: '設備が見つかりません' };
+    const cost = getFacilityMaintCost(G, item);
+    if (cost === 0) return { ok: false, reason: 'すでに絶好調(100%)です' };
+    if (G.money - cost < getFactory(G).creditLimit) return { ok: false, reason: '資金が不足しています' };
+    G.money -= cost;
+    item.cond = 100;
+    return { ok: true, item, cost };
+  }
+
+  function maintainAllFacilities(G) {
+    let totalCost = 0, count = 0;
+    const targets = G.placed.filter(p => (p.cond ?? 100) < 98);
+    targets.forEach(p => { totalCost += getFacilityMaintCost(G, p); });
+    if (targets.length === 0) return { ok: false, reason: '点検が必要な設備はありません' };
+    if (G.money - totalCost < getFactory(G).creditLimit) return { ok: false, reason: `資金不足（必要:${totalCost}万）` };
+    G.money -= totalCost;
+    targets.forEach(p => { p.cond = 100; count++; });
+    return { ok: true, count, totalCost };
+  }
+
+  /* ==================== R&D TECH TREE ==================== */
+  function researchTech(G, techId) {
+    const t = getRdTech(techId);
+    if (!t) return { ok: false, reason: '技術が見つかりません' };
+    G.researched = G.researched || {};
+    if (G.researched[techId]) return { ok: false, reason: '研究開発済みです' };
+    if (G.factoryLv < t.reqFactoryLv) return { ok: false, reason: `工場Lv${t.reqFactoryLv + 1}(${FACTORIES[t.reqFactoryLv].grid}×${FACTORIES[t.reqFactoryLv].grid})が必要` };
+    if (G.rp < t.rp || G.money < t.cost) return { ok: false, reason: '研究Pまたは資金が不足しています' };
+    G.rp -= t.rp;
+    G.money -= t.cost;
+    G.researched[techId] = true;
+    const msgs = [];
+    if (techId === 'method_tandem_rd') {
+      G.unlockedMethods.tandem = true;
+      G.unlockedMethods.transfer = true;
+      G.methodLv.tandem = Math.min(5, (G.methodLv.tandem || 1) + 1);
+      G.methodLv.transfer = Math.min(5, (G.methodLv.transfer || 1) + 1);
+      msgs.push('方式「タンデム」「トランスファー」解禁！');
+    } else if (techId === 'method_hot_rd') {
+      G.unlockedMethods.hot = true;
+      msgs.push('方式「ホットスタンプ型」解禁！');
+    } else if (techId === 'giga_die_rd') {
+      G.unlockedMethods.giga = true;
+      msgs.push('方式「大型ダイカスト型」＆「ギガキャスト大型成形機」解禁！');
+    }
+    return { ok: true, tech: t, msgs };
+  }
+
+  /* ==================== IN-HOUSE STAMPING CONTRACTS ==================== */
+  function buildStampingOffer(G, p, totalScore) {
+    if (totalScore < 24 || p.bugs > 1) return null;
+    const maxSlots = getMaxStampingSlots(G);
+    if (maxSlots <= 0 || (G.stampingRuns || []).length >= maxSlots) return null;
+    const oem = getOem(p.oemId);
+    const rk = getClientRankInfo(G, p.oemId);
+    const feederMult = G.placed.some(pl => (pl.addons || []).includes('coil_feeder')) ? 1.30 : 1.0;
+    const iatfMult = G.researched?.stamping_iatf ? 1.25 : 1.0;
+    const gigaMult = G.placed.some(pl => pl.type === 'giga_cast') ? 1.18 : 1.0;
+    const dieQual = Math.max(0.9, Math.min(1.8, (p.stats.prod + p.stats.dura) / (75 * oem.mult)));
+    const capUsed = oem.tier >= 5 ? 1.3 : (oem.tier >= 3 ? 1.0 : 0.7);
+    const weeks = 8;
+    const perWeek = Math.max(28, Math.round((oem.basePay * 0.62 * dieQual * rk.payMult * feederMult * iatfMult * gigaMult) / weeks));
+    return {
+      title: `${p.title} 量産`,
+      oemId: p.oemId,
+      weeks,
+      perWeek,
+      totalIncome: perWeek * weeks,
+      capUsed
+    };
+  }
+
+  function startStampingContract(G, offer) {
+    if (!offer) return { ok: false, reason: 'オファーがありません' };
+    G.stampingRuns = G.stampingRuns || [];
+    if (G.stampingRuns.length >= getMaxStampingSlots(G)) return { ok: false, reason: '量産受託枠が上限です' };
+    const run = {
+      id: G.nextStampId++,
+      title: offer.title,
+      oemId: offer.oemId,
+      weeksLeft: offer.weeks,
+      totalWeeks: offer.weeks,
+      perWeek: offer.perWeek,
+      capUsed: offer.capUsed
+    };
+    G.stampingRuns.push(run);
+    return { ok: true, run };
+  }
+
+  function cancelStampingContract(G, runId) {
+    G.stampingRuns = (G.stampingRuns || []).filter(r => r.id !== runId);
+    return { ok: true };
+  }
+
+  /* ==================== NATIONAL CERTIFICATION EXAMS ==================== */
+  function getCertExamInfo(G, staff) {
+    if (!staff) return null;
+    const curLv = staff.certLv || 0;
+    if (curLv >= 3) return { max: true, curLv };
+    const next = getCertLevel(curLv + 1);
+    const statSum = (staff.des || 0) + (staff.mac || 0) + (staff.fin || 0) + (staff.adj || 0);
+    const eligible = statSum >= next.reqStatSum;
+    const passRate = eligible ? Math.min(98, 72 + Math.floor((statSum - next.reqStatSum) * 0.8)) : Math.max(20, 45 - Math.floor((next.reqStatSum - statSum) * 0.8));
+    return { max: false, curLv, nextLv: next.lv, next, statSum, eligible, passRate };
+  }
+
+  function challengeCertExam(G, staffId, rng = Math.random) {
+    const s = G.staff.find(x => x.id === staffId);
+    const info = getCertExamInfo(G, s);
+    if (!s || !info || info.max) return { ok: false, reason: '受験できません' };
+    if (G.money < info.next.cost || G.rp < info.next.rp) return { ok: false, reason: '受験料または研究Pが不足' };
+    G.money -= info.next.cost;
+    G.rp -= info.next.rp;
+    const passed = rng() * 100 < info.passRate;
+    if (!passed) {
+      s.bubble = '惜しい…!'; s.bubbleT = 2.0;
+      return { ok: true, passed: false, staff: s, next: info.next, passRate: info.passRate };
+    }
+    s.certLv = info.nextLv;
+    s.des += info.next.gainAll;
+    s.mac += info.next.gainAll;
+    s.fin += info.next.gainAll;
+    s.adj += info.next.gainAll;
+    G.trust += info.next.trust;
+    let gainedSubTrait = null;
+    if (info.next.grantsSubTrait && !s.subTrait) {
+      const cands = STAFF_TRAITS.filter(t => t.id !== s.trait);
+      if (cands.length) {
+        gainedSubTrait = cands[Math.floor(rng() * cands.length)];
+        s.subTrait = gainedSubTrait.id;
+      }
+    }
+    s.fire = 3.0; s.bubble = '合格だ!'; s.bubbleT = 2.5;
+    return { ok: true, passed: true, staff: s, next: info.next, gainedSubTrait, passRate: info.passRate };
   }
 
   /* ==================== QCD CALCULATION ==================== */
@@ -471,15 +888,20 @@
     const method = getMethod(draft.methodId);
     const pol = getPolicy(draft.policyId);
     const trt = getTreatment(draft.treatmentId || 'none');
+    const layout = computeLayoutBonuses(G);
+    const rk = getClientRankInfo(G, draft.oemId);
+    const seriesOrder = isSeriesOrderEligible(G, draft.oemId, draft.partId);
+    const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const trendPay = (G.activeTrend && G.activeTrend.parts.includes(draft.partId)) ? G.activeTrend.payMult : 1.0;
-    const materialCost = Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trt.cost;
+    const materialCost = Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trtCost;
     const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (pol.deadlineDelta || 0));
-    const baseContractPay = Math.round(oem.basePay * pol.payMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
+    const seriesMult = seriesOrder ? 1.10 : 1.0;
+    const baseContractPay = Math.round(oem.basePay * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     const estRevenueStd = Math.round(baseContractPay * trendPay * (draft.isLowball ? 0.72 : 1.0));
     const estProfitStd = estRevenueStd - materialCost - Math.round(deadlineWeeks * 12);
-    return { materialCost, deadlineWeeks, baseContractPay, upfrontPay, estRevenueStd, estProfitStd, trendPay };
+    return { materialCost, deadlineWeeks, baseContractPay, upfrontPay, estRevenueStd, estProfitStd, trendPay, clientRank: rk, seriesOrder, trtCostDiscounted: layout.hasHeatFurnace && trt.cost > 0 };
   }
 
   /* ==================== PROJECT CREATION & MILESTONE QUEUE ==================== */
@@ -489,11 +911,17 @@
     if (!canAcceptProject(G, isRush)) return { ok: false, reason: '受注枠がいっぱいです' };
     const oem = getOem(d.oemId), method = getMethod(d.methodId), part = getPart(d.partId);
     const pol = getPolicy(d.policyId || 'normal'), trt = getTreatment(d.treatmentId || 'none');
+    const layout = computeLayoutBonuses(G);
+    const rk = getClientRankInfo(G, d.oemId);
+    const seriesOrder = !isRush && isSeriesOrderEligible(G, d.oemId, d.partId);
+    const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
-    const materialCost = opts.materialCost ?? (Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trt.cost);
+    const materialCost = opts.materialCost ?? (Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trtCost);
     const deadlineWeeks = opts.deadlineWeeks ?? Math.max(6, oem.deadlineWeeks + (pol.deadlineDelta || 0) + (isRush ? -3 : 0));
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * pol.payMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
+    const seriesMult = seriesOrder ? 1.10 : 1.0;
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * pol.payMult * rk.payMult * seriesMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
+    const initProg = (G.researched?.cad_std ? 6 : 0) + (seriesOrder ? 5 : 0);
 
     if (!opts.ignoreFunds && G.money - materialCost + upfrontPay < getFactory(G).creditLimit) {
       return { ok: false, reason: '与信限度額を超えるため受注できません' };
@@ -504,7 +932,7 @@
     const p = normalizeProject({
       id: G.nextProjId++,
       type: 'main',
-      title: `${isRush ? '【特急】' : ''}${method.name}×${part.name}`,
+      title: `${isRush ? '【特急】' : ''}${seriesOrder ? '【連鎖】' : ''}${method.name}×${part.name}`,
       oemId: d.oemId,
       methodId: d.methodId,
       partId: d.partId,
@@ -513,9 +941,10 @@
       dirs: { ...(d.dirs || G.draft.dirs) },
       comboRank: rank,
       phase: 'design',
-      progress: 0,
+      progress: initProg,
       isRush,
       isLowball: !!opts.isLowball,
+      isSeriesOrder: seriesOrder,
       priority: isRush ? 'high' : 'normal',
       deadlineWeeks,
       elapsedWeeks: 0,
@@ -529,6 +958,8 @@
     });
     G.projects.push(p);
     G.activeProjId = p.id;
+    G.lastOemId = d.oemId;
+    G.lastPartId = d.partId;
     G.stats.maxConcurrent = Math.max(G.stats.maxConcurrent || 0, G.projects.length);
     G.milestoneQueue = G.milestoneQueue || [];
     G.milestoneQueue.push({ type: 'assign_design', projId: p.id });
@@ -648,6 +1079,10 @@
     if (p.progress >= 100 && !p.gatesDone.shot100) {
       p.gatesDone.shot100 = true;
       p.phase = 'tryout';
+      const layout = computeLayoutBonuses(G);
+      if (layout.spottingBugCut > 0 && p.bugs > 0) {
+        p.bugs = Math.max(0, p.bugs - layout.spottingBugCut);
+      }
       const gate = { type: 'shot100', projId: p.id };
       enqueueGate(G, gate);
       triggered.push(gate);
@@ -665,7 +1100,9 @@
     p.extraCost = (p.extraCost || 0) + op.cost;
     p.stats.prec += op.prec;
     p.stats.prod += op.prod;
-    const bugAdded = rng() < op.bugChance ? 1 : 0;
+    const layout = computeLayoutBonuses(G);
+    const bugChance = layout.hasCmm ? op.bugChance * 0.5 : op.bugChance;
+    const bugAdded = rng() < bugChance ? 1 : 0;
     if (bugAdded) p.bugs += bugAdded;
     const gates = advanceProjectProgress(G, p, op.prog);
     return { ok: true, project: p, opt: op, bugAdded, gates };
@@ -746,7 +1183,7 @@
         if (staffList.length === 0) p.bottleneck = '👷人手不足!';
         return;
       }
-      const hasSetupPro = staffList.some(s => s.trait === 'setup_pro');
+      const hasSetupPro = staffList.some(s => staffHasTrait(s, 'setup_pro'));
       if (p.phase === 'tryout' && !hasOwnPress) {
         p.machEff = 0.65;
         p.bottleneck = '🏭外部プレス借用(-15万/週)';
@@ -759,10 +1196,10 @@
           const eff = Math.max(0.45, avail);
           capLeft[p.phase] = 0;
           p.machEff = Math.min(1.0, eff + (hasSetupPro ? 0.15 : 0));
-          p.bottleneck = `⚙${phaseLabel[p.phase]}取り合い!`;
+          p.bottleneck = (p.phase === 'tryout' && capLeft.stampingCapUsed > 0) ? '⚙プレス量産稼働中!' : `⚙${phaseLabel[p.phase]}取り合い!`;
         } else {
           p.machEff = Math.min(1.0, 0.35 + (hasSetupPro ? 0.15 : 0));
-          p.bottleneck = `⚙${phaseLabel[p.phase]}渋滞!`;
+          p.bottleneck = (p.phase === 'tryout' && capLeft.stampingCapUsed > 0) ? '⚙プレス量産稼働中!' : `⚙${phaseLabel[p.phase]}渋滞!`;
         }
       }
       if (staffList.length === 0) {
@@ -891,6 +1328,16 @@
     if (p.isRush) G.stats.rushCleared = (G.stats.rushCleared || 0) + 1;
     G.stats.totalProfit = (G.stats.totalProfit || 0) + profit;
 
+    // Grow individual automaker supplier reputation rank
+    G.clientRep = G.clientRep || { g1: 0, g2: 0, g3: 0, g4: 0, g5: 0, g6: 0 };
+    const prevRank = getClientRankInfo(G, p.oemId).rank;
+    const repGain = Math.max(3, Math.round(total / 4) + (isHof ? 8 : 0) + (delayed ? -3 : 4) + (p.isRush && !delayed ? 6 : 0));
+    G.clientRep[p.oemId] = Math.max(0, (G.clientRep[p.oemId] || 0) + repGain);
+    const newRankInfo = getClientRankInfo(G, p.oemId);
+    const rankUpMsg = newRankInfo.rank !== prevRank ? `🤝 ${newRankInfo.makerName}との信頼がRank ${newRankInfo.rank}へ昇格！` : '';
+
+    const stampingOffer = buildStampingOffer(G, p, total);
+
     const record = {
       year: G.year, month: G.month, title: p.title, oemId: p.oemId, oem: oem.name,
       total, isHof, bugsLeft: p.bugs, revenue, settlement,
@@ -912,7 +1359,8 @@
     const doneMissions = checkMissions(G);
     return {
       record, scores, settlement, perWeek, firstDiscover, lvUpMsg,
-      isTrend: trendMult > 1, trustDelta, unlocks, doneMissions
+      isTrend: trendMult > 1, trustDelta, unlocks, doneMissions,
+      repGain, rankUpMsg, stampingOffer
     };
   }
 
@@ -971,7 +1419,10 @@
   function pickContextualEvent(G, rng = Math.random) {
     const mainProjs = (G.projects || []).filter(p => p.type === 'main' && p.priority !== 'hold');
     const machiningProjs = mainProjs.filter(p => p.phase === 'machining');
-    const heatProjs = mainProjs.filter(p => (p.phase === 'machining' || p.phase === 'finishing') && p.treatmentId && p.treatmentId !== 'none');
+    const layout = computeLayoutBonuses(G);
+    const heatProjs = layout.hasHeatFurnace
+      ? []
+      : mainProjs.filter(p => (p.phase === 'machining' || p.phase === 'finishing') && p.treatmentId && p.treatmentId !== 'none');
     const preTryProjs = mainProjs.filter(p => p.phase !== 'tryout');
 
     const pool = [
@@ -993,7 +1444,8 @@
       pool.push({ id: 'tool_break', projId: machiningProjs[0].id }, { id: 'tool_break', projId: machiningProjs[0].id });
     }
     if (heatProjs.length > 0) {
-      pool.push({ id: 'heat_crack', projId: heatProjs[0].id }, { id: 'heat_crack', projId: heatProjs[0].id });
+      pool.push({ id: 'heat_crack', projId: heatProjs[0].id });
+      if (!G.researched?.method_hot_rd) pool.push({ id: 'heat_crack', projId: heatProjs[0].id });
     }
     if (preTryProjs.length > 0) {
       const pid = preTryProjs[0].id;
@@ -1045,6 +1497,26 @@
       G.money += r.perWeek; r.weeksLeft--;
       if (rng() < 0.45) res.popups.push({ text: `+${r.perWeek}万`, color: '#d48c00', c: 2 + rng() * 2, r: 2 });
       if (r.weeksLeft <= 0) G.royalties.splice(i, 1);
+    }
+
+    // In-house stamping production runs (occupies press capacity for steady weekly revenue!)
+    G.stampingRuns = G.stampingRuns || [];
+    for (let i = G.stampingRuns.length - 1; i >= 0; i--) {
+      const run = G.stampingRuns[i];
+      G.money += run.perWeek;
+      run.weeksLeft--;
+      res.popups.push({ text: `量産+${run.perWeek}万`, color: '#0f766e', c: 1.5 + rng() * 2, r: 1.8 });
+      // Slight press wear during mass production
+      const pressItem = G.placed.find(pl => ['press', 'servo', 'tandem_press', 'giga_cast'].includes(pl.type));
+      if (pressItem) {
+        const wearBase = G.researched?.tpm_kaizen ? 0.6 : 1.0;
+        pressItem.cond = Math.max(10, Math.round((pressItem.cond ?? 100) - 0.8 * wearBase));
+        pressItem.xp = (pressItem.xp || 0) + 1;
+      }
+      if (run.weeksLeft <= 0) {
+        res.triggers.push(`🏭 量産受託完了：「${run.title}」(+${run.perWeek * run.totalWeeks}万)`);
+        G.stampingRuns.splice(i, 1);
+      }
     }
 
     // Monthly fixed costs + overdraft interest + recovery
@@ -1126,44 +1598,78 @@
       const isUrgent = p.isRush || (p.deadlineWeeks - p.elapsedWeeks <= 2);
 
       if (p.phase !== 'tryout') {
-        const baseSpd = (3.4 + assigned.length * 1.45 + ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25) * pol.spd * (p.machEff || 1.0);
+        const nightMult = (p.phase === 'machining' && G.researched?.night_unmanned) ? 1.18 : 1.0;
+        const baseSpd = (3.4 + assigned.length * 1.45 + ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25) * pol.spd * (p.machEff || 1.0) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * nightMult;
         let spd = baseSpd;
         if (hasChief) spd *= 1.1;
-        if (isUrgent && assigned.some(s => s.trait === 'firefighter')) spd *= 1.22;
+        if (isUrgent && assigned.some(s => staffHasTrait(s, 'firefighter'))) spd *= 1.22;
+
+        // Machine XP gain & accuracy condition wear for active phase facilities
+        const activeFacs = G.placed.filter(pl => {
+          const f = getFacility(pl.type);
+          return f.phase === p.phase || (f.capMap && f.capMap[p.phase]);
+        });
+        const tpmMult = G.researched?.tpm_kaizen ? 0.6 : 1.0;
+        const oemWear = 0.8 + (oem.tier - 1) * 0.25;
+        activeFacs.forEach(pl => {
+          pl.xp = (pl.xp || 0) + 1;
+          const epoxyMult = itemOnFloor(G, pl, 'epoxy') ? 0.75 : 1.0;
+          let adWear = 1.0;
+          (pl.addons || []).forEach(aid => { const ad = getAddon(aid); if (ad?.wearMult) adWear *= ad.wearMult; });
+          const wear = Math.max(0.3, 1.35 * oemWear * tpmMult * epoxyMult * adWear);
+          pl.cond = Math.max(10, Math.round(((pl.cond ?? 100) - wear) * 10) / 10);
+        });
 
         // Advance with milestone gate protection
         advanceProjectProgress(G, p, spd);
 
+        // Veteran x Rookie OJT pairing detection
+        const staffSum = (st) => (st.des || 0) + (st.mac || 0) + (st.fin || 0) + (st.adj || 0);
+        const mentor = assigned.find(st => (st.jobLv?.[st.job] || 1) >= 3 || (st.certLv || 0) >= 1);
+        const mentorSum = mentor ? staffSum(mentor) : 0;
+
         assigned.forEach(s => {
-          const trait = getTrait(s.trait);
+          const traits = getStaffTraits(s);
           const isLead = s.id === p.leadId;
           const leadMult = isLead ? p.leadMult : 0.78;
           const energyMult = 0.6 + (s.energy / 100) * 0.5;
           const jobMult = s.job === 'micron' ? 1.45 : 1.0;
-          const traitMult = (trait.phase && trait.phase === p.phase) ? trait.gainMult : 1.0;
+          const certMult = getCertLevel(s.certLv).outputMult || 1.0;
+          const traitMult = traits.reduce((m, tr) => m * ((tr.phase && tr.phase === p.phase) ? tr.gainMult : 1.0), 1.0);
+          const isOjtRookie = mentor && mentor.id !== s.id && (mentorSum - staffSum(s) >= 15);
+          const ojtMult = isOjtRookie ? 1.15 : 1.0;
           const rnd = 0.85 + rng() * 0.3;
 
-          let baseVal = s.des + layout.desBonus, targetKey = 'prec', col = '#1a56b0';
+          let baseVal = s.des + layout.desBonus, targetKey = 'prec', col = '#1a56b0', trainStat = 'des';
           if (p.phase === 'design') {
             baseVal = s.des + layout.desBonus;
             targetKey = rng() < 0.55 ? 'prec' : 'form';
             col = targetKey === 'prec' ? '#1a56b0' : '#7a3ec8';
+            trainStat = 'des';
           } else if (p.phase === 'machining') {
             baseVal = s.mac + layout.macBonus;
             targetKey = rng() < 0.55 ? 'prod' : 'prec';
             col = targetKey === 'prod' ? '#d47c00' : '#1a56b0';
+            trainStat = 'mac';
             res.sparks.push({ c: s.c, r: s.r, count: 4 });
           } else {
             baseVal = s.fin + layout.finBonus;
             targetKey = rng() < 0.55 ? 'dura' : 'form';
             col = targetKey === 'dura' ? '#1e8a42' : '#7a3ec8';
+            trainStat = 'fin';
+          }
+
+          if (isOjtRookie && rng() < 0.35) {
+            s[trainStat] = (s[trainStat] || 10) + 1;
+            res.popups.push({ text: '📚OJT+1', color: '#0f766e', c: s.c - 0.2, r: s.r + 0.1 });
           }
 
           const trt = getTreatment(p.treatmentId);
           const trtGainMult = targetKey === 'dura' ? trt.duraMult : (targetKey === 'form' ? trt.formMult : 1.0);
-          const gain = Math.max(1, Math.round((baseVal / 9.2) * cMeta.mult * layout.synMult * pol.qual * leadMult * energyMult * jobMult * traitMult * rnd * trtGainMult));
+          const gain = Math.max(1, Math.round((baseVal / 9.2) * cMeta.mult * layout.synMult * pol.qual * leadMult * energyMult * jobMult * certMult * traitMult * ojtMult * rnd * trtGainMult));
           p.stats[targetKey] += gain;
-          const eCost = Math.max(1, Math.round(3 * (trait.energyCostMult || 1.0)));
+          const ecoMult = traits.reduce((m, tr) => m * (tr.energyCostMult || 1.0), 1.0);
+          const eCost = Math.max(1, Math.round(3 * ecoMult));
           s.energy = Math.max(15, s.energy - eCost);
           res.popups.push({ text: `+${gain}`, color: col, c: s.c, r: s.r });
 
@@ -1180,9 +1686,9 @@
         });
 
         const totalAdj = assigned.reduce((sum, s) => sum + s.adj + (s.job === 'cae' ? 35 : 0), 0) + layout.adjBonus * 3;
-        const traitBugMult = assigned.some(s => s.trait === 'stethoscope') ? 0.75 : 1.0;
+        const traitBugMult = assigned.some(s => staffHasTrait(s, 'stethoscope')) ? 0.75 : 1.0;
         const trt = getTreatment(p.treatmentId);
-        const bugProb = (oem.bugRate * trt.bugMult * traitBugMult) / (1 + totalAdj / 110);
+        const bugProb = (oem.bugRate * trt.bugMult * traitBugMult * layout.addonBugMult) / (1 + totalAdj / 110);
         if (rng() < bugProb) {
           p.bugs++;
           const bName = BUG_NAMES[Math.floor(rng() * BUG_NAMES.length)];
@@ -1263,11 +1769,17 @@
 
   KG.sim = {
     SAVE_KEY,
-    getFacility, getFactory, getFloorType, getJob, getTrait, getOem, getMethod, getPart, getPolicy, getTreatment,
+    getFacility, getFactory, getFloorType, getAddon, getRdTech, getJob, getTrait, getCertLevel,
+    getStaffTraits, staffHasTrait, getEffectiveSize, getClientRankInfo, isSeriesOrderEligible,
+    getOem, getMethod, getPart, getPolicy, getTreatment,
     getComboRank, comboMeta, getMaxProjects, canAcceptProject,
     createInitialState, normalizeProject, migrateSave,
-    getFootprint, getPlacedAt, canPlaceAt, minItemDist,
-    computeLayoutBonuses, computeMachineCapacities,
+    getFootprint, getPlacedAt, canPlaceAt, minItemDist, itemHasAdjacentFloor, itemOnFloor,
+    computeLayoutBonuses, computeMachineCapacities, getStampingCapUsed, getMaxStampingSlots,
+    getFacilityUpgradeCost, upgradeFacility, getAvailableAddonsForFacility, equipFacilityAddon, removeFacilityAddon,
+    getFacilityMaintCost, maintainFacility, maintainAllFacilities,
+    researchTech, buildStampingOffer, startStampingContract, cancelStampingContract,
+    getCertExamInfo, challengeCertExam,
     estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource,

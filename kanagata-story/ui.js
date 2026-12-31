@@ -88,11 +88,67 @@
     onTileTap: handleTileTap
   });
 
-  /* ==================== BUILD MODE (AUTO-PAUSED!) ==================== */
+  /* ==================== BUILD MODE (AUTO-PAUSED + ROTATION!) ==================== */
+  function isRotatable(type) {
+    const f = sim.getFacility(type);
+    return (f.w || 1) !== (f.h || 1);
+  }
+
+  function updateBuildBannerInfo() {
+    if (!buildMode || buildMode.mode === 'floor') return;
+    const checkType = buildMode.mode === 'buy'
+      ? buildMode.type
+      : (G.placed.find(p => p.id === buildMode.placeId)?.type || 'cad');
+    const rotBtn = document.getElementById('build-rotate');
+    if (rotBtn) rotBtn.classList.toggle('show', isRotatable(checkType));
+    const ignoreId = buildMode.mode === 'move' ? buildMode.placeId : null;
+    if (buildMode.ghost) {
+      const { c, r } = buildMode.ghost;
+      const sz = sim.getEffectiveSize(checkType, buildMode.rot || 0);
+      const preview = sim.computeLayoutBonuses(G, { id: -1, type: checkType, c, r, rot: buildMode.rot || 0 }, ignoreId);
+      const syns = preview.activeSynergies.filter(s => s.a.id === -1 || s.b.id === -1);
+      const newSpecs = preview.activeSpecs.filter(sp => !G.discoveredSpecs[sp.id]);
+      let info = `${sim.getFacility(checkType).name}[${sz.w}×${sz.h}](${c + 1},${r + 1})`;
+      if (newSpecs.length) info += ` ★専門:${newSpecs[0].name}`;
+      else if (syns.length) info += ` ✨相性+${syns.length}`;
+      document.getElementById('build-banner-txt').textContent = info;
+    }
+  }
+
+  function rotateBuildGhost() {
+    if (!buildMode || buildMode.mode === 'floor') return;
+    const checkType = buildMode.mode === 'buy'
+      ? buildMode.type
+      : (G.placed.find(p => p.id === buildMode.placeId)?.type || 'cad');
+    if (!isRotatable(checkType)) return;
+    const ignoreId = buildMode.mode === 'move' ? buildMode.placeId : null;
+    buildMode.rot = buildMode.rot ? 0 : 1;
+    if (buildMode.ghost) {
+      const grid = sim.getFactory(G).grid;
+      const sz = sim.getEffectiveSize(checkType, buildMode.rot);
+      const clampedC = Math.max(0, Math.min(grid - sz.w, buildMode.ghost.c));
+      const clampedR = Math.max(0, Math.min(grid - sz.h, buildMode.ghost.r));
+      if (sim.canPlaceAt(G, clampedC, clampedR, checkType, ignoreId, buildMode.rot)) {
+        buildMode.ghost = { c: clampedC, r: clampedR };
+        document.getElementById('build-confirm').classList.add('show');
+      } else {
+        buildMode.ghost = null;
+        document.getElementById('build-confirm').classList.remove('show');
+        showToast('🔄 回転しました（空きマスをタップ）');
+      }
+    }
+    SFX.tap();
+    updateBuildBannerInfo();
+  }
+
   function enterBuildMode(modeObj, text) {
-    buildMode = { ...modeObj, ghost: null };
+    buildMode = { rot: 0, ...modeObj, ghost: null };
     document.getElementById('build-banner-txt').textContent = text;
     document.getElementById('build-confirm').classList.remove('show');
+    const rotBtn = document.getElementById('build-rotate');
+    if (rotBtn) rotBtn.classList.toggle('show', modeObj.mode !== 'floor' && isRotatable(
+      modeObj.mode === 'buy' ? modeObj.type : (G.placed.find(p => p.id === modeObj.placeId)?.type || 'cad')
+    ));
     document.getElementById('build-banner').classList.add('show');
     closeModal();
     updateHUD();
@@ -102,6 +158,7 @@
     buildMode = null;
     document.getElementById('build-banner').classList.remove('show');
     document.getElementById('build-confirm').classList.remove('show');
+    document.getElementById('build-rotate')?.classList.remove('show');
     updateHUD();
   }
 
@@ -120,18 +177,13 @@
         ? buildMode.type
         : (G.placed.find(p => p.id === buildMode.placeId)?.type || 'cad');
       const ignoreId = buildMode.mode === 'move' ? buildMode.placeId : null;
-      if (!sim.canPlaceAt(G, tile.c, tile.r, checkType, ignoreId)) {
-        SFX.bug(); showToast('⚠ 置けないマスです');
+      const rot = buildMode.rot || 0;
+      if (!sim.canPlaceAt(G, tile.c, tile.r, checkType, ignoreId, rot)) {
+        SFX.bug(); showToast('⚠ 置けないマスです（回転や端位置を確認）');
         return;
       }
       buildMode.ghost = { c: tile.c, r: tile.r };
-      const preview = sim.computeLayoutBonuses(G, { id: -1, type: checkType, c: tile.c, r: tile.r }, ignoreId);
-      const syns = preview.activeSynergies.filter(s => s.a.id === -1 || s.b.id === -1);
-      const newSpecs = preview.activeSpecs.filter(sp => !G.discoveredSpecs[sp.id]);
-      let info = `${sim.getFacility(checkType).name}(${tile.c + 1},${tile.r + 1})`;
-      if (newSpecs.length) info += ` ★専門:${newSpecs[0].name}!`;
-      else if (syns.length) info += ` ✨相性+${syns.length}`;
-      document.getElementById('build-banner-txt').textContent = info;
+      updateBuildBannerInfo();
       document.getElementById('build-confirm').classList.add('show');
       SFX.tap();
       return;
@@ -141,16 +193,21 @@
     else { equipTab = 'build'; openEquipModal(); }
   }
 
+  document.getElementById('build-rotate')?.addEventListener('click', rotateBuildGhost);
+  document.addEventListener('keydown', e => {
+    if (buildMode && (e.key === 'r' || e.key === 'R')) rotateBuildGhost();
+  });
   document.getElementById('build-cancel').addEventListener('click', () => { SFX.tap(); exitBuildMode(); });
   document.getElementById('build-confirm').addEventListener('click', () => {
     if (!buildMode || !buildMode.ghost) return;
     const { c, r } = buildMode.ghost;
+    const rot = buildMode.rot ? 1 : 0;
     if (buildMode.mode === 'buy') {
       const f = sim.getFacility(buildMode.type);
       if (G.money < f.cost) { SFX.bug(); showToast('資金不足'); exitBuildMode(); return; }
-      if (!sim.canPlaceAt(G, c, r, f.id)) { SFX.bug(); showToast('範囲外か既に設備があります'); return; }
+      if (!sim.canPlaceAt(G, c, r, f.id, null, rot)) { SFX.bug(); showToast('範囲外か既に設備があります'); return; }
       G.money -= f.cost;
-      const newItem = { id: G.nextPlaceId++, type: f.id, c, r };
+      const newItem = { id: G.nextPlaceId++, type: f.id, c, r, rot, lv: 1, xp: 0, cond: 100, addons: [] };
       G.placed.push(newItem);
       SFX.build(); renderer.addSparks(c, r, 10, '#ffffff');
       const layout = sim.computeLayoutBonuses(G);
@@ -171,8 +228,8 @@
       if (G.money < f.cost) exitBuildMode();
     } else if (buildMode.mode === 'move') {
       const target = G.placed.find(p => p.id === buildMode.placeId);
-      if (!target || !sim.canPlaceAt(G, c, r, target.type, target.id)) { SFX.bug(); showToast('範囲外か既に設備があります'); return; }
-      target.c = c; target.r = r;
+      if (!target || !sim.canPlaceAt(G, c, r, target.type, target.id, rot)) { SFX.bug(); showToast('範囲外か既に設備があります'); return; }
+      target.c = c; target.r = r; target.rot = rot;
       SFX.build(); renderer.addSparks(c, r, 8, '#ffffff');
       const layout = sim.computeLayoutBonuses(G);
       layout.activeSpecs.forEach(sp => {
@@ -504,17 +561,19 @@
   }
 
   function openDesignReviewEvent(p) {
+    const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
+    const precGain = hasCmm ? 16 : 10;
     openEventCard('📐', 'デザインレビュー（設計40%）',
-      `「<b>${p.title}</b>」のCAD設計が完了しました！<br>加工に出す前に念入りなDR（図面検図）を行いますか？`,
+      `「<b>${p.title}</b>」のCAD設計が完了しました！<br>加工に出す前に念入りなDR（図面検図）を行いますか？${hasCmm ? '<br><span class="tag tag-s">CMM室効果：精度+16</span>' : ''}`,
       [
         { label: 'そのまま加工へ（無料）', cls: 'gray', onClick: () => openAssignModal(p, 'machining', `40%到達：${p.title} の機械加工担当を指名`) },
-        { label: '念入り検図（30万 / 精度+10・不具合↓・手戻り費計上）', cls: 'orange', disabled: G.money - 30 < sim.getFactory(G).creditLimit, onClick: () => {
+        { label: `念入り検図（30万 / 精度+${precGain}・不具合↓・手戻り費計上）`, cls: 'orange', disabled: G.money - 30 < sim.getFactory(G).creditLimit, onClick: () => {
           G.money -= 30; p.reworkCost = (p.reworkCost || 0) + 30;
-          p.stats.prec += 10; if (p.bugs > 0) p.bugs--;
-          renderer.addPopup('精度+10', '#1a56b0', 2, 2); showToast('✅ DR効果で精度UP！');
+          p.stats.prec += precGain; if (p.bugs > 0) p.bugs--;
+          renderer.addPopup(`精度+${precGain}`, '#1a56b0', 2, 2); showToast(`✅ DR効果で精度+${precGain}！`);
           openAssignModal(p, 'machining', `40%到達：${p.title} の機械加工担当を指名`);
         }}
-      ], 'DRは手戻りを防ぐ基本です。外注ジャンプでも漏れなく実施されます！');
+      ], 'DRは手戻りを防ぐ基本です。CMM室があると検図精度が跳ね上がります！');
   }
 
   function openFirstShotEvent(p) {
@@ -567,9 +626,9 @@
 
     openModal('新規金型案件の企画・見積り',
       `<div class="quote-box ${quote.estProfitStd < 0 ? 'bad' : ''}">
-         <b>📊 事前QCD見積り</b>（標準品質で完遂した場合）<br>
+         <b>📊 事前QCD見積り</b>（標準品質で完遂した場合）<span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${quote.seriesOrder ? ' <span class="tag tag-s">🔗シリーズ受注+10%</span>' : ''}<br>
          基準受注額:<b>${quote.baseContractPay}万</b>（着手金+<b>${quote.upfrontPay}万</b>即時入金）｜契約納期:<b>${quote.deadlineWeeks}週</b><br>
-         初回材料費:<b>-${quote.materialCost}万</b>｜予想粗利:<b>${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</b>
+         初回材料費:<b>-${quote.materialCost}万</b>${quote.trtCostDiscounted ? '<small>(熱処理炉-40%)</small>' : ''}｜予想粗利:<b>${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</b>
          ${quote.trendPay > 1 ? ` <span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}
        </div>
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
@@ -644,12 +703,14 @@
     if (!p) {
       content = '<div class="item-sub" style="padding:10px 0;">現在進行中のメイン金型案件がありません。</div>';
     } else if (procureTab === 'parts') {
-      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（追加費用は原価Cに計上されます）</div><div class="card-list">` +
+      const partDisc = G.researched?.misumi_contract ? 0.75 : 1.0;
+      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（追加費用は原価Cに計上）${partDisc < 1 ? ' <span class="tag tag-a">年間契約-25%</span>' : ''}</div><div class="card-list">` +
         data.STD_PARTS.map(spItem => {
+          const effCost = Math.round(spItem.cost * partDisc);
           const bought = p.orderedParts && p.orderedParts[spItem.id];
           const statTxt = [spItem.prec ? `精+${spItem.prec}` : '', spItem.prod ? `生+${spItem.prod}` : '', spItem.dura ? `寿+${spItem.dura}` : '', spItem.form ? `成+${spItem.form}` : ''].filter(Boolean).join(' ');
-          const dis = G.money - spItem.cost < sim.getFactory(G).creditLimit;
-          return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="item-sub">${spItem.desc}<br>効果:<b>${statTxt}</b></div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${spItem.cost}万</button>`}</div>`;
+          const dis = G.money - effCost < sim.getFactory(G).creditLimit;
+          return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="item-sub">${spItem.desc}<br>効果:<b>${statTxt}</b></div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${effCost}万</button>`}</div>`;
         }).join('') + `</div>`;
     } else {
       const canOut = p.phase !== 'tryout';
@@ -661,7 +722,8 @@
     mBody.querySelectorAll('[data-buy-part]').forEach(b => b.addEventListener('click', () => {
       const item = data.STD_PARTS.find(x => x.id === b.dataset.buyPart);
       if (!item || !p) return;
-      G.money -= item.cost; p.extraCost = (p.extraCost || 0) + item.cost;
+      const effCost = Math.round(item.cost * (G.researched?.misumi_contract ? 0.75 : 1.0));
+      G.money -= effCost; p.extraCost = (p.extraCost || 0) + effCost;
       p.orderedParts = p.orderedParts || {}; p.orderedParts[item.id] = true;
       p.stats.prec += item.prec; p.stats.prod += item.prod; p.stats.dura += item.dura; p.stats.form += item.form;
       renderer.addPopup('📦部品到着!', '#1a56b0', 2.5, 2.0);
@@ -694,11 +756,13 @@
     if (staffTab === 'list') {
       content = `<div class="card-list">` + G.staff.map(s => {
         const tr = sim.getTrait(s.trait);
+        const subTr = s.subTrait ? sim.getTrait(s.subTrait) : null;
+        const cert = sim.getCertLevel(s.certLv || 0);
         const opts = `<option value="">自動応援</option>` + G.projects.map(p => `<option value="${p.id}" ${s.assignedProjId === p.id ? 'selected' : ''}>${escHtml(p.type === 'spot' ? '🔧' + p.name.slice(0, 6) : p.title.slice(0, 8))}</option>`).join('');
         return `<div class="item-card" style="flex-direction:column;align-items:stretch;">
           <div style="display:flex;gap:7px;align-items:center;">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : (s.fire > 0 ? 'fire' : 'walk'), 'sm')}
-            <div class="item-info"><div class="item-name">${s.name} <span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span></div>
-            <div class="item-sub">設:${s.des} 加:${s.mac} 仕:${s.fin} 調:${s.adj} ｜ 気力:${s.energy}% ｜ 月給:${s.sal || 20}万<br>${tr.desc}</div></div>
+            <div class="item-info"><div class="item-name">${s.name} ${cert.badge ? `<span class="tag tag-cert">${cert.badge}</span>` : ''}<span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>
+            <div class="item-sub">設:${s.des} 加:${s.mac} 仕:${s.fin} 調:${s.adj} ｜ 気力:${s.energy}% ｜ 月給:${s.sal || 20}万<br>${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div></div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:10.5px;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;border:2px solid #5e84b5;padding:2px;">${opts}</select></div>
         </div>`;
@@ -707,10 +771,19 @@
       const target = G.staff.find(s => s.id === selectedTrainStaffId) || G.staff[0];
       const staffPills = G.staff.map(s => `<button class="pick-btn ${s.id === target?.id ? 'selected' : ''}" data-tr-staff="${s.id}">${s.name}</button>`).join('');
       const statJp = { des: '設計', mac: '加工', fin: '仕上', adj: '調整', all: '全能力' };
-      content = `<div class="sec-title">1. 教育する社員を指名</div><div class="pill-grid" style="margin-bottom:6px;">${staffPills}</div>
-        ${target ? `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${target.name}</b>（設:${target.des} 加:${target.mac} 仕:${target.fin} 調:${target.adj}）</div>` : ''}
+      const exam = target ? sim.getCertExamInfo(G, target) : null;
+      const examHtml = exam
+        ? (exam.max
+          ? `<div class="item-card selected"><div class="item-info"><div class="item-name">👑 特級マイスター取得済み！</div><div class="item-sub">最高の技能士称号。作業品質出力+12%＆OJT指導可能</div></div></div>`
+          : `<div class="item-card"><div class="item-info"><div class="item-name">${exam.next.badge} ${exam.next.name} 試験 <span class="tag ${exam.eligible ? 'tag-a' : 'tag-e'}">合格率 ${exam.passRate}%</span></div>
+              <div class="item-sub">${exam.next.desc}<br>受験料:${exam.next.cost}万 / 研究:${exam.next.rp}P ｜ 推奨合計能力:${exam.next.reqStatSum}(現在:${exam.statSum})</div></div>
+              <button class="btn teal" id="btn-cert-exam" ${G.money < exam.next.cost || G.rp < exam.next.rp ? 'disabled' : ''}>受験</button></div>`)
+        : '';
+      content = `<div class="sec-title">1. 教育・受験する社員を指名</div><div class="pill-grid" style="margin-bottom:6px;">${staffPills}</div>
+        ${target ? `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${target.name}</b>（設:${target.des} 加:${target.mac} 仕:${target.fin} 調:${target.adj}）${sim.getCertLevel(target.certLv || 0).badge ? ` <span class="tag tag-cert">${sim.getCertLevel(target.certLv || 0).badge}</span>` : ''}</div>` : ''}
         <div class="sec-title">2. 研修メニュー</div><div class="card-list">` +
-        data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') + `</div>`;
+        data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') +
+        `</div><div class="sec-title" style="margin-top:8px;">3. 国家技能検定への挑戦（1級で第2特性習得！）</div>${examHtml}`;
     } else if (staffTab === 'job') {
       content = `<div class="card-list">` + G.staff.map(s => {
         const btns = data.JOBS.filter(j => j.id !== s.job).map(j => {
@@ -754,6 +827,20 @@
       res.unlocks.forEach(u => showToast(u));
       showToast(msg); saveGame(); openStaffModal();
     }));
+    document.getElementById('btn-cert-exam')?.addEventListener('click', () => {
+      const res = sim.challengeCertExam(G, selectedTrainStaffId);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      if (res.passed) {
+        SFX.fanfare();
+        const extra = res.gainedSubTrait ? ` / 第2特性「${res.gainedSubTrait.name}」習得！` : '';
+        triggerCutin('合格!!', `${res.staff.name} ${res.next.name}`);
+        showToast(`🏅 ${res.staff.name}が${res.next.name}に合格！${extra}`);
+      } else {
+        SFX.bug();
+        showToast(`💦 惜しくも不合格…能力を伸ばして再挑戦！`);
+      }
+      saveGame(); openStaffModal();
+    });
     mBody.querySelectorAll('[data-chjob]').forEach(b => b.addEventListener('click', () => {
       const [sid, jid] = b.dataset.chjob.split(':');
       const st = G.staff.find(x => x.id === parseInt(sid, 10));
@@ -771,35 +858,74 @@
     }));
   }
 
-  /* ==================== EQUIP / FLOOR / OEM / EXPANSION ==================== */
+  /* ==================== EQUIP / R&D / STAMPING / FLOOR / OEM / EXPANSION ==================== */
   let equipTab = 'build';
   function openEquipModal() {
     const tabs = `<div class="tabs-bar">
       <button class="tab-btn ${equipTab === 'build' ? 'active' : ''}" data-et="build">設備</button>
+      <button class="tab-btn ${equipTab === 'rd' ? 'active' : ''}" data-et="rd">🔬研究</button>
+      <button class="tab-btn ${equipTab === 'stamp' ? 'active' : ''}" data-et="stamp">🏭量産</button>
       <button class="tab-btn ${equipTab === 'floor' ? 'active' : ''}" data-et="floor">床塗</button>
       <button class="tab-btn ${equipTab === 'oem' ? 'active' : ''}" data-et="oem">認定</button>
-      <button class="tab-btn ${equipTab === 'move' ? 'active' : ''}" data-et="move">拡張</button>
-      <button class="tab-btn" data-open-proc="1">外注</button></div>`;
+      <button class="tab-btn ${equipTab === 'move' ? 'active' : ''}" data-et="move">拡張</button></div>`;
     let content = '';
     if (equipTab === 'build') {
       const layout = sim.computeLayoutBonuses(G);
       const caps = sim.computeMachineCapacities(G);
-      const capLine = `設:${caps.design.toFixed(1)} 加:${caps.machining.toFixed(1)} 仕:${caps.finishing.toFixed(1)} トライ:${caps.hasOwnPress ? caps.tryout.toFixed(1) : '未導入(賃借)'}`;
+      const maintTargets = G.placed.filter(p => (p.cond ?? 100) < 98);
+      const totalMaint = maintTargets.reduce((sum, p) => sum + sim.getFacilityMaintCost(G, p), 0);
+      const pressTxt = caps.hasOwnPress ? `${caps.tryout.toFixed(1)}/${caps.rawTryout.toFixed(1)}` : '未導入(賃借)';
+      const capLine = `設:${caps.design.toFixed(1)} 加:${caps.machining.toFixed(1)} 仕:${caps.finishing.toFixed(1)} 試:${pressTxt}`;
       const specText = layout.activeSpecs.length ? layout.activeSpecs.map(s => `<span class="tag tag-s">★${s.name}</span>`).join('') : '<span class="item-sub">3つ組で専門エリア完成！</span>';
       content = (G.money < 0 ? '<div class="quote-box bad">⚠ 赤字のため新規設備購入はロックされています。</div>' : '') +
-        `<div class="item-sub" style="margin-bottom:4px;">⚙ 工程別設備容量：<b>${capLine}</b></div>
+        `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+           <span class="item-sub" style="margin:0;">⚙ 容量 <b>${capLine}</b></span>
+           ${maintTargets.length ? `<button class="btn teal" id="btn-maint-all" style="min-height:26px;padding:2px 6px;font-size:10px;">🔧一括点検(${totalMaint}万)</button>` : ''}
+         </div>
          <div class="sec-title">専門エリア (${layout.activeSpecs.length}/${data.SPECIALTY_AREAS.length}) / 相性(${layout.activeSynergies.length})</div>
          <div style="margin-bottom:6px;">${specText}</div><div class="card-list">` +
-        data.FACILITIES.map(f => `
-          <div class="item-card"><div class="item-info"><div class="item-name">${f.name} <span class="tag tag-b">配置:${layout.counts[f.id] || 0}</span></div><div class="item-sub">${f.desc}</div></div>
-          <button class="btn orange" data-place="${f.id}" ${G.money < f.cost || G.money < 0 ? 'disabled' : ''}>${f.cost}万</button></div>`).join('') + `</div>`;
+        data.FACILITIES.map(f => {
+          const rot = (f.w || 1) !== (f.h || 1);
+          const szTag = `<span class="tag tag-sz">${f.w || 1}×${f.h || 1}${rot ? '🔄' : ''}</span>`;
+          const rdLocked = f.reqRd && !G.researched?.[f.reqRd];
+          const rdName = rdLocked ? (sim.getRdTech(f.reqRd)?.name || f.reqRd) : '';
+          return `<div class="item-card ${rdLocked ? 'locked' : ''}"><div class="item-info"><div class="item-name">${f.name} ${szTag}<span class="tag tag-b">×${layout.counts[f.id] || 0}</span></div><div class="item-sub">${rdLocked ? `🔒 要R&D「${rdName}」<br>` : ''}${f.desc}</div></div>
+          <button class="btn orange" data-place="${f.id}" ${rdLocked || G.money < f.cost || G.money < 0 ? 'disabled' : ''}>${f.cost}万</button></div>`;
+        }).join('') + `</div>`;
+    } else if (equipTab === 'rd') {
+      const doneCnt = Object.keys(G.researched || {}).length;
+      content = `<div class="quote-box"><b>🔬 社内技術開発ツリー（${doneCnt}/${data.RD_TECHS.length}）</b><br>所持研究データ：<b>${Math.floor(G.rp)}P</b> ｜ 資金：<b>${Math.floor(G.money)}万</b><br><small>※研究Pを使って改造パーツ・新工法・超大型設備を恒久解放！</small></div><div class="card-list">` +
+        data.RD_TECHS.map(t => {
+          const done = !!G.researched?.[t.id];
+          const facOk = G.factoryLv >= t.reqFactoryLv;
+          const canBuy = !done && facOk && G.rp >= t.rp && G.money >= t.cost;
+          return `<div class="item-card ${done ? 'selected' : (!facOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${done ? '✅' : '🔬'} ${t.name} ${done ? '<span class="tag tag-a">開発済</span>' : ''}</div><div class="item-sub">${t.desc}<br>${facOk ? `必要：研究<b>${t.rp}P</b> / 資金<b>${t.cost}万</b>` : `要：${data.FACTORIES[t.reqFactoryLv].name}(${data.FACTORIES[t.reqFactoryLv].grid}×${data.FACTORIES[t.reqFactoryLv].grid})`}</div></div>${done ? '' : `<button class="btn teal" data-rd="${t.id}" ${canBuy ? '' : 'disabled'}>開発</button>`}</div>`;
+        }).join('') + `</div>`;
+    } else if (equipTab === 'stamp') {
+      const maxSlots = sim.getMaxStampingSlots(G);
+      const runs = G.stampingRuns || [];
+      const caps = sim.computeMachineCapacities(G);
+      content = `<div class="quote-box"><b>🏭 社内量産プレス受託（${runs.length}/${maxSlots}枠）</b><br>プレス空き容量：<b>${caps.tryout.toFixed(1)}</b> / 総容量 ${caps.rawTryout.toFixed(1)}（量産使用中:${caps.stampingCapUsed.toFixed(1)}）<br><small>※自社プレス保有時に良品金型(24点以上・不具合1以下)を納品すると、8週間の量産受託オファーを受けられます！</small></div>` +
+        (runs.length ? `<div class="card-list">` + runs.map(r => {
+          const pct = Math.round(((r.totalWeeks - r.weeksLeft) / r.totalWeeks) * 100);
+          return `<div class="item-card selected"><div class="item-info"><div class="item-name"><span class="tag tag-stamp">量産中</span> ${escHtml(r.title)}</div>
+            <div class="item-sub">毎週 <b>+${r.perWeek}万</b> ｜ 残<b>${r.weeksLeft}週</b>/${r.totalWeeks}週 ｜ 使用プレス容量:${r.capUsed.toFixed(1)}</div>
+            <div class="meter-wrap"><div class="meter-fill" style="width:${pct}%;"></div></div></div>
+            <button class="btn red" data-cancel-stamp="${r.id}" style="min-height:28px;padding:2px 6px;font-size:10px;">解除</button></div>`;
+        }).join('') + `</div>` : '<div class="item-sub" style="padding:8px 0;">現在稼働中の量産受託ラインはありません。まずは自社プレスを導入して良品金型を納品しよう！</div>');
     } else if (equipTab === 'floor') {
-      content = `<div class="item-sub" style="margin-bottom:6px;">床塗り中も時間は自動停止します！</div><div class="card-list">` +
-        data.FLOOR_TYPES.map(fl => `<div class="item-card"><div class="item-info"><div class="item-name"><span style="display:inline-block;width:14px;height:14px;background:${fl.a};border:2px solid ${fl.line};vertical-align:middle;margin-right:6px;"></span>${fl.name}</div></div><button class="btn green" data-floor="${fl.id}">${fl.cost === 0 ? '無料' : fl.cost + '万'}</button></div>`).join('') + `</div>`;
+      const layout = sim.computeLayoutBonuses(G);
+      content = `<div class="quote-box"><b>🎨 床塗装の工場動線ボーナス</b>（現在発動中）<br>安全通路連携:<b>${layout.safetyLinkedCount}設備</b>（速度+${Math.min(16, layout.safetyLinkedCount * 2)}%）｜防塵エポキシ:<b>${layout.epoxyLinkedCount}設備</b>｜検査室床:<b>${layout.cleanLinkedCount}設備</b></div><div class="card-list">` +
+        data.FLOOR_TYPES.map(fl => `<div class="item-card"><div class="item-info"><div class="item-name"><span style="display:inline-block;width:14px;height:14px;background:${fl.a};border:2px solid ${fl.line};vertical-align:middle;margin-right:6px;"></span>${fl.name}</div><div class="item-sub">${fl.desc || ''}</div></div><button class="btn green" data-floor="${fl.id}">${fl.cost === 0 ? '無料' : fl.cost + '万'}</button></div>`).join('') + `</div>`;
     } else if (equipTab === 'oem') {
       content = `<div class="card-list">` + data.OEMS.map(o => {
         const owned = !!G.unlockedOems[o.id], timeOk = G.year >= o.year;
-        return `<div class="item-card ${owned ? 'selected' : (!timeOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${o.name} ${owned ? '<span class="tag tag-a">認定済</span>' : ''}</div><div class="item-sub">${o.desc}<br>${timeOk ? `基準単価:${o.basePay}万 / 標準納期:${o.deadlineWeeks}週` : `${o.year}年目から解禁`}</div></div>${owned ? '' : `<button class="btn orange" data-buyoem="${o.id}" ${!timeOk || G.money < o.fee ? 'disabled' : ''}>${o.fee.toLocaleString()}万</button>`}</div>`;
+        const rk = sim.getClientRankInfo(G, o.id);
+        const pct = rk.nextMin ? Math.min(100, Math.round((rk.rep / rk.nextMin) * 100)) : 100;
+        return `<div class="item-card ${owned ? 'selected' : (!timeOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${o.name} ${owned ? `<span class="tag ${rk.cls}">Rank ${rk.rank}</span>` : ''}</div>
+          <div class="item-sub">${o.desc}<br>${timeOk ? `単価:${o.basePay}万(×${rk.payMult}) / 納期:${o.deadlineWeeks}週 / 親密度:${rk.rep}${rk.nextMin ? `/${rk.nextMin}` : '(MAX)'}` : `${o.year}年目から解禁`}</div>
+          ${owned ? `<div class="meter-wrap"><div class="meter-fill xp" style="width:${pct}%;"></div></div>` : ''}</div>
+          ${owned ? '' : `<button class="btn orange" data-buyoem="${o.id}" ${!timeOk || G.money < o.fee ? 'disabled' : ''}>${o.fee.toLocaleString()}万</button>`}</div>`;
       }).join('') + `</div>`;
     } else {
       const next = data.FACTORIES[G.factoryLv + 1], cur = sim.getFactory(G);
@@ -812,12 +938,29 @@
       content = `<div class="item-card selected" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">現在：${cur.name}（${cur.grid}×${cur.grid}）</div><div class="item-sub">同時受注枠:<b>${cur.maxProjects}枠</b> / 最大社員:${cur.maxStaff}人 / 月間維持費:${cur.upkeep}万</div></div></div>
         ${next ? `<div class="item-card"><div class="item-info"><div class="item-name">拡張先：${next.name}（<b>${next.grid}×${next.grid}</b>）</div><div class="item-sub">同時受注枠:<b>${next.maxProjects}枠</b> / 最大社員:<b>${next.maxStaff}人</b><br>条件:${next.req}（${reqOk ? '達成' : '未達成'}）</div></div><button class="btn green" id="btn-move-fac" ${!reqOk || G.money < next.moveCost ? 'disabled' : ''}>${next.moveCost.toLocaleString()}万</button></div>` : '<div class="item-sub">最大の10×10マザー工場です！</div>'}`;
     }
-    openModal('設備・床塗装・認定・拡張', tabs + content, '', true, '設備配置・移動中は自動で時間停止します！');
+    openModal('設備・研究・量産・拡張', tabs + content, '', true, '設備配置・移動中は自動で時間停止します！');
     mBody.querySelectorAll('[data-et]').forEach(b => b.addEventListener('click', () => { SFX.tap(); equipTab = b.dataset.et; openEquipModal(); }));
-    mBody.querySelectorAll('[data-open-proc]').forEach(b => b.addEventListener('click', () => { SFX.tap(); openProcureModal(); }));
+    document.getElementById('btn-maint-all')?.addEventListener('click', () => {
+      const res = sim.maintainAllFacilities(G);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      SFX.fix(); showToast(`🔧 ${res.count}設備を一括点検完了！(-${res.totalCost}万)`); saveGame(); openEquipModal();
+    });
     mBody.querySelectorAll('[data-place]').forEach(b => b.addEventListener('click', () => {
       const f = sim.getFacility(b.dataset.place); if (G.money < f.cost || G.money < 0) return; SFX.tap();
-      enterBuildMode({ mode: 'buy', type: f.id }, `「${f.name}」の配置先をタップ`);
+      enterBuildMode({ mode: 'buy', type: f.id, rot: 0 }, `「${f.name}」の配置先をタップ`);
+    }));
+    mBody.querySelectorAll('[data-rd]').forEach(b => b.addEventListener('click', () => {
+      const res = sim.researchTech(G, b.dataset.rd);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      SFX.fanfare();
+      triggerCutin('研究開発完了!', res.tech.name);
+      if (res.msgs.length) res.msgs.forEach(m => showToast(m));
+      else showToast(`🔬 「${res.tech.name}」を確立！`);
+      saveGame(); updateHUD(); openEquipModal();
+    }));
+    mBody.querySelectorAll('[data-cancel-stamp]').forEach(b => b.addEventListener('click', () => {
+      SFX.tap(); sim.cancelStampingContract(G, parseInt(b.dataset.cancelStamp, 10));
+      showToast('量産受託を解除しました（プレス枠解放）'); saveGame(); openEquipModal();
     }));
     mBody.querySelectorAll('[data-floor]').forEach(b => b.addEventListener('click', () => {
       const fl = sim.getFloorType(b.dataset.floor); SFX.tap();
@@ -841,13 +984,80 @@
 
   function openTileInspectModal(item) {
     const f = sim.getFacility(item.type), refund = Math.floor(f.cost * 0.5), layout = sim.computeLayoutBonuses(G);
+    const sz = sim.getEffectiveSize(item.type, item.rot || 0);
+    const lv = item.lv || 1, xp = item.xp || 0, cond = Math.round(item.cond ?? 100);
+    const up = sim.getFacilityUpgradeCost(G, item);
+    const maintCost = sim.getFacilityMaintCost(G, item);
     const mySyns = layout.activeSynergies.filter(s => s.a.id === item.id || s.b.id === item.id);
     const synHtml = mySyns.length ? mySyns.map(s => `<span class="tag tag-s">${s.name}</span>`).join('') : '<span class="item-sub">なし（関連設備を2マス以内に置こう）</span>';
-    openModal(f.name,
-      `<div class="item-card selected" style="margin-bottom:8px;"><div class="item-info"><div class="item-name">${f.name}（${item.c + 1}, ${item.r + 1}）</div><div class="item-sub">${f.desc}</div></div></div><div class="sec-title">発動中の相性</div><div>${synHtml}</div>`,
-      `<button class="btn orange full" id="btn-tile-move">移動する（相性プレビュー付）</button><button class="btn red full" id="btn-tile-del">撤去 (+${refund}万)</button>`);
-    document.getElementById('btn-tile-move').addEventListener('click', () => { SFX.tap(); enterBuildMode({ mode: 'move', placeId: item.id }, `「${f.name}」の移動先をタップ`); });
-    document.getElementById('btn-tile-del').addEventListener('click', () => { G.placed = G.placed.filter(p => p.id !== item.id); G.money += refund; SFX.coin(); showToast(`撤去 (+${refund}万)`); saveGame(); closeModal(); });
+
+    const floorTags = [];
+    if (sim.itemHasAdjacentFloor(G, item, 'safety')) floorTags.push('<span class="tag tag-a">安全通路連携</span>');
+    if (sim.itemOnFloor(G, item, 'epoxy')) floorTags.push('<span class="tag tag-a">エポキシ床効果</span>');
+    if (sim.itemOnFloor(G, item, 'clean')) floorTags.push('<span class="tag tag-b">恒温検査室床</span>');
+
+    const condCls = cond >= 60 ? '' : (cond >= 35 ? 'warn' : 'bad');
+    const xpPct = up.max ? 100 : Math.min(100, Math.round((xp / up.reqXp) * 100));
+
+    const addonsEquipped = (item.addons || []).map(aid => {
+      const ad = sim.getAddon(aid);
+      return ad ? `<div class="addon-slot"><span>⚙ <b>${ad.name}</b> <small>(${ad.desc})</small></span><button class="btn gray" data-rm-addon="${aid}" style="min-height:24px;padding:1px 5px;font-size:9.5px;">外す</button></div>` : '';
+    }).join('');
+    const availAddons = sim.getAvailableAddonsForFacility(G, item);
+    const addonsAvailHtml = availAddons.length ? `<div class="card-list">` + availAddons.map(ad => {
+      const rdLocked = ad.reqRd && !G.researched?.[ad.reqRd];
+      const full = (item.addons || []).length >= 2;
+      const rdName = rdLocked ? (sim.getRdTech(ad.reqRd)?.name || ad.reqRd) : '';
+      return `<div class="item-card ${rdLocked ? 'locked' : ''}"><div class="item-info"><div class="item-name">${ad.name}</div><div class="item-sub">${rdLocked ? `🔒 要R&D「${rdName}」<br>` : ''}${ad.desc}</div></div>
+        <button class="btn teal" data-add-addon="${ad.id}" ${rdLocked || full || G.money < ad.cost ? 'disabled' : ''} style="min-height:28px;padding:2px 7px;font-size:10.5px;">${ad.cost}万</button></div>`;
+    }).join('') + `</div>` : '<div class="item-sub">装着できる追加アタッチメントはありません。</div>';
+
+    openModal(`${f.name} (Lv.${lv})`,
+      `<div class="item-card selected" style="margin-bottom:6px;"><div class="item-info">
+         <div class="item-name">${f.name} <span class="tag tag-sz">${sz.w}×${sz.h}</span> <span class="tag tag-s">Lv.${lv}/5</span></div>
+         <div class="item-sub">${f.desc}</div>
+         <div class="item-sub" style="margin-top:4px;">精度コンディション：<b>${cond}%</b> ${cond < 60 ? '<span class="tag tag-e">性能低下中!</span>' : ''}</div>
+         <div class="meter-wrap"><div class="meter-fill ${condCls}" style="width:${cond}%;"></div></div>
+         <div class="item-sub" style="margin-top:4px;">稼働実績XP：<b>${xp}</b>${up.max ? ' (MAX)' : ` / 熟練割引目標:${up.reqXp}`}</div>
+         <div class="meter-wrap"><div class="meter-fill xp" style="width:${xpPct}%;"></div></div>
+       </div></div>
+       <div style="display:flex;gap:5px;margin-bottom:7px;">
+         ${up.max ? `<button class="btn gray" style="flex:1;" disabled>最大Lv5</button>` : `<button class="btn orange" id="btn-fac-up" style="flex:1;" ${G.money < up.cost || G.rp < up.rp ? 'disabled' : ''}>⬆強化 ${up.cost}万/${up.rp}P${up.discounted ? '(割)' : ''}</button>`}
+         <button class="btn teal" id="btn-fac-maint" style="flex:1;" ${maintCost === 0 ? 'disabled' : ''}>🔧点検 ${maintCost ? maintCost + '万' : '良好'}</button>
+       </div>
+       <div class="sec-title">改造アタッチメント (${(item.addons || []).length}/2枠)</div>
+       <div class="card-list" style="margin-bottom:5px;">${addonsEquipped || '<div class="item-sub">未装着</div>'}</div>
+       ${addonsAvailHtml}
+       <div class="sec-title" style="margin-top:7px;">発動中の相性・床効果</div><div>${synHtml} ${floorTags.join(' ')}</div>`,
+      `<button class="btn orange" id="btn-tile-move" style="flex:1;">移動${isRotatable(item.type) ? '(回転可)' : ''}</button><button class="btn red" id="btn-tile-del" style="flex:1;">撤去(+${refund}万)</button>`);
+
+    document.getElementById('btn-fac-up')?.addEventListener('click', () => {
+      const res = sim.upgradeFacility(G, item.id);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      SFX.fanfare(); renderer.addPopup(`Lv.${item.lv}!`, '#d48c00', item.c, item.r);
+      showToast(`⬆ ${f.name}がLv.${item.lv}に進化！`); saveGame(); updateHUD(); openTileInspectModal(item);
+    });
+    document.getElementById('btn-fac-maint')?.addEventListener('click', () => {
+      const res = sim.maintainFacility(G, item.id);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      SFX.fix(); showToast(`🔧 点検完了！コンディション100% (-${res.cost}万)`); saveGame(); openTileInspectModal(item);
+    });
+    mBody.querySelectorAll('[data-add-addon]').forEach(b => b.addEventListener('click', () => {
+      const res = sim.equipFacilityAddon(G, item.id, b.dataset.addAddon);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      SFX.build(); showToast(`⚙ 「${res.addon.name}」を装着！`); saveGame(); updateHUD(); openTileInspectModal(item);
+    }));
+    mBody.querySelectorAll('[data-rm-addon]').forEach(b => b.addEventListener('click', () => {
+      sim.removeFacilityAddon(G, item.id, b.dataset.rmAddon);
+      SFX.tap(); showToast('アタッチメントを取り外しました'); saveGame(); openTileInspectModal(item);
+    }));
+    document.getElementById('btn-tile-move').addEventListener('click', () => {
+      SFX.tap();
+      enterBuildMode({ mode: 'move', placeId: item.id, rot: item.rot || 0 }, `「${f.name}」の移動先をタップ`);
+    });
+    document.getElementById('btn-tile-del').addEventListener('click', () => {
+      G.placed = G.placed.filter(p => p.id !== item.id); G.money += refund; SFX.coin(); showToast(`撤去 (+${refund}万)`); saveGame(); closeModal();
+    });
   }
 
   /* ==================== INFO / DICTIONARY / MISSIONS / SYSTEM ==================== */
@@ -983,10 +1193,13 @@
 
   /* ==================== AUDIT, AWARD & 15Y SUMMARY ==================== */
   function openAuditModal(done) {
-    const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions } = done;
+    const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions, rankUpMsg, stampingOffer } = done;
     const names = ['設計監査', '量産監査', '品質保証', '購買評価'];
     const audCols = ['#1e3a8a', '#374151', '#0f766e', '#7c2d12'];
     const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="24" height="24" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
+    const footHtml = stampingOffer
+      ? `<button class="btn teal full" id="btn-audit-stamp" disabled>🏭 自社プレスで量産受託も開始！（+${stampingOffer.perWeek}万×${stampingOffer.weeks}週 / 容量-${stampingOffer.capUsed}）</button><button class="btn orange full" id="btn-audit-ok" disabled>🚚 金型のみ納品して完了</button>`
+      : `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`;
     openModal('OEM品質監査＆QCD精算',
       `<div style="text-align:center;font-size:14px;">${rec.isRush ? '🔥' : ''}${rec.title}</div><div class="audit-grid">${grid}</div>
        <div class="big-total" id="aud-total">採点中…</div>
@@ -996,9 +1209,10 @@
          原価合計:材料${rec.materialCost}万＋外注等${rec.extraCost}万＋手戻り${rec.reworkCost}万＋労務${rec.laborCostAcc}万<br>
          <b>最終粗利：${rec.profit >= 0 ? '+' : ''}${rec.profit.toLocaleString()}万</b>｜納期:${rec.delayed ? `<span style="color:#dc2626">遅延${rec.delayWeeks}週</span>` : (rec.earlyBonus ? '<span style="color:#16a34a">早期ボーナス+8%</span>' : '納期通り')}｜信頼:${trustDelta >= 0 ? '+' : ''}${trustDelta}<br>
          ${perWeek > 0 ? `量産保全収入：毎週+${perWeek}万（8週・良品特典）` : '※品質26点以上＆不具合1以下で量産保全収入が発生'}
-         ${firstDiscover ? '<br>📘 新コンボを図鑑登録！' : ''}${lvUpMsg ? `<br>⬆ ${lvUpMsg}` : ''}
+         ${rankUpMsg ? `<br>${rankUpMsg}` : ''}${firstDiscover ? '<br>📘 新コンボを図鑑登録！' : ''}${lvUpMsg ? `<br>⬆ ${lvUpMsg}` : ''}
        </div>`,
-      `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`, false, '32点以上で優秀サプライヤー認定！');
+      footHtml, false, '32点以上で優秀サプライヤー認定！');
+    if (stampingOffer) mFoot.classList.add('stack');
 
     scores.forEach((sc, i) => {
       setTimeout(() => {
@@ -1012,9 +1226,22 @@
           document.getElementById('aud-total').textContent = `合計 ${rec.total} / 40点 ${rec.isHof ? '🏆優秀認定!' : ''}`;
           document.getElementById('aud-pay').style.opacity = '1';
           document.getElementById('btn-audit-ok').disabled = false;
+          const sBtn = document.getElementById('btn-audit-stamp');
+          if (sBtn) sBtn.disabled = false;
           SFX.fanfare();
         }
       }, 280 * (i + 1));
+    });
+    document.getElementById('btn-audit-stamp')?.addEventListener('click', () => {
+      const sr = sim.startStampingContract(G, stampingOffer);
+      if (sr.ok) {
+        SFX.fanfare();
+        setTicker(`🏭 量産受託開始：「${stampingOffer.title}」毎週+${stampingOffer.perWeek}万×${stampingOffer.weeks}週！`);
+        showToast(`🏭 量産ライン稼働開始！`);
+      }
+      unlocks.forEach(u => showToast(u));
+      announceMissions(doneMissions);
+      saveGame(); closeModal();
     });
     document.getElementById('btn-audit-ok').addEventListener('click', () => {
       SFX.tap();
@@ -1292,10 +1519,15 @@
       ], '下請けのつらいところですね…', true, 'client');
     } else if (ev.id === 'fake_dim_in' && p) {
       const c1 = pctLoss(0.06, 30);
-      openEventCard('📏', '外注から「嘘の寸法」で納品！', `「<b>${p.title}</b>」の入子ブロックが検査成績書と全然違います！`, [
+      const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
+      const choices = hasCmm
+        ? [{ label: 'CMM自動測定で即看破＆無償再製作要求（無料 / 精+6）', cls: 'green', onClick: () => { p.stats.prec += 6; G.trust += 2; SFX.fanfare(); showToast('📏 CMM効果で無償修正＆精度+6！'); } }]
+        : [];
+      choices.push(
         { label: `自社で緊急追加工(-${c1}万・進捗-8%・精+6)`, cls: 'orange', onClick: () => { G.money -= c1; p.reworkCost = (p.reworkCost || 0) + c1; p.progress = Math.max(5, p.progress - 8); p.stats.prec += 6; showToast('🔧 自社修正完了！'); } },
         { label: 'シム噛ませて組む(精度-15%・不具合+3)', cls: 'red', onClick: () => { p.stats.prec = Math.round(p.stats.prec * 0.85); p.bugs += 3; showToast('⚠ 精度-15%＆不具合+3…'); } }
-      ], '受入検査で気づいて良かった！', true);
+      );
+      openEventCard('📏', '外注から「嘘の寸法」で納品！', `「<b>${p.title}</b>」の入子ブロックが検査成績書と全然違います！`, choices, '受入検査で気づいて良かった！', true);
     } else if (ev.id === 'fake_dim_out' && p) {
       const c1 = pctLoss(0.08, 35), pen = pctLoss(0.20, 80);
       openEventCard('😈', '悪魔のささやき「嘘の寸法で出しちゃいます？」', `「<b>${p.title}</b>」の出荷前検査で一部公差外れが発覚！`, [
@@ -1537,6 +1769,7 @@
   document.getElementById('btn-title-continue').addEventListener('click', () => {
     SFX.tap(); hideTitleScreen();
     if (!G.introShown) openIntroModal();
+    else showSecretaryLine('おかえりなさい！<b>設備</b>をタップで強化・改造できます', true);
   });
   document.getElementById('btn-title-new').addEventListener('click', () => {
     SFX.tap();
@@ -1582,6 +1815,9 @@
     saveGame(); openAuditModal(done);
   });
 
+  document.getElementById('rp-float')?.addEventListener('click', () => {
+    SFX.tap(); exitBuildMode(); equipTab = 'rd'; openEquipModal();
+  });
   document.getElementById('dock-new').addEventListener('click', () => { SFX.tap(); exitBuildMode(); advanceTutorial(0); openNewProjectModal(); });
   document.getElementById('dock-spot').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openSpotModal(); });
   document.getElementById('dock-staff').addEventListener('click', () => { SFX.tap(); exitBuildMode(); advanceTutorial(2); openStaffModal(); });

@@ -5,56 +5,112 @@
   const KG = root.KG = root.KG || {};
 
   const FLOOR_TYPES = [
-    { id: 'normal', name: '通常床', cost: 0, a: '#e3c796', b: '#d8ba84', line: '#bd9e6b' },
-    { id: 'safety', name: '安全通路(黄線)', cost: 15, a: '#c7d3de', b: '#b9c6d4', line: '#eab308' },
-    { id: 'epoxy', name: 'エポキシ床(緑)', cost: 20, a: '#a8e0b8', b: '#96d4a8', line: '#6ab07c' },
-    { id: 'clean', name: '検査室床(青)', cost: 25, a: '#cbe6fa', b: '#b8dbf5', line: '#7aaed6' }
+    { id: 'normal', name: '通常床', cost: 0, a: '#e3c796', b: '#d8ba84', line: '#bd9e6b', desc: '標準コンクリート床' },
+    { id: 'safety', name: '安全通路(黄線)', cost: 15, a: '#c4d0dc', b: '#b5c3d2', line: '#eab308', desc: '隣接設備の段取り効率+2%(最大+16%)・調整+1' },
+    { id: 'epoxy', name: 'エポキシ防塵床(緑)', cost: 20, a: '#9edba8', b: '#8cd098', line: '#56a36a', desc: '加工・仕上・熱処理設備の摩耗-25%・加工/仕上+2' },
+    { id: 'clean', name: '恒温検査室床(青)', cost: 25, a: '#bfe0f8', b: '#add4f2', line: '#6aa4d2', desc: '設計・CMM・ワイヤ・棚の精度(設)+3・不具合低減' }
   ];
 
   // cap: phase capacity units consumed at 1.0 per active project in that phase
+  // 4-tier multi-tile hierarchy: 1x1 (small), 2x1 (rotatable medium), 2x2 (4-tile heavy), 3x2 (rotatable flagship)
   const FACILITIES = [
-    { id: 'cad', name: 'CADデスク', cost: 160, phase: 'design', cap: 1.0, sprKey: 'cad', desc: '設計容量+1.0 / 速度＆精度UP', bonus: { des: 4 } },
-    { id: 'mc', name: 'MC加工機', cost: 320, phase: 'machining', cap: 1.0, sprKey: 'mc', desc: '加工容量+1.0 / 速度＆生産性UP', bonus: { mac: 5 } },
-    { id: 'polish', name: '仕上げ台', cost: 200, phase: 'finishing', cap: 1.0, sprKey: 'polish', desc: '仕上容量+1.0 / 磨き・型寿命UP', bonus: { fin: 4 } },
-    { id: 'press', name: 'トライプレス機', cost: 480, phase: 'tryout', cap: 1.0, sprKey: 'press', desc: '自社トライ解禁(賃借不要) / 成形性UP', bonus: { adj: 6 } },
-    { id: 'wire', name: 'ワイヤー放電機', cost: 780, phase: 'machining', cap: 0.9, sprKey: 'wire', desc: '加工容量+0.9 / 精度・寿命大幅強化', bonus: { des: 4, fin: 5 } },
-    { id: 'cae_soft', name: '3D-CAE解析サーバー', cost: 650, phase: 'design', cap: 1.2, sprKey: 'cae', desc: '設計容量+1.2 / 不具合低減＆設計UP', bonus: { adj: 7, des: 4 } },
-    { id: 'mc5', name: '同時5軸MC加工機', cost: 1400, phase: 'machining', cap: 1.8, sprKey: 'mc5', desc: '加工容量+1.8 / 超高速・高精度', bonus: { mac: 11, des: 4 } },
-    { id: 'servo', name: '1000tサーボプレス', cost: 2800, phase: 'tryout', cap: 1.8, sprKey: 'servo', desc: 'トライ容量+1.8 / 成形性大幅UP', bonus: { adj: 12, fin: 5 } },
-    { id: 'smart_line', name: '自社スマートライン', cost: 8500, phase: 'any', cap: 1.0, capMap: { design: 1.0, machining: 1.2, finishing: 1.0, tryout: 1.2 }, sprKey: 'smart_line', desc: '全工程の容量UP＆能力大幅強化！', bonus: { des: 10, mac: 10, fin: 10, adj: 10 } },
-    { id: 'shelf', name: '工具棚・測定室', cost: 140, phase: 'any', cap: 0, sprKey: 'shelf', desc: '隣接設備と相性発動・精度UP', bonus: { des: 2, mac: 2 } },
-    { id: 'plant', name: '観葉植物', cost: 60, phase: 'any', cap: 0, sprKey: 'plant', desc: '癒やし・気力回復UP', bonus: { energy: 4 } },
-    { id: 'vending', name: '自販機コーナー', cost: 120, phase: 'any', cap: 0, sprKey: 'vending', desc: '休憩で気力回復UP', bonus: { energy: 7 } },
-    { id: 'die_yard', name: '金型置き場', cost: 220, phase: 'any', cap: 0, sprKey: 'die_yard', desc: '段取り効率・型寿命UP', bonus: { fin: 3, adj: 3 } },
-    { id: 'weld', name: '肉盛り溶接ブース', cost: 380, phase: 'finishing', cap: 0.9, sprKey: 'weld', desc: '仕上容量+0.9 / 不具合低減＆寿命UP', bonus: { fin: 5, adj: 5 } },
-    { id: 'gantry_mc', name: '門型5面加工機(2×2)', cost: 2400, w: 2, h: 2, phase: 'machining', cap: 2.4, sprKey: 'gantry_mc', desc: '加工容量+2.4 / 大物加工・生産性激増', bonus: { mac: 18, des: 7 } },
-    { id: 'tandem_press', name: '大型タンデムプレス(2×2)', cost: 4200, w: 2, h: 2, phase: 'tryout', cap: 2.6, sprKey: 'tandem_press', desc: 'トライ容量+2.6 / 量産力激増', bonus: { adj: 20, fin: 10 } }
+    // --- 1x1 (小型・初期4x4対応) ---
+    { id: 'cad', name: 'CADデスク', cost: 160, w: 1, h: 1, phase: 'design', cap: 1.0, sprKey: 'cad', desc: '[1×1] 設計容量+1.0 / 速度＆精度UP', bonus: { des: 4 } },
+    { id: 'mc', name: 'MC加工機', cost: 320, w: 1, h: 1, phase: 'machining', cap: 1.0, sprKey: 'mc', desc: '[1×1] 加工容量+1.0 / 速度＆生産性UP', bonus: { mac: 5 } },
+    { id: 'polish', name: '仕上げ定盤', cost: 200, w: 1, h: 1, phase: 'finishing', cap: 1.0, sprKey: 'polish', desc: '[1×1] 仕上容量+1.0 / 磨き・型寿命UP', bonus: { fin: 4 } },
+    { id: 'press', name: '小型トライプレス機', cost: 480, w: 1, h: 1, phase: 'tryout', cap: 1.0, sprKey: 'press', desc: '[1×1] 自社トライ解禁(賃借不要) / 成形性UP', bonus: { adj: 6 } },
+    { id: 'shelf', name: '工具棚・測定具', cost: 140, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'shelf', desc: '[1×1] 隣接設備と相性発動・精度UP', bonus: { des: 2, mac: 2 } },
+    { id: 'plant', name: '観葉植物', cost: 60, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'plant', desc: '[1×1] 癒やし・気力回復UP', bonus: { energy: 4 } },
+    { id: 'vending', name: '自販機コーナー', cost: 120, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'vending', desc: '[1×1] 休憩で気力回復UP', bonus: { energy: 7 } },
+    { id: 'die_yard', name: '金型ストッカー', cost: 220, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'die_yard', desc: '[1×1] 段取り効率・型寿命UP', bonus: { fin: 3, adj: 3 } },
+    { id: 'weld', name: '肉盛り溶接ブース', cost: 380, w: 1, h: 1, phase: 'finishing', cap: 0.9, sprKey: 'weld', desc: '[1×1] 仕上容量+0.9 / 不具合低減＆寿命UP', bonus: { fin: 5, adj: 5 } },
+    // --- 2x1 (中型専門設備・回転で1x2可) ---
+    { id: 'wire', name: 'ワイヤー放電機', cost: 780, w: 2, h: 1, phase: 'machining', cap: 1.1, sprKey: 'wire', desc: '[2×1] 加工容量+1.1 / 精度・寿命大幅強化', bonus: { des: 5, fin: 6 } },
+    { id: 'cae_soft', name: '3D-CAE解析クラスター', cost: 680, w: 2, h: 1, phase: 'design', cap: 1.4, sprKey: 'cae', desc: '[2×1] 設計容量+1.4 / 不具合低減＆設計UP', bonus: { adj: 8, des: 5 } },
+    { id: 'mc5', name: '同時5軸MC加工機', cost: 1450, w: 2, h: 1, phase: 'machining', cap: 1.9, sprKey: 'mc5', desc: '[2×1] 加工容量+1.9 / 超高速・高精度', bonus: { mac: 12, des: 5 } },
+    { id: 'cmm', name: '三次元測定機(CMM)室', cost: 920, w: 2, h: 1, phase: 'design', cap: 1.1, sprKey: 'cmm', desc: '[2×1] 設計容量+1.1 / DR・検査精度大幅UP＆外注寸法不良防止', bonus: { des: 9, adj: 6 } },
+    { id: 'heat_furnace', name: '真空熱処理炉', cost: 1280, w: 2, h: 1, phase: 'finishing', cap: 1.1, sprKey: 'heat_furnace', desc: '[2×1] 仕上容量+1.1 / 熱処理費40%削減＆焼割れ防止・寿命UP', bonus: { fin: 8, adj: 5 } },
+    // --- 2x2 (4マス大型主力設備) ---
+    { id: 'spotting_press', name: 'ダイスポッティングプレス', cost: 1950, w: 2, h: 2, phase: 'finishing', cap: 2.2, sprKey: 'spotting_press', desc: '[2×2] 仕上容量+2.2 / 型合わせ高速化＆トライ初期不具合-1〜2', bonus: { fin: 15, adj: 10 } },
+    { id: 'gantry_mc', name: '門型5面加工機', cost: 2400, w: 2, h: 2, phase: 'machining', cap: 2.5, sprKey: 'gantry_mc', desc: '[2×2] 加工容量+2.5 / 大物加工・生産性激増', bonus: { mac: 18, des: 7 } },
+    { id: 'servo', name: '1000tサーボプレス', cost: 2800, w: 2, h: 2, phase: 'tryout', cap: 2.2, sprKey: 'servo', desc: '[2×2] トライ容量+2.2 / 成形性・量産力大幅UP', bonus: { adj: 15, fin: 6 } },
+    { id: 'smart_line', name: '自社スマートセル', cost: 8500, w: 2, h: 2, phase: 'any', cap: 1.0, capMap: { design: 1.2, machining: 1.5, finishing: 1.2, tryout: 1.5 }, sprKey: 'smart_line', desc: '[2×2] 全工程の容量UP＆能力大幅強化！', bonus: { des: 11, mac: 11, fin: 11, adj: 11 } },
+    // --- 3x2 (6マス超大型フラッグシップ・回転で2x3可) ---
+    { id: 'tandem_press', name: '大型タンデムプレスライン', cost: 4400, w: 3, h: 2, phase: 'tryout', cap: 3.2, sprKey: 'tandem_press', desc: '[3×2] トライ容量+3.2 / 3連門型ラインで量産力激増', bonus: { adj: 24, fin: 12 } },
+    { id: 'giga_cast', name: 'ギガキャスト大型成形機', cost: 9800, w: 3, h: 2, phase: 'tryout', cap: 3.4, capMap: { machining: 1.0, tryout: 3.4 }, sprKey: 'giga_cast', reqRd: 'giga_die_rd', desc: '[3×2] 超大型一体成形機！トライ容量+3.4・量産収益激増(要R&D)', bonus: { mac: 14, fin: 14, adj: 28 } }
   ];
 
   const FACILITY_SYNERGIES = [
     { a: 'cad', b: 'cae_soft', name: 'CAE解析連携' },
+    { a: 'cad', b: 'cmm', name: 'リバース測定連携' },
     { a: 'mc', b: 'shelf', name: '精密加工ライン' },
     { a: 'mc', b: 'wire', name: '超精密マシニング' },
     { a: 'mc5', b: 'wire', name: '5軸超精密ライン' },
     { a: 'mc5', b: 'shelf', name: '高速測定連携' },
+    { a: 'mc5', b: 'cmm', name: '超高精度保証ライン' },
     { a: 'press', b: 'polish', name: '高速トライライン' },
     { a: 'servo', b: 'polish', name: 'サーボ仕上げ連携' },
+    { a: 'spotting_press', b: 'polish', name: '鏡面型合わせライン' },
+    { a: 'spotting_press', b: 'servo', name: '高速トライ準備ライン' },
+    { a: 'heat_furnace', b: 'weld', name: '熱処理・肉盛一貫工房' },
     { a: 'cad', b: 'plant', name: '癒やしの設計室' },
     { a: 'plant', b: 'vending', name: '快適リフレッシュ' },
     { a: 'die_yard', b: 'press', name: '金型段取り連携' },
     { a: 'die_yard', b: 'weld', name: '補修・保全エリア' },
     { a: 'weld', b: 'polish', name: '肉盛り仕上げライン' },
     { a: 'gantry_mc', b: 'die_yard', name: '大物加工ライン' },
-    { a: 'tandem_press', b: 'die_yard', name: '量産出荷ライン' }
+    { a: 'tandem_press', b: 'die_yard', name: '量産出荷ライン' },
+    { a: 'giga_cast', b: 'gantry_mc', name: 'ギガ金型マザーライン' }
   ];
 
   const SPECIALTY_AREAS = [
     { id: 'analysis', name: 'デジタル解析室', req: ['cad', 'cae_soft', 'shelf'], desc: '不具合大幅低減＆精度+12%', bonus: { mult: 1.12 } },
+    { id: 'qa_lab', name: '恒温品質保証室', req: ['cmm', 'cae_soft', 'shelf'], desc: '寸法保証体制！全性能+16%', bonus: { mult: 1.16 } },
     { id: 'precision', name: '超精密加工工房', req: ['mc', 'wire', 'shelf'], desc: '生産性・型寿命+15%', bonus: { mult: 1.15 } },
     { id: 'tryout_bay', name: '高速トライ棟', req: ['press', 'polish', 'shelf'], desc: 'トライ解消・成形性+15%', bonus: { mult: 1.15 } },
+    { id: 'die_spotting_bay', name: '大型型合わせ棟', req: ['spotting_press', 'gantry_mc', 'die_yard'], desc: '大物型合わせ極致！全性能+20%', bonus: { mult: 1.20 } },
     { id: 'refresh', name: '快適休憩コーナー', req: ['cad', 'plant', 'vending'], desc: '全社員の気力回復UP', bonus: { mult: 1.08 } },
     { id: 'smart_hub', name: '次世代マザー棟', req: ['mc5', 'servo', 'smart_line'], desc: '究極エリア！全性能+25%', bonus: { mult: 1.25 } },
     { id: 'yard_bay', name: '物流・保全ヤード', req: ['die_yard', 'weld', 'press'], desc: '段取り＆保全UP！全性能+16%', bonus: { mult: 1.16 } }
+  ];
+
+  const FACILITY_ADDONS = [
+    { id: 'dual_mon', name: 'デュアル4Kモニタ', cost: 65, reqRd: null, targets: ['cad', 'cae_soft', 'cmm'], capAdd: 0.25, bonus: { des: 4 }, desc: '設計容量+0.25 / 設計+4' },
+    { id: 'atc_mag', name: 'ATC工具マガジン増設', cost: 110, reqRd: null, targets: ['mc', 'mc5', 'gantry_mc'], capAdd: 0.35, bonus: { mac: 4 }, spdAdd: 0.05, desc: '加工容量+0.35 / 加工+4・速度+5%' },
+    { id: 'auto_clamp', name: 'オートクランパー', cost: 120, reqRd: null, targets: ['press', 'servo', 'tandem_press', 'spotting_press'], capAdd: 0.35, bonus: { adj: 4 }, spdAdd: 0.05, desc: '容量+0.35 / 型替え高速化・調整+4' },
+    { id: 'dust_unit', name: '集塵・温度制御ユニット', cost: 85, reqRd: null, targets: ['polish', 'weld', 'wire', 'heat_furnace'], capAdd: 0.25, bonus: { fin: 4 }, wearMult: 0.72, desc: '容量+0.25 / 仕上+4・摩耗-28%' },
+    { id: 'thru_coolant', name: '高圧スルークーラント', cost: 160, reqRd: 'addon_coolant', targets: ['mc', 'mc5', 'gantry_mc', 'wire'], capAdd: 0.2, bonus: { mac: 6, fin: 3 }, wearMult: 0.65, toolBreakMult: 0.5, desc: '加工+6 仕上+3 / 摩耗-35%・工具折損半減' },
+    { id: 'laser_probe', name: '機上レーザー測定器', cost: 190, reqRd: 'addon_coolant', targets: ['mc', 'mc5', 'gantry_mc', 'cmm'], capAdd: 0.15, bonus: { des: 7, adj: 4 }, bugMult: 0.85, desc: '設計+7 調整+4 / 不具合率-15%' },
+    { id: 'die_cushion', name: '精密ダイクッション制御', cost: 240, reqRd: 'addon_servo_ctrl', targets: ['press', 'servo', 'tandem_press', 'giga_cast'], capAdd: 0.3, bonus: { adj: 9, fin: 4 }, bugMult: 0.82, desc: '容量+0.3 / 調整+9・割れ/シワ抑制' },
+    { id: 'coil_feeder', name: '高速コイルフィーダー', cost: 260, reqRd: 'addon_servo_ctrl', targets: ['press', 'servo', 'tandem_press', 'giga_cast'], capAdd: 0.35, bonus: { mac: 5, fin: 4 }, stampingMult: 1.30, desc: '容量+0.35 / 社内量産収益+30%' },
+    { id: 'ai_spring', name: 'AIスプリングバック補正', cost: 220, reqRd: 'addon_servo_ctrl', targets: ['cad', 'cae_soft', 'cmm', 'smart_line'], capAdd: 0.25, bonus: { des: 7, adj: 8 }, bugMult: 0.80, desc: '容量+0.25 / 設計+7 調整+8・不具合-20%' }
+  ];
+
+  const RD_TECHS = [
+    { id: 'cad_std', name: '3D標準金型テンプレート', rp: 12, cost: 80, reqFactoryLv: 0, desc: '新規受注時の設計初期進捗+6%' },
+    { id: 'misumi_contract', name: '標準部品の年間購買契約', rp: 15, cost: 100, reqFactoryLv: 0, desc: '標準部品発注コストを恒久25%割引' },
+    { id: 'addon_coolant', name: '高圧クーラント＆機上計測', rp: 18, cost: 140, reqFactoryLv: 0, desc: '改造「スルークーラント」「機上レーザー測定器」解禁' },
+    { id: 'addon_servo_ctrl', name: '精密クッション＆自動送材', rp: 22, cost: 180, reqFactoryLv: 1, desc: '改造「ダイクッション」「コイルフィーダー」「AI補正」解禁' },
+    { id: 'method_tandem_rd', name: '多工程タンデム・トランスファー工法', rp: 25, cost: 200, reqFactoryLv: 0, desc: '方式「タンデム」「トランスファー」解禁＆Lv+1' },
+    { id: 'tpm_kaizen', name: '予防保全(TPM)体制構築', rp: 24, cost: 160, reqFactoryLv: 0, desc: '全設備の摩耗速度-40%・点検オーバーホール費-30%' },
+    { id: 'night_unmanned', name: '夜間無人マシニング運転(FMS)', rp: 30, cost: 280, reqFactoryLv: 1, desc: '加工工程の週次進捗スピード+18%' },
+    { id: 'stamping_iatf', name: '量産プレス品質保証(IATF)', rp: 35, cost: 320, reqFactoryLv: 1, desc: '社内量産プレス受託の週単価+25%＆同時受託枠+1' },
+    { id: 'method_hot_rd', name: 'ホットスタンプ急冷金型技術', rp: 38, cost: 360, reqFactoryLv: 2, desc: '方式「ホットスタンプ型」解禁＆熱処理割れ確率半減' },
+    { id: 'giga_die_rd', name: '一体成形ギガキャスト金型技術', rp: 55, cost: 600, reqFactoryLv: 2, desc: '方式「大型ダイカスト型」＆超大型設備「ギガキャスト成形機」解禁' }
+  ];
+
+  const CLIENT_RANKS = [
+    { rank: 'C', min: 0, payMult: 1.0, label: '一般取引', cls: 'tag-b' },
+    { rank: 'B', min: 25, payMult: 1.08, label: '認定協力', cls: 'tag-a' },
+    { rank: 'A', min: 60, payMult: 1.16, label: '主力パートナー', cls: 'tag-s' },
+    { rank: 'S', min: 100, payMult: 1.25, label: '戦略開発パートナー', cls: 'tag-s' }
+  ];
+
+  const CERT_LEVELS = [
+    { lv: 0, name: '未取得', badge: '', cost: 0, rp: 0, reqStatSum: 0, gainAll: 0, trust: 0 },
+    { lv: 1, name: '国家2級技能士', badge: '🥈2級', cost: 60, rp: 6, reqStatSum: 75, gainAll: 4, trust: 3, desc: '全能力+4 / 信頼+3 / OJT指導可能に' },
+    { lv: 2, name: '国家1級技能士', badge: '🥇1級', cost: 140, rp: 12, reqStatSum: 115, gainAll: 7, trust: 6, grantsSubTrait: true, desc: '全能力+7 / 信頼+6 / 第2特性を習得！' },
+    { lv: 3, name: '特級マイスター', badge: '👑特級', cost: 300, rp: 22, reqStatSum: 165, gainAll: 12, trust: 12, outputMult: 1.12, desc: '全能力+12 / 信頼+12 / 作業品質出力+12%' }
   ];
 
   const TRENDS = [
@@ -65,12 +121,12 @@
   ];
 
   const OEMS = [
-    { id: 'g1', tier: 1, name: 'G1: 町工場・軟鋼(SPCC)', materialLabel: '軟鋼(SPCC)', year: 1, fee: 0, basePay: 380, bugRate: 0.14, mult: 1.0, deadlineWeeks: 11, desc: '入門向け。不具合が少なく納期も比較的穏やか' },
-    { id: 'g2', tier: 2, name: 'G2: 大衆車・冷間ハイテン', materialLabel: '冷間ハイテン材', year: 2, fee: 350, basePay: 820, bugRate: 0.22, mult: 1.25, deadlineWeeks: 13, desc: '量産で順送・タンデムが活躍。部門賞の対象' },
-    { id: 'g3', tier: 3, name: 'G3: 高級車・アルミパネル', materialLabel: 'アルミ合金パネル', year: 4, fee: 1200, basePay: 1700, bugRate: 0.30, mult: 1.55, deadlineWeeks: 15, desc: '表面品質と割れ対策がシビア。大賞GPの対象' },
-    { id: 'g4', tier: 4, name: 'G4: 安全骨格・超ハイテン', materialLabel: '超ハイテン(980MPa+)', year: 6, fee: 2800, basePay: 3300, bugRate: 0.38, mult: 1.9, deadlineWeeks: 16, desc: 'スプリングバック多発。CAE必須' },
-    { id: 'g5', tier: 5, name: 'G5: 次世代・ホットスタンプ', materialLabel: 'ホットスタンプ材(SKD61型)', year: 9, fee: 5500, basePay: 5900, bugRate: 0.44, mult: 2.35, deadlineWeeks: 18, desc: '冷却水路と型寿命が鍵' },
-    { id: 'g6', tier: 6, name: 'G6: EV次世代・ギガキャスト', materialLabel: 'ギガキャスト用大型アルミ材', year: 12, fee: 11000, basePay: 10800, bugRate: 0.50, mult: 2.9, deadlineWeeks: 20, desc: '最高単価の一体成形' }
+    { id: 'g1', tier: 1, makerName: '浜風軽工', name: 'G1: 浜風軽工・軟鋼(SPCC)', materialLabel: '軟鋼(SPCC)', year: 1, fee: 0, basePay: 380, bugRate: 0.14, mult: 1.0, deadlineWeeks: 11, desc: '入門向け。不具合が少なく納期も比較的穏やか' },
+    { id: 'g2', tier: 2, makerName: '東都モータース', name: 'G2: 東都モータース・冷間ハイテン', materialLabel: '冷間ハイテン材', year: 2, fee: 350, basePay: 820, bugRate: 0.22, mult: 1.25, deadlineWeeks: 13, desc: '量産で順送・タンデムが活躍。部門賞の対象' },
+    { id: 'g3', tier: 3, makerName: '極東プレミアム自工', name: 'G3: 極東プレミアム・アルミ外板', materialLabel: 'アルミ合金パネル', year: 4, fee: 1200, basePay: 1700, bugRate: 0.30, mult: 1.55, deadlineWeeks: 15, desc: '表面品質と割れ対策がシビア。大賞GPの対象' },
+    { id: 'g4', tier: 4, makerName: '日本安全車体', name: 'G4: 日本安全車体・超ハイテン', materialLabel: '超ハイテン(980MPa+)', year: 6, fee: 2800, basePay: 3300, bugRate: 0.38, mult: 1.9, deadlineWeeks: 16, desc: 'スプリングバック多発。CAE必須' },
+    { id: 'g5', tier: 5, makerName: '欧州シュタール自工', name: 'G5: 欧州シュタール・ホットスタンプ', materialLabel: 'ホットスタンプ材(SKD61型)', year: 9, fee: 5500, basePay: 5900, bugRate: 0.44, mult: 2.35, deadlineWeeks: 18, desc: '冷却水路と型寿命が鍵' },
+    { id: 'g6', tier: 6, makerName: 'アルプスEV', name: 'G6: アルプスEV・ギガキャスト', materialLabel: 'ギガキャスト用大型アルミ材', year: 12, fee: 11000, basePay: 10800, bugRate: 0.50, mult: 2.9, deadlineWeeks: 20, desc: '最高単価の一体成形' }
   ];
 
   const TOOL_BREAK_BY_OEM = {
@@ -275,7 +331,8 @@
   const BUBBLES = ['いいかんじ', '見込みOK!', '削るぜ!', 'ひらめいた!', 'バッチリ!', '精度よし!'];
 
   KG.data = {
-    FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, TRENDS,
+    FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, FACILITY_ADDONS, RD_TECHS,
+    CLIENT_RANKS, CERT_LEVELS, TRENDS,
     OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,

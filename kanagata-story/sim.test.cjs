@@ -161,7 +161,7 @@ test('旧v5形式セーブデータ(単一G.project進行中)の完全マイグ�
     history: [{ year: 1, month: 10, title: '単発×ブラケット', total: 29, bugsLeft: 0 }]
   };
   const migrated = sim.migrateSave(legacyV5);
-  assert.strictEqual(migrated.schemaVersion, 6);
+  assert.strictEqual(migrated.schemaVersion, 7);
   assert.strictEqual(migrated.projects.length, 1);
   assert.strictEqual(migrated.project, undefined);
   assert.strictEqual(migrated.projects[0].title, '順送型×ブラケット');
@@ -224,4 +224,166 @@ test('特急オファー(G.rushOffer)の生成・期限切れ・受諾オーバ�
   assert.strictEqual(G.projects.length, 3);
   assert.strictEqual(G.projects[2].isRush, true);
   assert.strictEqual(G.rushOffer, null);
+});
+
+test('マルチタイル(2×1/2×2/3×2)回転配置判定と旧セーブ大型化マイグレーション保護', () => {
+  const G = sim.createInitialState();
+  G.factoryLv = 3; // 10x10
+  G.placed = [];
+  // 2x1 normal vs rotated (1x2)
+  assert.strictEqual(sim.canPlaceAt(G, 9, 0, 'mc5', null, 0), false, '2x1 at col 9 must overflow');
+  assert.strictEqual(sim.canPlaceAt(G, 9, 0, 'mc5', null, 1), true, '1x2 rotated at col 9 must fit');
+  G.placed.push({ id: 1, type: 'mc5', c: 9, r: 0, rot: 1 });
+  assert.ok(sim.getPlacedAt(G, 9, 1), 'rotated 1x2 must occupy (9,1)');
+  assert.strictEqual(sim.canPlaceAt(G, 8, 1, 'mc5', null, 0), false, '2x1 at (8,1) overlaps (9,1)');
+
+  // 3x2 rotated (2x3)
+  assert.strictEqual(sim.canPlaceAt(G, 0, 8, 'tandem_press', null, 0), true, '3x2 at (0,8) fits in 10x10');
+  assert.strictEqual(sim.canPlaceAt(G, 0, 8, 'tandem_press', null, 1), false, '2x3 at (0,8) overflows row 10');
+
+  // Legacy enlarged save migration: 4x4 with servo at (3,3) must safely relocate/refund with zero overlap
+  const legacyBig = {
+    year: 2, month: 4, week: 1, factoryLv: 0, money: 500,
+    placed: [
+      { id: 1, type: 'cad', c: 0, r: 0 },
+      { id: 2, type: 'servo', c: 3, r: 3 },
+      { id: 3, type: 'smart_line', c: 1, r: 1 }
+    ]
+  };
+  const mig = sim.migrateSave(legacyBig);
+  assert.strictEqual(mig.schemaVersion, 7);
+  const seenCells = new Set();
+  mig.placed.forEach(p => {
+    sim.getFootprint(p.c, p.r, p.type, p.rot || 0).forEach(fc => {
+      assert.ok(fc.c >= 0 && fc.c < 4 && fc.r >= 0 && fc.r < 4, 'migrated facility must be in bounds');
+      const k = `${fc.c},${fc.r}`;
+      assert.ok(!seenCells.has(k), `overlapping cell after migration: ${k}`);
+      seenCells.add(k);
+    });
+  });
+  // If any enlarged item couldn't fit, refund must have increased money above 500
+  if (mig.placed.length < 3) assert.ok(mig.money > 500, 'unplaceable enlarged item must refund 100%');
+});
+
+test('床塗装ボーナス(安全通路/エポキシ/検査室)と新設備(CMM/真空熱処理炉/ダイスポッティング)', () => {
+  const G = sim.createInitialState();
+  G.factoryLv = 2; // 8x8
+  G.placed = [
+    { id: 1, type: 'cad', c: 1, r: 1, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+    { id: 2, type: 'mc', c: 3, r: 1, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] }
+  ];
+  const baseLayout = sim.computeLayoutBonuses(G);
+  // Paint safety aisle next to cad, clean under cad, epoxy under mc
+  G.floorPaint['1,2'] = 'safety';
+  G.floorPaint['1,1'] = 'clean';
+  G.floorPaint['3,1'] = 'epoxy';
+  const paintedLayout = sim.computeLayoutBonuses(G);
+  assert.ok(paintedLayout.safetyLinkedCount >= 1);
+  assert.ok(paintedLayout.aisleSpdMult > 1.0);
+  assert.ok(paintedLayout.desBonus >= baseLayout.desBonus + 3);
+  assert.ok(paintedLayout.macBonus >= baseLayout.macBonus + 2);
+
+  // Heat furnace 40% treatment discount
+  const qNoFurnace = sim.previewNewProjectQuote(G, { oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'pvd', dirs: G.draft.dirs });
+  G.placed.push({ id: 3, type: 'heat_furnace', c: 5, r: 1, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  const qWithFurnace = sim.previewNewProjectQuote(G, { oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'pvd', dirs: G.draft.dirs });
+  assert.strictEqual(qWithFurnace.trtCostDiscounted, true);
+  assert.ok(qWithFurnace.materialCost < qNoFurnace.materialCost);
+
+  // Spotting press reduces initial tryout bugs at 100%
+  G.placed.push({ id: 4, type: 'spotting_press', c: 0, r: 4, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  sim.startMainProject(G, G.draft);
+  const p = G.projects[0];
+  p.bugs = 3; p.progress = 95; p.gatesDone = { dr40: true, fin80: true, shot100: false };
+  sim.advanceProjectProgress(G, p, 10);
+  assert.strictEqual(p.bugs, 2, 'spotting_press Lv1 should cut 1 bug at shot100');
+});
+
+test('設備Lv強化(XP熟練割引)・アタッチメント2枠・摩耗と一括点検', () => {
+  const G = sim.createInitialState();
+  G.money = 2000; G.rp = 100;
+  const mc = G.placed.find(p => p.type === 'mc');
+  const upNoXp = sim.getFacilityUpgradeCost(G, mc);
+  mc.xp = upNoXp.reqXp;
+  const upDisc = sim.getFacilityUpgradeCost(G, mc);
+  assert.strictEqual(upDisc.discounted, true);
+  assert.ok(upDisc.cost < upNoXp.cost);
+  const upRes = sim.upgradeFacility(G, mc.id);
+  assert.strictEqual(upRes.ok, true);
+  assert.strictEqual(mc.lv, 2);
+
+  // Equip 2 addons max
+  G.researched.addon_coolant = true;
+  assert.strictEqual(sim.equipFacilityAddon(G, mc.id, 'atc_mag').ok, true);
+  assert.strictEqual(sim.equipFacilityAddon(G, mc.id, 'thru_coolant').ok, true);
+  assert.strictEqual(sim.equipFacilityAddon(G, mc.id, 'laser_probe').ok, false, 'max 2 addons allowed');
+
+  // Wear & maintain all
+  mc.cond = 40;
+  const capWorn = sim.computeMachineCapacities(G).machining;
+  const mRes = sim.maintainAllFacilities(G);
+  assert.strictEqual(mRes.ok, true);
+  assert.strictEqual(mc.cond, 100);
+  assert.ok(sim.computeMachineCapacities(G).machining > capWorn);
+});
+
+test('社内R&Dツリー開発(初期進捗+6%・部品割引・ギガキャスト解禁)', () => {
+  const G = sim.createInitialState();
+  G.money = 5000; G.rp = 300; G.factoryLv = 2;
+  assert.strictEqual(sim.researchTech(G, 'cad_std').ok, true);
+  assert.strictEqual(sim.researchTech(G, 'misumi_contract').ok, true);
+  assert.strictEqual(sim.researchTech(G, 'giga_die_rd').ok, true);
+  assert.strictEqual(G.unlockedMethods.giga, true);
+  const res = sim.startMainProject(G, G.draft);
+  assert.strictEqual(res.project.progress, 6, 'cad_std should start projects at 6%');
+});
+
+test('社内量産プレス受託(容量消費・8週収入)と顧客ランク＆シリーズ受注ボーナス', () => {
+  const G = sim.createInitialState();
+  G.money = 2000; G.factoryLv = 2;
+  G.placed.push({ id: 99, type: 'press', c: 5, r: 5, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  sim.startMainProject(G, G.draft);
+  const p = G.projects[0];
+  p.stats = { prec: 40, prod: 45, dura: 40, form: 40 };
+  p.bugs = 0; p.phase = 'tryout'; p.progress = 100;
+  const done = sim.finishProject(G, p, () => 0.5);
+  assert.ok(done.stampingOffer, 'quality die with own press must offer stamping contract');
+  const sr = sim.startStampingContract(G, done.stampingOffer);
+  assert.strictEqual(sr.ok, true);
+  const caps = sim.computeMachineCapacities(G);
+  assert.ok(caps.stampingCapUsed > 0 && caps.tryout < caps.rawTryout);
+  const moneyBefore = G.money;
+  G.milestoneQueue = [];
+  sim.stepWeek(G, { rng: () => 0.99 });
+  assert.ok(G.money >= moneyBefore + done.stampingOffer.perWeek, 'stamping weekly revenue must be added');
+
+  // Client rank A series bonus
+  G.clientRep.g1 = 65; // Rank A
+  assert.strictEqual(sim.getClientRankInfo(G, 'g1').rank, 'A');
+  G.lastOemId = 'g1'; G.lastPartId = 'bracket';
+  const qSeries = sim.previewNewProjectQuote(G, { oemId: 'g1', methodId: 'prog', partId: 'door', policyId: 'normal', treatmentId: 'none', dirs: G.draft.dirs });
+  assert.strictEqual(qSeries.seriesOrder, true);
+});
+
+test('国家技能検定(2級→1級第2特性習得)と親方×若手OJT成長', () => {
+  const G = sim.createInitialState();
+  G.money = 2000; G.rp = 100;
+  const s = G.staff[0];
+  s.des = 45; s.mac = 40; s.fin = 40; s.adj = 40; // sum=165
+  const r1 = sim.challengeCertExam(G, s.id, () => 0.01);
+  assert.strictEqual(r1.passed, true);
+  assert.strictEqual(s.certLv, 1);
+  const r2 = sim.challengeCertExam(G, s.id, () => 0.01);
+  assert.strictEqual(r2.passed, true);
+  assert.strictEqual(s.certLv, 2);
+  assert.ok(s.subTrait && s.subTrait !== s.trait, '1st class cert must grant a distinct 2nd trait');
+
+  // OJT pairing: rookie gains stat on mentor-paired week
+  const rookie = G.staff[1];
+  rookie.des = 10; rookie.mac = 10; rookie.fin = 10; rookie.adj = 10;
+  sim.startMainProject(G, G.draft);
+  G.milestoneQueue = [];
+  const beforeDes = rookie.des;
+  sim.stepWeek(G, { rng: () => 0.05 });
+  assert.ok(rookie.des > beforeDes, 'OJT rookie should gain stat when paired with certified mentor');
 });

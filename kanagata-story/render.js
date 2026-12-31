@@ -10,15 +10,15 @@
     } = ctxRef;
     const sim = KG.sim;
     const sp = KG.sprites;
-    const { drawSprite, drawPixelIsoDiamond, getFacilitySprite, SFX } = sp;
+    const { ISO_HW, ISO_HH, drawSprite, drawPixelIsoDiamond, getFacilityCanvas, SFX } = sp;
 
     const ctx = canvas.getContext('2d');
     const buf = document.createElement('canvas');
     const bctx = buf.getContext('2d');
 
-    let W = 360, H = 360, BW = 180, BH = 180;
-    let lastIso = { ox: 90, oy: 70, grid: 4 };
-    const cam = { zoom: 1.15, panX: 0, panY: 0 };
+    let W = 360, H = 360, BW = 312, BH = 280;
+    let lastIso = { ox: 156, oy: 120, grid: 4 };
+    const cam = { zoom: 1.05, panX: 0, panY: 0 };
 
     const popups = [], sparks = [];
     let pressAnim = 0, shakeMag = 0, lastPressBeat = 0, animTime = 0;
@@ -26,10 +26,10 @@
     let truckState = 'parked', truckT = 0;
 
     function getDefaultZoom(grid) {
-      if (grid <= 4) return 1.16;
-      if (grid <= 6) return 1.08;
+      if (grid <= 4) return 1.06;
+      if (grid <= 6) return 1.02;
       if (grid <= 8) return 1.0;
-      return 0.96;
+      return 1.0;
     }
 
     function resetCamera() {
@@ -40,7 +40,7 @@
     }
 
     function zoomBy(delta) {
-      cam.zoom = Math.max(0.75, Math.min(2.4, cam.zoom + delta));
+      cam.zoom = Math.max(0.7, Math.min(2.6, cam.zoom + delta));
     }
 
     function triggerShake(m = 2.0) { shakeMag = Math.max(shakeMag, m); }
@@ -50,11 +50,15 @@
     }
     function addSparks(c, r, count = 6, color = '#ffe033') {
       for (let i = 0; i < count; i++) {
-        sparks.push({ c, r, vx: (Math.random() - 0.5) * 1.4, vy: -Math.random() * 1.8 - 0.5, dx: 0, dy: 0, color, life: 0.55 + Math.random() * 0.35 });
+        sparks.push({ c, r, vx: (Math.random() - 0.5) * 2.2, vy: -Math.random() * 2.6 - 0.6, dx: 0, dy: 0, color, life: 0.55 + Math.random() * 0.35 });
       }
     }
     function triggerTruckShipment() {
       truckState = 'loading'; truckT = 0; SFX.horn();
+    }
+
+    function calcBufWidth(grid) {
+      return Math.max(312, grid * (ISO_HW * 2) + 88);
     }
 
     function resizeCanvas() {
@@ -65,13 +69,22 @@
       H = Math.max(200, Math.floor(rect.height));
       canvas.width = W; canvas.height = H; ctx.imageSmoothingEnabled = false;
       const grid = sim.getFactory(getState()).grid;
-      BW = Math.max(176, grid * 32 + 44);
-      BH = Math.max(150, Math.round(BW * (H / W)));
+      BW = calcBufWidth(grid);
+      BH = Math.max(250, Math.round(BW * (H / W)));
       buf.width = BW; buf.height = BH; bctx.imageSmoothingEnabled = false;
     }
 
+    // Center of tile (c, r) in buffer pixels
     function isoToPx(c, r) {
-      return { x: Math.floor(lastIso.ox + (c - r) * 16), y: Math.floor(lastIso.oy + (c + r) * 8) };
+      return {
+        x: Math.floor(lastIso.ox + (c - r) * ISO_HW),
+        y: Math.floor(lastIso.oy + (c + r) * ISO_HH)
+      };
+    }
+
+    // Back vertex (u=0, v=0) of footprint starting at tile (c, r)
+    function isoBackCorner(c, r) {
+      return isoToPx(c - 0.5, r - 0.5);
     }
 
     function getTransformRect() {
@@ -86,9 +99,50 @@
       const sx = clientX - rect.left, sy = clientY - rect.top;
       const bx = ((sx - dx) / dw) * BW, by = ((sy - dy) / dh) * BH;
       const ox = bx - lastIso.ox, oy = by - lastIso.oy;
-      const c = Math.floor((ox / 16 + oy / 8) / 2 + 0.5);
-      const r = Math.floor((oy / 8 - ox / 16) / 2 + 0.5);
+      const c = Math.floor((ox / ISO_HW + oy / ISO_HH) / 2 + 0.5);
+      const r = Math.floor((oy / ISO_HH - ox / ISO_HW) / 2 + 0.5);
       return (c >= 0 && c < lastIso.grid && r >= 0 && r < lastIso.grid) ? { c, r } : null;
+    }
+
+    // Exact topological sorting for arbitrary multi-tile AABBs + workers
+    function isIsoBehind(a, b) {
+      if (a.u1 <= b.u0 + 0.001 && a.v0 < b.v1 - 0.001) return true;
+      if (a.v1 <= b.v0 + 0.001 && a.u0 < b.u1 - 0.001) return true;
+      if (a.u1 <= b.u0 + 0.001 && a.v1 <= b.v0 + 0.001) return true;
+      return false;
+    }
+
+    function topoSortIso(items) {
+      const n = items.length;
+      if (n <= 1) return items;
+      // Tie-break by midpoint iso depth
+      const sorted = items.slice().sort((a, b) => a.depth - b.depth);
+      const adj = Array.from({ length: n }, () => []);
+      const indeg = new Array(n).fill(0);
+      for (let i = 0; i < n; i++) {
+        for (let j = 0; j < n; j++) {
+          if (i === j) continue;
+          if (isIsoBehind(sorted[i], sorted[j])) {
+            adj[i].push(j);
+            indeg[j]++;
+          }
+        }
+      }
+      const out = [];
+      const used = new Array(n).fill(false);
+      for (let step = 0; step < n; step++) {
+        let pick = -1;
+        for (let i = 0; i < n; i++) {
+          if (!used[i] && indeg[i] === 0) { pick = i; break; }
+        }
+        if (pick < 0) {
+          for (let i = 0; i < n; i++) if (!used[i]) { pick = i; break; }
+        }
+        used[pick] = true;
+        out.push(sorted[pick]);
+        for (const nxt of adj[pick]) indeg[nxt]--;
+      }
+      return out;
     }
 
     function findTappedFacilityTile(clientX, clientY) {
@@ -97,20 +151,24 @@
       const { dx, dy, dw, dh } = getTransformRect();
       const sx = clientX - rect.left, sy = clientY - rect.top;
       const bx = ((sx - dx) / dw) * BW, by = ((sy - dy) / dh) * BH;
-      // Check placed facilities from front-most to back-most
-      const sorted = [...G.placed].map(item => {
+
+      const entries = G.placed.map(item => {
         const f = sim.getFacility(item.type);
-        const cx = item.c + ((f.w || 1) - 1) * 0.5;
-        const cy = item.r + ((f.h || 1) - 1) * 0.5;
-        return { item, f, cx, cy, depth: cx + cy };
-      }).sort((a, b) => b.depth - a.depth);
-      for (const entry of sorted) {
-        const pt = isoToPx(entry.cx, entry.cy);
-        const hw = entry.f.w === 2 ? 24 : 13;
-        const top = entry.f.w === 2 ? pt.y - 24 : pt.y - 16;
-        const bot = pt.y + (entry.f.w === 2 ? 11 : 7);
-        if (bx >= pt.x - hw && bx <= pt.x + hw && by >= top && by <= bot) {
-          return { c: entry.item.c, r: entry.item.r };
+        const sz = sim.getEffectiveSize(item.type, item.rot || 0);
+        return {
+          item, f,
+          u0: item.c, v0: item.r, u1: item.c + sz.w, v1: item.r + sz.h,
+          depth: (item.c + sz.w * 0.5) + (item.r + sz.h * 0.5)
+        };
+      });
+      const ordered = topoSortIso(entries).reverse(); // front-most first
+      for (const e of ordered) {
+        const facCv = getFacilityCanvas(e.f.sprKey || e.item.type, e.item.rot || 0, 0);
+        const back = isoBackCorner(e.item.c, e.item.r);
+        const drawX = back.x - facCv.anchorX;
+        const drawY = back.y - facCv.anchorY;
+        if (bx >= drawX + 8 && bx <= drawX + facCv.w - 8 && by >= drawY + 6 && by <= drawY + facCv.h - 4) {
+          return { c: e.item.c, r: e.item.r };
         }
       }
       return null;
@@ -136,13 +194,13 @@
         const mvx = e.clientX - prev.x, mvy = e.clientY - prev.y;
         dragDist += Math.hypot(mvx, mvy);
         if (dragDist > 8) {
-          cam.panX = Math.max(-220, Math.min(220, cam.panX + mvx));
-          cam.panY = Math.max(-220, Math.min(220, cam.panY + mvy));
+          cam.panX = Math.max(-280, Math.min(280, cam.panX + mvx));
+          cam.panY = Math.max(-280, Math.min(280, cam.panY + mvy));
         }
       } else if (pointers.size === 2) {
         const [p1, p2] = [...pointers.values()];
         const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        if (lastPinch > 0) cam.zoom = Math.max(0.75, Math.min(2.4, cam.zoom * (d / lastPinch)));
+        if (lastPinch > 0) cam.zoom = Math.max(0.7, Math.min(2.6, cam.zoom * (d / lastPinch)));
         lastPinch = d; dragDist = 99;
       }
     });
@@ -184,74 +242,80 @@
     }
 
     function drawIsoTree(c, x, y, seed = 0) {
-      const sway = Math.round(Math.sin(animTime * 1.6 + seed) * 0.65);
-      c.fillStyle = 'rgba(20,50,20,0.3)'; c.fillRect(x - 6, y - 1, 12, 3);
-      c.fillStyle = '#5c3a1e'; c.fillRect(x - 2, y - 8, 4, 8);
-      c.fillStyle = '#215920'; c.fillRect(x - 7 + sway, y - 16, 14, 9);
-      c.fillStyle = '#3da337'; c.fillRect(x - 6 + sway, y - 20, 12, 11);
-      c.fillStyle = '#6bd44c'; c.fillRect(x - 4 + sway, y - 22, 8, 6);
-      c.fillStyle = '#b4f88e'; c.fillRect(x - 3 + sway, y - 21, 3, 2);
+      const sway = Math.round(Math.sin(animTime * 1.6 + seed) * 0.9);
+      c.fillStyle = 'rgba(20,50,20,0.28)'; c.fillRect(x - 10, y - 2, 20, 4);
+      c.fillStyle = '#5c3a1e'; c.fillRect(x - 3, y - 14, 6, 14);
+      c.fillStyle = '#7c4e28'; c.fillRect(x - 2, y - 14, 2, 13);
+      c.fillStyle = '#1e541c'; c.fillRect(x - 12 + sway, y - 27, 24, 15);
+      c.fillStyle = '#33962e'; c.fillRect(x - 10 + sway, y - 34, 20, 18);
+      c.fillStyle = '#5cc942'; c.fillRect(x - 7 + sway, y - 38, 14, 10);
+      c.fillStyle = '#b4f88e'; c.fillRect(x - 5 + sway, y - 36, 6, 3);
     }
 
     function drawIsoLamp(c, x, y) {
-      c.fillStyle = '#334155'; c.fillRect(x - 1, y - 18, 2, 18);
-      c.fillStyle = '#475569'; c.fillRect(x - 1, y - 18, 5, 2);
-      c.fillStyle = 'rgba(254,240,138,0.28)'; c.fillRect(x, y - 16, 7, 5);
-      c.fillStyle = '#fef08a'; c.fillRect(x + 2, y - 16, 3, 2);
+      c.fillStyle = '#334155'; c.fillRect(x - 1, y - 28, 3, 28);
+      c.fillStyle = '#475569'; c.fillRect(x - 1, y - 28, 9, 3);
+      c.fillStyle = 'rgba(254,240,138,0.25)'; c.fillRect(x + 1, y - 25, 11, 8);
+      c.fillStyle = '#fef08a'; c.fillRect(x + 4, y - 25, 5, 3);
     }
 
     function drawIsoCar(c, cc, rr, bodyCol, roofCol) {
       fillIsoPoly(c, [
-        isoToPx(cc - 0.55, rr - 0.25), isoToPx(cc + 0.55, rr - 0.25),
-        isoToPx(cc + 0.55, rr + 0.25), isoToPx(cc - 0.55, rr + 0.25)
-      ], 'rgba(15,23,42,0.35)');
+        isoToPx(cc - 0.55, rr - 0.22), isoToPx(cc + 0.55, rr - 0.22),
+        isoToPx(cc + 0.55, rr + 0.22), isoToPx(cc - 0.55, rr + 0.22)
+      ], 'rgba(15,23,42,0.32)');
       const bTop = [
-        isoToPx(cc - 0.5, rr - 0.22), isoToPx(cc + 0.5, rr - 0.22),
-        isoToPx(cc + 0.5, rr + 0.22), isoToPx(cc - 0.5, rr + 0.22)
-      ].map(p => ({ x: p.x, y: p.y - 6 }));
-      const bSide = [isoToPx(cc - 0.5, rr + 0.22), isoToPx(cc + 0.5, rr + 0.22)];
-      const bFront = [isoToPx(cc + 0.5, rr - 0.22), isoToPx(cc + 0.5, rr + 0.22)];
+        isoToPx(cc - 0.5, rr - 0.2), isoToPx(cc + 0.5, rr - 0.2),
+        isoToPx(cc + 0.5, rr + 0.2), isoToPx(cc - 0.5, rr + 0.2)
+      ].map(p => ({ x: p.x, y: p.y - 11 }));
+      const bSide = [isoToPx(cc - 0.5, rr + 0.2), isoToPx(cc + 0.5, rr + 0.2)];
+      const bFront = [isoToPx(cc + 0.5, rr - 0.2), isoToPx(cc + 0.5, rr + 0.2)];
       fillIsoPoly(c, [bTop[3], bTop[2], bSide[1], bSide[0]], bodyCol, '#1e293b');
       fillIsoPoly(c, [bTop[1], bTop[2], bFront[1], bFront[0]], bodyCol, '#1e293b');
       fillIsoPoly(c, bTop, roofCol, '#1e293b');
-      const wA = isoToPx(cc + 0.25, rr - 0.16), wB = isoToPx(cc + 0.25, rr + 0.16);
+      const wA = isoToPx(cc + 0.25, rr - 0.14), wB = isoToPx(cc + 0.25, rr + 0.14);
       c.fillStyle = '#bae6fd';
-      c.fillRect(Math.round((wA.x + wB.x) / 2) - 2, Math.round((wA.y + wB.y) / 2) - 6, 4, 2);
-      [isoToPx(cc - 0.28, rr + 0.22), isoToPx(cc + 0.28, rr + 0.22)].forEach(wp => {
-        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) - 1, 3, 3);
+      c.fillRect(Math.round((wA.x + wB.x) / 2) - 4, Math.round((wA.y + wB.y) / 2) - 10, 8, 4);
+      [isoToPx(cc - 0.28, rr + 0.2), isoToPx(cc + 0.28, rr + 0.2)].forEach(wp => {
+        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 2, Math.round(wp.y) - 2, 5, 5);
       });
     }
 
     function drawKairoWorldBackground(c, grid) {
-      c.fillStyle = '#6dbcf7'; c.fillRect(0, 0, BW, 20);
-      c.fillStyle = '#9bd6ff'; c.fillRect(0, 20, BW, 16);
+      const skyH = Math.round(BH * 0.16);
+      c.fillStyle = '#6dbcf7'; c.fillRect(0, 0, BW, Math.round(skyH * 0.55));
+      c.fillStyle = '#9bd6ff'; c.fillRect(0, Math.round(skyH * 0.55), BW, skyH);
       c.fillStyle = '#ffffff';
-      const cOff = (animTime * 4.5) % (BW + 60);
-      [[68, 9, 24, 4], [72, 6, 12, 3], [165, 13, 20, 4], [170, 10, 9, 3]].forEach(([x, y, w, h]) => {
-        const cx = Math.floor((x + cOff) % (BW + 60)) - 30;
+      const cOff = (animTime * 6) % (BW + 120);
+      [[110, 14, 42, 6], [118, 9, 22, 5], [260, 20, 38, 6], [270, 15, 16, 5]].forEach(([x, y, w, h]) => {
+        const cx = Math.floor((x + cOff) % (BW + 120)) - 60;
         c.fillRect(cx, y, w, h);
       });
+      // Distant city skyline
       c.fillStyle = '#7db9e8';
-      for (let bx = 6; bx < BW; bx += 22) {
-        const bh = 7 + ((bx * 7) % 9);
-        c.fillRect(bx, 34 - bh, 14, bh);
+      for (let bx = 8; bx < BW; bx += 34) {
+        const bh = 12 + ((bx * 7) % 16);
+        c.fillRect(bx, skyH - bh + 2, 22, bh);
       }
-      c.fillStyle = '#4aa642'; c.fillRect(0, 34, BW, 5);
-      for (let hx = 0; hx < BW; hx += 34) c.fillRect(hx + 4, 32, 22, 3);
+      // Distant green ridge
+      c.fillStyle = '#4aa642'; c.fillRect(0, skyH, BW, 8);
+      for (let hx = 0; hx < BW; hx += 56) c.fillRect(hx + 6, skyH - 4, 38, 5);
 
-      c.fillStyle = '#62bd4e'; c.fillRect(0, 38, BW, BH - 38);
-      for (let gy = 38; gy < BH; gy += 6) {
-        for (let gx = 0; gx < BW; gx += 12) {
-          if (((gx / 12 + gy / 6) | 0) % 2 === 0) {
-            c.fillStyle = '#5ab347'; c.fillRect(gx, gy, 6, 3);
+      // Checkerboard pixel grass
+      c.fillStyle = '#62bd4e'; c.fillRect(0, skyH + 6, BW, BH - skyH);
+      for (let gy = skyH + 6; gy < BH; gy += 10) {
+        for (let gx = 0; gx < BW; gx += 20) {
+          if (((gx / 20 + gy / 10) | 0) % 2 === 0) {
+            c.fillStyle = '#5ab347'; c.fillRect(gx, gy, 10, 5);
           }
         }
       }
 
-      const rRoadStart = -7, rRoadEnd = grid + 7;
-      const cMainRoad = grid + 0.8;
-      const rCrossRoad = grid + 0.8;
+      const rRoadStart = -16, rRoadEnd = grid + 16;
+      const cMainRoad = grid + 0.85;
+      const rCrossRoad = grid + 0.85;
 
+      // Sidewalks
       fillIsoPoly(c, [
         isoToPx(cMainRoad - 1.05, rRoadStart), isoToPx(cMainRoad + 1.05, rRoadStart),
         isoToPx(cMainRoad + 1.05, rRoadEnd), isoToPx(cMainRoad - 1.05, rRoadEnd)
@@ -261,6 +325,7 @@
         isoToPx(rRoadEnd, rCrossRoad + 1.05), isoToPx(rRoadStart, rCrossRoad + 1.05)
       ], '#d5dce3');
 
+      // Asphalt
       fillIsoPoly(c, [
         isoToPx(cMainRoad - 0.72, rRoadStart), isoToPx(cMainRoad + 0.72, rRoadStart),
         isoToPx(cMainRoad + 0.72, rRoadEnd), isoToPx(cMainRoad - 0.72, rRoadEnd)
@@ -270,105 +335,97 @@
         isoToPx(rRoadEnd, rCrossRoad + 0.72), isoToPx(rRoadStart, rCrossRoad + 0.72)
       ], '#4a5568');
 
-      for (let r = -5; r <= grid + 5; r += 1.0) {
+      // Center lane dashes
+      for (let r = -14; r <= grid + 14; r += 1.0) {
         if (Math.abs(r - rCrossRoad) < 1.0) continue;
         fillIsoPoly(c, [
-          isoToPx(cMainRoad - 0.06, r), isoToPx(cMainRoad + 0.06, r),
-          isoToPx(cMainRoad + 0.06, r + 0.45), isoToPx(cMainRoad - 0.06, r + 0.45)
+          isoToPx(cMainRoad - 0.05, r), isoToPx(cMainRoad + 0.05, r),
+          isoToPx(cMainRoad + 0.05, r + 0.45), isoToPx(cMainRoad - 0.05, r + 0.45)
         ], '#f1f5f9');
       }
-      for (let cc = -5; cc <= grid + 5; cc += 1.0) {
+      for (let cc = -14; cc <= grid + 14; cc += 1.0) {
         if (Math.abs(cc - cMainRoad) < 1.0) continue;
         fillIsoPoly(c, [
-          isoToPx(cc, rCrossRoad - 0.06), isoToPx(cc + 0.45, rCrossRoad - 0.06),
-          isoToPx(cc + 0.45, rCrossRoad + 0.06), isoToPx(cc, rCrossRoad + 0.06)
+          isoToPx(cc, rCrossRoad - 0.05), isoToPx(cc + 0.45, rCrossRoad - 0.05),
+          isoToPx(cc + 0.45, rCrossRoad + 0.05), isoToPx(cc, rCrossRoad + 0.05)
         ], '#f1f5f9');
       }
 
-      for (let i = -0.5; i <= 0.5; i += 0.32) {
-        fillIsoPoly(c, [
-          isoToPx(cMainRoad + i - 0.08, rCrossRoad - 1.15), isoToPx(cMainRoad + i + 0.08, rCrossRoad - 1.15),
-          isoToPx(cMainRoad + i + 0.08, rCrossRoad - 0.8), isoToPx(cMainRoad + i - 0.08, rCrossRoad - 0.8)
-        ], '#ffffff');
-      }
-
+      // Loading apron linking factory gate to road
       fillIsoPoly(c, [
         isoToPx(grid - 0.5, 0.8), isoToPx(cMainRoad - 0.72, 0.8),
         isoToPx(cMainRoad - 0.72, 2.8), isoToPx(grid - 0.5, 2.8)
       ], '#cbd5e1', '#64748b');
       fillIsoPoly(c, [
         isoToPx(grid - 0.45, 0.9), isoToPx(cMainRoad - 0.78, 0.9),
-        isoToPx(cMainRoad - 0.78, 1.02), isoToPx(grid - 0.45, 1.02)
+        isoToPx(cMainRoad - 0.78, 1.04), isoToPx(grid - 0.45, 1.04)
       ], '#eab308');
       fillIsoPoly(c, [
-        isoToPx(grid - 0.45, 2.58), isoToPx(cMainRoad - 0.78, 2.58),
+        isoToPx(grid - 0.45, 2.56), isoToPx(cMainRoad - 0.78, 2.56),
         isoToPx(cMainRoad - 0.78, 2.7), isoToPx(grid - 0.45, 2.7)
       ], '#eab308');
 
+      // Trees & lamps
       const treeCoords = [
-        [-1.5, 0.2], [-1.5, 2.4], [-1.5, 4.6], [0.5, -1.6], [2.8, -1.6], [5.1, -1.6],
-        [cMainRoad + 1.5, -0.8], [cMainRoad + 1.5, 1.8], [cMainRoad + 1.75, 5.1],
-        [0.4, rCrossRoad + 1.5], [3.0, rCrossRoad + 1.5]
+        [-1.3, 0.2], [-1.3, 2.6], [-1.3, 5.2], [0.5, -1.4], [2.9, -1.4], [5.4, -1.4],
+        [cMainRoad + 1.45, -0.6], [cMainRoad + 1.45, 2.1], [cMainRoad + 1.7, 5.1],
+        [0.4, rCrossRoad + 1.45], [3.1, rCrossRoad + 1.45]
       ];
       treeCoords.forEach(([tc, tr], i) => {
         const pt = isoToPx(tc, tr);
-        if (pt.x > 4 && pt.x < BW - 4 && pt.y > 42 && pt.y < BH - 2) drawIsoTree(c, pt.x, pt.y, i * 1.7);
+        if (pt.x > 8 && pt.x < BW - 8 && pt.y > skyH + 14 && pt.y < BH - 4) drawIsoTree(c, pt.x, pt.y, i * 1.7);
       });
-      [[cMainRoad + 1.15, 0.5], [cMainRoad + 1.15, 3.6]].forEach(([lc, lr]) => {
+      [[cMainRoad + 1.12, 0.5], [cMainRoad + 1.12, 3.6]].forEach(([lc, lr]) => {
         const pt = isoToPx(lc, lr);
-        if (pt.x > 4 && pt.x < BW - 4 && pt.y > 38 && pt.y < BH - 2) drawIsoLamp(c, pt.x, pt.y);
-      });
-      [[0.2, -0.9, '#fff59d'], [2.1, -0.9, '#f9a8d4'], [-0.9, 1.4, '#fff59d'], [-0.9, 3.1, '#ffffff']].forEach(([fc, fr, col]) => {
-        const fp = isoToPx(fc, fr);
-        c.fillStyle = '#2b6e28'; c.fillRect(fp.x - 1, fp.y, 3, 2);
-        c.fillStyle = col; c.fillRect(fp.x, fp.y - 1, 2, 2);
+        if (pt.x > 8 && pt.x < BW - 8 && pt.y > skyH + 10 && pt.y < BH - 4) drawIsoLamp(c, pt.x, pt.y);
       });
 
-      const car1 = -5.5 + ((animTime * 1.15) % (grid + 11));
-      const car2 = grid + 5.5 - (((animTime * 0.9) + 4) % (grid + 11));
-      drawIsoCar(c, car1, rCrossRoad + 0.3, '#ef4444', '#fca5a5');
-      drawIsoCar(c, car2, rCrossRoad - 0.3, '#f59e0b', '#fde68a');
+      // Moving cars on road
+      const car1 = -5.5 + ((animTime * 1.1) % (grid + 11));
+      const car2 = grid + 5.5 - (((animTime * 0.85) + 4) % (grid + 11));
+      drawIsoCar(c, car1, rCrossRoad + 0.32, '#ef4444', '#fca5a5');
+      drawIsoCar(c, car2, rCrossRoad - 0.32, '#f59e0b', '#fde68a');
     }
 
     function drawOverheadCrane(c, grid, G) {
       const pBack0 = isoToPx(-0.4, -0.4);
       const pBack1 = isoToPx(-0.4, grid - 0.6);
       const pFront0 = isoToPx(grid - 0.6, -0.4);
-      const h = 36;
+      const h = grid >= 8 ? 92 : 76;
       c.fillStyle = '#334155';
-      c.fillRect(pBack0.x - 1, pBack0.y - h, 2, h);
-      c.fillRect(pBack1.x - 1, pBack1.y - h, 2, h);
-      c.fillRect(pFront0.x - 1, pFront0.y - h, 2, h);
+      c.fillRect(pBack0.x - 2, pBack0.y - h, 4, h);
+      c.fillRect(pBack1.x - 2, pBack1.y - h, 4, h);
+      c.fillRect(pFront0.x - 2, pFront0.y - h, 4, h);
 
-      c.strokeStyle = '#eab308'; c.lineWidth = 2;
+      c.strokeStyle = '#eab308'; c.lineWidth = 3;
       c.beginPath(); c.moveTo(pBack0.x, pBack0.y - h); c.lineTo(pBack1.x, pBack1.y - h); c.stroke();
 
       const craneR = -0.1 + cranePos * (grid - 0.9);
       const gA = isoToPx(-0.35, craneR);
       const gB = isoToPx(grid - 0.65, craneR);
-      c.strokeStyle = '#1e293b'; c.lineWidth = 4;
+      c.strokeStyle = '#1e293b'; c.lineWidth = 6;
       c.beginPath(); c.moveTo(gA.x, gA.y - h); c.lineTo(gB.x, gB.y - h); c.stroke();
-      c.strokeStyle = '#facc15'; c.lineWidth = 2;
+      c.strokeStyle = '#facc15'; c.lineWidth = 3;
       c.beginPath(); c.moveTo(gA.x, gA.y - h); c.lineTo(gB.x, gB.y - h); c.stroke();
 
       const tc = 0.8 + (Math.sin(animTime * 0.9) * 0.5 + 0.5) * Math.max(1.2, grid - 2.0);
       const tPt = isoToPx(tc, craneR);
       const tx = Math.round(tPt.x), ty = Math.round(tPt.y - h);
       const liftingDie = (G.projects || []).some(p => p.type === 'main' && p.priority !== 'hold' && (p.phase === 'machining' || p.phase === 'tryout')) || truckState === 'loading';
-      const cableLen = liftingDie ? Math.round(14 + Math.sin(animTime * 2.2) * 3) : 8;
+      const cableLen = liftingDie ? Math.round(24 + Math.sin(animTime * 2.2) * 5) : 14;
 
-      c.fillStyle = '#1e293b'; c.fillRect(tx - 4, ty - 2, 8, 6);
+      c.fillStyle = '#1e293b'; c.fillRect(tx - 6, ty - 4, 12, 9);
       const blink = Math.floor(animTime * 5) % 2 === 0;
-      c.fillStyle = liftingDie && blink ? '#fde047' : '#dc2626'; c.fillRect(tx - 2, ty, 4, 2);
-      c.fillStyle = '#475569'; c.fillRect(tx, ty + 4, 1, cableLen);
-      const hy = ty + 4 + cableLen;
-      c.fillStyle = '#eab308'; c.fillRect(tx - 2, hy, 5, 2);
+      c.fillStyle = liftingDie && blink ? '#fde047' : '#dc2626'; c.fillRect(tx - 3, ty - 1, 6, 3);
+      c.fillStyle = '#475569'; c.fillRect(tx, ty + 5, 2, cableLen);
+      const hy = ty + 5 + cableLen;
+      c.fillStyle = '#eab308'; c.fillRect(tx - 4, hy, 9, 3);
       if (liftingDie) {
         c.fillStyle = '#f59e0b';
-        c.fillRect(tx - 3, hy + 2, 1, 3); c.fillRect(tx + 3, hy + 2, 1, 3);
-        c.fillStyle = '#1f2937'; c.fillRect(tx - 6, hy + 5, 13, 7);
-        c.fillStyle = '#94a3b8'; c.fillRect(tx - 5, hy + 6, 11, 2);
-        c.fillStyle = '#64748b'; c.fillRect(tx - 5, hy + 8, 11, 3);
+        c.fillRect(tx - 6, hy + 3, 2, 5); c.fillRect(tx + 5, hy + 3, 2, 5);
+        c.fillStyle = '#1f2937'; c.fillRect(tx - 10, hy + 8, 21, 11);
+        c.fillStyle = '#94a3b8'; c.fillRect(tx - 8, hy + 9, 17, 3);
+        c.fillStyle = '#64748b'; c.fillRect(tx - 8, hy + 12, 17, 5);
       }
     }
 
@@ -395,29 +452,27 @@
       fillIsoPoly(c, [
         isoToPx(cRoad - 0.36, rPos - 0.72), isoToPx(cRoad + 0.36, rPos - 0.72),
         isoToPx(cRoad + 0.36, rPos + 0.78), isoToPx(cRoad - 0.36, rPos + 0.78)
-      ], 'rgba(15,23,42,0.35)');
+      ], 'rgba(15,23,42,0.34)');
       fillIsoPoly(c, [
         isoToPx(cRoad - 0.32, rPos - 0.68), isoToPx(cRoad + 0.32, rPos - 0.68),
         isoToPx(cRoad + 0.32, rPos + 0.25), isoToPx(cRoad - 0.32, rPos + 0.25)
       ], '#cbd5e1', '#1e293b');
       const b1 = isoToPx(cRoad + 0.32, rPos - 0.68), b2 = isoToPx(cRoad + 0.32, rPos + 0.25);
-      fillIsoPoly(c, [b1, b2, { x: b2.x, y: b2.y + 4 }, { x: b1.x, y: b1.y + 4 }], '#94a3b8', '#1e293b');
+      fillIsoPoly(c, [b1, b2, { x: b2.x, y: b2.y + 7 }, { x: b1.x, y: b1.y + 7 }], '#94a3b8', '#1e293b');
 
       if (hasDie) {
         const dTop = [
           isoToPx(cRoad - 0.2, rPos - 0.52), isoToPx(cRoad + 0.2, rPos - 0.52),
           isoToPx(cRoad + 0.2, rPos + 0.08), isoToPx(cRoad - 0.2, rPos + 0.08)
-        ].map(p => ({ x: p.x, y: p.y - 8 }));
+        ].map(p => ({ x: p.x, y: p.y - 14 }));
         const dBotR = [isoToPx(cRoad + 0.2, rPos - 0.52), isoToPx(cRoad + 0.2, rPos + 0.08)];
         fillIsoPoly(c, [dTop[1], dTop[2], dBotR[1], dBotR[0]], '#475569', '#1e293b');
         const dBotF = [isoToPx(cRoad - 0.2, rPos + 0.08), isoToPx(cRoad + 0.2, rPos + 0.08)];
         fillIsoPoly(c, [dTop[3], dTop[2], dBotF[1], dBotF[0]], '#64748b', '#1e293b');
         fillIsoPoly(c, dTop, '#cbd5e1', '#1e293b');
-        c.strokeStyle = '#f59e0b'; c.lineWidth = 1;
-        c.beginPath(); c.moveTo(dTop[0].x, dTop[0].y + 2); c.lineTo(dTop[1].x, dTop[1].y + 2); c.stroke();
       }
 
-      const cabH = 12;
+      const cabH = 21;
       const cTop = [
         isoToPx(cRoad - 0.3, rPos + 0.25), isoToPx(cRoad + 0.3, rPos + 0.25),
         isoToPx(cRoad + 0.3, rPos + 0.72), isoToPx(cRoad - 0.3, rPos + 0.72)
@@ -426,23 +481,27 @@
       const cFront = [isoToPx(cRoad - 0.3, rPos + 0.72), isoToPx(cRoad + 0.3, rPos + 0.72)];
       fillIsoPoly(c, [cTop[1], cTop[2], cRight[1], cRight[0]], '#e2e8f0', '#1e293b');
       fillIsoPoly(c, [cTop[3], cTop[2], cFront[1], cFront[0]], '#ffffff', '#1e293b');
+      // Crisp roof window & blue front stripe on truck cab (avoid diagonal artifacts)
       fillIsoPoly(c, [
-        { x: cTop[3].x + 2, y: cTop[3].y + 3 }, { x: cTop[2].x - 2, y: cTop[2].y + 3 },
-        { x: cFront[1].x - 2, y: cFront[1].y - 6 }, { x: cFront[0].x + 2, y: cFront[0].y - 6 }
-      ], '#38bdf8');
-      c.fillStyle = '#2563eb'; c.fillRect(cFront[0].x + 1, cFront[0].y - 4, 8, 2);
-      c.fillStyle = '#facc15'; c.fillRect(cFront[0].x + 1, cFront[0].y - 2, 2, 2);
-      c.fillStyle = '#facc15'; c.fillRect(cFront[1].x - 3, cFront[1].y - 2, 2, 2);
+        { x: cTop[3].x + 3, y: cTop[3].y + 4 }, { x: cTop[2].x - 3, y: cTop[2].y + 4 },
+        { x: cFront[1].x - 3, y: cFront[1].y - 10 }, { x: cFront[0].x + 3, y: cFront[0].y - 10 }
+      ], '#7dd3fc', '#1e3a8a');
+      fillIsoPoly(c, [
+        { x: cFront[0].x + 2, y: cFront[0].y - 7 }, { x: cFront[1].x - 2, y: cFront[1].y - 7 },
+        { x: cFront[1].x - 2, y: cFront[1].y - 4 }, { x: cFront[0].x + 2, y: cFront[0].y - 4 }
+      ], '#2563eb');
+      c.fillStyle = '#facc15'; c.fillRect(Math.round(cFront[0].x) + 2, Math.round(cFront[0].y) - 3, 4, 3);
+      c.fillStyle = '#facc15'; c.fillRect(Math.round(cFront[1].x) - 6, Math.round(cFront[1].y) - 3, 4, 3);
       fillIsoPoly(c, cTop, '#f8fafc', '#1e293b');
 
       [isoToPx(cRoad + 0.32, rPos - 0.45), isoToPx(cRoad + 0.32, rPos + 0.45), isoToPx(cRoad - 0.32, rPos + 0.55)].forEach(wp => {
-        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 2, Math.round(wp.y) + 1, 4, 4);
-        c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) + 2, 2, 2);
+        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 3, Math.round(wp.y) + 2, 7, 7);
+        c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) + 4, 3, 3);
       });
       if (truckState === 'leaving' || truckState === 'arriving') {
         const puff = Math.floor(animTime * 6) % 3;
         c.fillStyle = 'rgba(241,245,249,0.75)';
-        c.fillRect(tx - 10 - puff * 2, ty - 4 - puff * 3, 3, 3);
+        c.fillRect(tx - 16 - puff * 4, ty - 7 - puff * 5, 5, 5);
       }
     }
 
@@ -462,71 +521,85 @@
       }
 
       const grid = sim.getFactory(G).grid;
-      if (BW !== Math.max(176, grid * 32 + 44)) resizeCanvas();
+      if (BW !== calcBufWidth(grid)) resizeCanvas();
       lastIso.grid = grid;
-      lastIso.ox = Math.floor(BW / 2) - 4;
-      lastIso.oy = Math.floor(BH * 0.46 - (grid * 8) / 2);
+      lastIso.ox = Math.floor(BW / 2);
+      lastIso.oy = Math.floor(BH * 0.48 - (grid * ISO_HH) / 2);
 
       drawKairoWorldBackground(bctx, grid);
 
-      // Walls
-      const wallH = 34;
+      // Factory back walls (double-density crisp pixel pillars + windows)
+      const wallH = 66;
       const wL = G.factoryLv === 0 ? '#e8dac0' : (G.factoryLv === 1 ? '#f6eedc' : '#edf5fc');
       const wR = G.factoryLv === 0 ? '#d6c4a4' : (G.factoryLv === 1 ? '#e6dac2' : '#d8e7f6');
       const roofTrim = G.factoryLv === 0 ? '#64748b' : (G.factoryLv === 1 ? '#2b6cb0' : '#1d4ed8');
       for (let r = 0; r < grid; r++) {
         const pt = isoToPx(0, r);
-        for (let i = 0; i < 16; i++) {
-          const px = pt.x - 16 + i, py = pt.y - Math.floor(i / 2);
-          bctx.fillStyle = (i % 4 === 0) ? '#d6cbb4' : wL; bctx.fillRect(px, py - wallH, 1, wallH);
-          bctx.fillStyle = roofTrim; bctx.fillRect(px, py - wallH - 2, 1, 3);
-          bctx.fillStyle = '#1e293b'; bctx.fillRect(px, py - wallH - 3, 1, 1);
+        for (let i = 0; i < ISO_HW; i++) {
+          const px = pt.x - ISO_HW + i, py = pt.y - Math.floor(i / 2);
+          bctx.fillStyle = (i === 0 || i === ISO_HW - 1) ? '#94a3b8' : ((i % 7 === 0) ? '#cfc4ae' : wL);
+          bctx.fillRect(px, py - wallH, 1, wallH);
+          bctx.fillStyle = roofTrim; bctx.fillRect(px, py - wallH - 4, 1, 5);
+          bctx.fillStyle = '#1e293b'; bctx.fillRect(px, py - wallH - 5, 1, 1);
         }
         if (r % 2 === 1) {
-          for (let i = 3; i < 13; i++) {
-            const px = pt.x - 16 + i, py = pt.y - Math.floor(i / 2);
-            bctx.fillStyle = '#64748b'; bctx.fillRect(px, py - 26, 1, 15);
-            if (i >= 4 && i <= 11) { bctx.fillStyle = (i === 7) ? '#64748b' : '#96e0ff'; bctx.fillRect(px, py - 24, 1, 11); }
+          for (let i = 5; i < ISO_HW - 5; i++) {
+            const px = pt.x - ISO_HW + i, py = pt.y - Math.floor(i / 2);
+            bctx.fillStyle = '#475569'; bctx.fillRect(px, py - 48, 1, 26);
+            if (i >= 7 && i <= ISO_HW - 7) {
+              bctx.fillStyle = (i === 14) ? '#475569' : '#96e0ff';
+              bctx.fillRect(px, py - 46, 1, 22);
+              if (i >= 8 && i <= 11) { bctx.fillStyle = '#e0f7ff'; bctx.fillRect(px, py - 44, 1, 6); }
+            }
           }
         }
       }
       for (let c = 0; c < grid; c++) {
         const pt = isoToPx(c, 0);
-        for (let i = 0; i < 16; i++) {
-          const px = pt.x + i, py = pt.y - 8 + Math.floor(i / 2);
-          bctx.fillStyle = (i % 4 === 0) ? '#c9bca0' : wR; bctx.fillRect(px, py - wallH, 1, wallH);
-          bctx.fillStyle = roofTrim; bctx.fillRect(px, py - wallH - 2, 1, 3);
-          bctx.fillStyle = '#1e293b'; bctx.fillRect(px, py - wallH - 3, 1, 1);
+        for (let i = 0; i < ISO_HW; i++) {
+          const px = pt.x + i, py = pt.y - ISO_HH + Math.floor(i / 2);
+          bctx.fillStyle = (i === 0 || i === ISO_HW - 1) ? '#7c8ea3' : ((i % 7 === 0) ? '#c2b498' : wR);
+          bctx.fillRect(px, py - wallH, 1, wallH);
+          bctx.fillStyle = roofTrim; bctx.fillRect(px, py - wallH - 4, 1, 5);
+          bctx.fillStyle = '#1e293b'; bctx.fillRect(px, py - wallH - 5, 1, 1);
         }
         if (c === 1) {
-          for (let i = 2; i < 14; i++) {
-            const px = pt.x + i, py = pt.y - 8 + Math.floor(i / 2);
-            bctx.fillStyle = '#6c7a89'; bctx.fillRect(px, py - 26, 1, 14);
-            if (i >= 3 && i <= 12) { bctx.fillStyle = '#ffffff'; bctx.fillRect(px, py - 25, 1, 12); if (i % 3 === 0) { bctx.fillStyle = '#e02828'; bctx.fillRect(px, py - 20 - Math.floor(i / 4), 1, 2); } }
+          // Factory wall safety banner (安全第一)
+          for (let i = 4; i < ISO_HW - 4; i++) {
+            const px = pt.x + i, py = pt.y - ISO_HH + Math.floor(i / 2);
+            bctx.fillStyle = '#334155'; bctx.fillRect(px, py - 50, 1, 24);
+            if (i >= 6 && i <= ISO_HW - 6) {
+              bctx.fillStyle = '#ffffff'; bctx.fillRect(px, py - 48, 1, 20);
+              if (i >= 11 && i <= 16) { bctx.fillStyle = '#16a34a'; bctx.fillRect(px, py - 42, 1, 8); }
+            }
           }
         } else if (c % 2 === 1) {
-          for (let i = 3; i < 13; i++) {
-            const px = pt.x + i, py = pt.y - 8 + Math.floor(i / 2);
-            bctx.fillStyle = '#64748b'; bctx.fillRect(px, py - 26, 1, 15);
-            if (i >= 4 && i <= 11) { bctx.fillStyle = (i === 7) ? '#64748b' : '#96e0ff'; bctx.fillRect(px, py - 24, 1, 11); }
+          for (let i = 5; i < ISO_HW - 5; i++) {
+            const px = pt.x + i, py = pt.y - ISO_HH + Math.floor(i / 2);
+            bctx.fillStyle = '#475569'; bctx.fillRect(px, py - 48, 1, 26);
+            if (i >= 7 && i <= ISO_HW - 7) {
+              bctx.fillStyle = (i === 14) ? '#475569' : '#96e0ff';
+              bctx.fillRect(px, py - 46, 1, 22);
+            }
           }
         }
       }
       const topC = isoToPx(0, 0), leftC = isoToPx(0, grid - 1), rightC = isoToPx(grid - 1, 0);
       bctx.fillStyle = '#1e293b';
-      bctx.fillRect(topC.x, topC.y - 8 - wallH, 1, wallH);
-      bctx.fillRect(leftC.x - 16, leftC.y - wallH, 1, wallH + 10);
-      bctx.fillRect(rightC.x + 16, rightC.y - wallH, 1, wallH + 10);
+      bctx.fillRect(topC.x, topC.y - ISO_HH - wallH, 2, wallH);
+      bctx.fillRect(leftC.x - ISO_HW, leftC.y - wallH, 2, wallH + 14);
+      bctx.fillRect(rightC.x + ISO_HW - 1, rightC.y - wallH, 2, wallH + 14);
 
-      // Ghost synergy preview (both buy and move!)
-      let ghostType = null, ghostIgnoreId = null, ghostSyns = [];
+      // Ghost synergy preview (buy & move, with rotation!)
+      let ghostType = null, ghostIgnoreId = null, ghostRot = 0, ghostSyns = [];
       if (buildMode && buildMode.mode !== 'floor') {
         ghostType = buildMode.mode === 'buy'
           ? buildMode.type
           : (G.placed.find(p => p.id === buildMode.placeId)?.type || 'cad');
         ghostIgnoreId = buildMode.mode === 'move' ? buildMode.placeId : null;
+        ghostRot = buildMode.rot ? 1 : 0;
         if (buildMode.ghost) {
-          const preview = sim.computeLayoutBonuses(G, { id: -1, type: ghostType, c: buildMode.ghost.c, r: buildMode.ghost.r }, ghostIgnoreId);
+          const preview = sim.computeLayoutBonuses(G, { id: -1, type: ghostType, c: buildMode.ghost.c, r: buildMode.ghost.r, rot: ghostRot }, ghostIgnoreId);
           ghostSyns = preview.activeSynergies.filter(s => s.a.id === -1 || s.b.id === -1);
         }
       }
@@ -535,58 +608,79 @@
       for (let r = 0; r < grid; r++) {
         for (let c = 0; c < grid; c++) {
           const pt = isoToPx(c, r);
-          const fl = sim.getFloorType(G.floorPaint[`${c},${r}`] || 'normal');
+          const fId = G.floorPaint[`${c},${r}`] || 'normal';
+          const fl = sim.getFloorType(fId);
           let colA = (r + c) % 2 === 0 ? fl.a : fl.b;
           let colB = fl.b, line = fl.line;
           if (buildMode && buildMode.mode !== 'floor') {
-            const occupied = G.placed.find(p => p.id !== ghostIgnoreId && sim.getFootprint(p.c, p.r, p.type).some(fc => fc.c === c && fc.r === r));
+            const occupied = G.placed.find(p => p.id !== ghostIgnoreId && sim.getFootprint(p.c, p.r, p.type, p.rot || 0).some(fc => fc.c === c && fc.r === r));
             if (!occupied) {
               const isGhost = buildMode.ghost
-                ? sim.getFootprint(buildMode.ghost.c, buildMode.ghost.r, ghostType).some(fc => fc.c === c && fc.r === r)
+                ? sim.getFootprint(buildMode.ghost.c, buildMode.ghost.r, ghostType, ghostRot).some(fc => fc.c === c && fc.r === r)
                 : false;
               colA = isGhost ? '#ffe066' : (Math.floor(animTime * 4) % 2 === 0 ? '#b7f5c4' : '#9be8ac');
+              line = isGhost ? '#d97706' : '#2f9e44';
             }
           }
-          drawPixelIsoDiamond(bctx, pt.x, pt.y, colA, colB, line);
+          drawPixelIsoDiamond(bctx, pt.x, pt.y, colA, colB, line, buildMode && buildMode.mode !== 'floor' ? 'normal' : fId);
         }
       }
 
-      // Floor thickness
+      // Floor thickness slab
       for (let c = 0; c < grid; c++) {
         const pt = isoToPx(c, grid - 1);
-        for (let i = 0; i < 16; i++) { const px = pt.x - 16 + i, py = pt.y + Math.floor(i / 2); bctx.fillStyle = '#9c7e58'; bctx.fillRect(px, py + 1, 1, 6); bctx.fillStyle = '#382a1e'; bctx.fillRect(px, py + 7, 1, 1); }
+        for (let i = 0; i < ISO_HW; i++) {
+          const px = pt.x - ISO_HW + i, py = pt.y + Math.floor(i / 2);
+          bctx.fillStyle = '#9c7e58'; bctx.fillRect(px, py + 1, 1, 11);
+          bctx.fillStyle = '#382a1e'; bctx.fillRect(px, py + 12, 1, 2);
+        }
       }
       for (let r = 0; r < grid; r++) {
         const pt = isoToPx(grid - 1, r);
-        for (let i = 0; i < 16; i++) { const px = pt.x + i, py = pt.y + 8 - Math.floor(i / 2); bctx.fillStyle = '#7d6242'; bctx.fillRect(px, py + 1, 1, 6); bctx.fillStyle = '#382a1e'; bctx.fillRect(px, py + 7, 1, 1); }
+        for (let i = 0; i < ISO_HW; i++) {
+          const px = pt.x + i, py = pt.y + ISO_HH - Math.floor(i / 2);
+          bctx.fillStyle = '#7d6242'; bctx.fillRect(px, py + 1, 1, 11);
+          bctx.fillStyle = '#382a1e'; bctx.fillRect(px, py + 12, 1, 2);
+        }
       }
 
-      // Depth-sorted facilities (using footprint center so 2x2 machines sort properly!)
-      if (pressAnim > 0) pressAnim = Math.max(0, pressAnim - dt * 3.5);
+      // Animation states
+      if (pressAnim > 0) pressAnim = Math.max(0, pressAnim - dt * 3.2);
       const anyPhase = (ph) => (G.projects || []).some(p => p.type === 'main' && p.priority !== 'hold' && p.phase === ph);
       const activeDesign = anyPhase('design');
       const activeMachine = anyPhase('machining');
       const activeFinish = anyPhase('finishing');
-      const activeTryout = anyPhase('tryout');
+      const activeStamping = (G.stampingRuns || []).length > 0;
+      const activeTryout = anyPhase('tryout') || activeStamping;
+      const pressBeat = Math.floor(animTime * 2.0) % 2 === 0;
+      const strokeDown = pressAnim > 0.35 || (!paused && activeTryout && pressBeat);
 
+      // Build topological render list
       const renderList = G.placed.map(item => {
-        const f = sim.getFacility(item.type);
-        const cx = item.c + ((f.w || 1) - 1) * 0.5;
-        const cy = item.r + ((f.h || 1) - 1) * 0.5;
-        return { kind: 'fac', depth: cx + cy, item, cx, cy, isMovingSource: (buildMode?.mode === 'move' && buildMode.placeId === item.id) };
+        const sz = sim.getEffectiveSize(item.type, item.rot || 0);
+        return {
+          kind: 'fac',
+          u0: item.c, v0: item.r, u1: item.c + sz.w, v1: item.r + sz.h,
+          depth: (item.c + sz.w * 0.5) + (item.r + sz.h * 0.5),
+          item, sz,
+          isMovingSource: (buildMode?.mode === 'move' && buildMode.placeId === item.id)
+        };
       });
       if (buildMode?.ghost && ghostType) {
-        const gf = sim.getFacility(ghostType);
-        const gcx = buildMode.ghost.c + ((gf.w || 1) - 1) * 0.5;
-        const gcy = buildMode.ghost.r + ((gf.h || 1) - 1) * 0.5;
-        renderList.push({ kind: 'ghost', depth: gcx + gcy + 0.01, c: buildMode.ghost.c, r: buildMode.ghost.r, cx: gcx, cy: gcy, type: ghostType });
+        const gsz = sim.getEffectiveSize(ghostType, ghostRot);
+        renderList.push({
+          kind: 'ghost',
+          u0: buildMode.ghost.c, v0: buildMode.ghost.r, u1: buildMode.ghost.c + gsz.w, v1: buildMode.ghost.r + gsz.h,
+          depth: (buildMode.ghost.c + gsz.w * 0.5) + (buildMode.ghost.r + gsz.h * 0.5) + 0.05,
+          c: buildMode.ghost.c, r: buildMode.ghost.r, rot: ghostRot, type: ghostType
+        });
       }
 
-      // Staff walking AI toward their assigned project's phase facility
+      // Staff walking AI (aim at aisle outside machine footprints!)
       G.staff.forEach((s, idx) => {
         if (s.fire > 0) s.fire = Math.max(0, s.fire - dt);
         if (s.bubbleT > 0) s.bubbleT = Math.max(0, s.bubbleT - dt);
-        if (Math.hypot(s.tc - s.c, s.tr - s.r) < 0.08) {
+        if (Math.hypot(s.tc - s.c, s.tr - s.r) < 0.1) {
           let pool = G.placed;
           if (s.energy < 40) {
             const rest = G.placed.filter(pl => pl.type === 'vending' || pl.type === 'plant');
@@ -602,72 +696,134 @@
               if (matching.length && Math.random() < 0.78) pool = matching;
             }
           }
-          const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : { c: 1, r: 1 };
-          s.tc = Math.max(0.35, Math.min(grid - 0.55, pick.c + (Math.random() - 0.5) * 0.9));
-          s.tr = Math.max(0.35, Math.min(grid - 0.55, pick.r + (Math.random() - 0.5) * 0.9));
+          const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : { type: 'cad', c: 1, r: 1, rot: 0 };
+          const sz = sim.getEffectiveSize(pick.type || 'cad', pick.rot || 0);
+          const standFront = Math.random() < 0.5;
+          const rawTc = standFront ? pick.c + Math.random() * sz.w - 0.1 : pick.c + sz.w + 0.15;
+          const rawTr = standFront ? pick.r + sz.h + 0.15 : pick.r + Math.random() * sz.h - 0.1;
+          s.tc = Math.max(0.15, Math.min(grid - 0.45, rawTc));
+          s.tr = Math.max(0.15, Math.min(grid - 0.45, rawTr));
         } else if (!paused) {
           const spMove = 0.85 * dt * (G.speed > 1 ? 1.45 : 1);
           const dc = s.tc - s.c, dr = s.tr - s.r, dist = Math.hypot(dc, dr) || 1;
           s.c += (dc / dist) * spMove; s.r += (dr / dist) * spMove;
         }
-        renderList.push({ kind: 'staff', depth: s.c + s.r + 0.15, s, idx });
+        const tile = G.placed.find(pl => {
+          const sz = sim.getEffectiveSize(pl.type, pl.rot || 0);
+          return s.c >= pl.c - 0.15 && s.c <= pl.c + sz.w - 0.1 && s.r >= pl.r - 0.15 && s.r <= pl.r + sz.h - 0.1;
+        });
+        if (tile && !paused) {
+          const sz = sim.getEffectiveSize(tile.type, tile.rot || 0);
+          s.c = Math.min(grid - 0.35, tile.c + sz.w + 0.05);
+          s.r = Math.min(grid - 0.35, tile.r + sz.h + 0.05);
+        }
+        renderList.push({
+          kind: 'staff',
+          u0: s.c - 0.12, v0: s.r - 0.12, u1: s.c + 0.12, v1: s.r + 0.12,
+          depth: s.c + s.r + 0.25,
+          s, idx
+        });
       });
-      renderList.sort((a, b) => a.depth - b.depth);
 
-      renderList.forEach(entry => {
+      const ordered = topoSortIso(renderList);
+      ordered.forEach(entry => {
         if (entry.kind === 'fac') {
           const it = entry.item, f = sim.getFacility(it.type);
-          const pt = isoToPx(entry.cx, entry.cy);
-          const isPressDown = (it.type === 'press' || it.type === 'servo' || it.type === 'tandem_press') && pressAnim > 0.35;
-          const { spr, pal } = getFacilitySprite(f.sprKey || it.type, isPressDown);
-          const scale = (f.w === 2) ? 1.45 : 1;
-          drawSprite(bctx, spr, pal, pt.x, pt.y + 7 + (f.w === 2 ? 4 : 0), scale, entry.isMovingSource ? 0.32 : 1);
+          const isPress = ['press', 'servo', 'tandem_press', 'spotting_press', 'giga_cast'].includes(it.type);
+          const isMach = ['mc', 'mc5', 'gantry_mc', 'wire', 'smart_line', 'weld'].includes(it.type);
+          const frame = isPress
+            ? (strokeDown ? 1 : 0)
+            : (isMach && !paused && (activeMachine || activeFinish) && Math.floor(animTime * 4 + it.id) % 2 === 0 ? 1 : 0);
 
-          if ((it.type === 'cad' || it.type === 'cae_soft') && !paused && activeDesign) {
-            const fl = Math.floor(animTime * 8 + it.id) % 3;
-            bctx.fillStyle = fl === 0 ? '#38bdf8' : (fl === 1 ? '#e0f2fe' : '#0ea5e9');
-            bctx.fillRect(pt.x - 4, pt.y - 10, 6, 3);
+          const facCv = getFacilityCanvas(f.sprKey || it.type, it.rot || 0, frame);
+          const back = isoBackCorner(it.c, it.r);
+          const dx = back.x - facCv.anchorX;
+          const dy = back.y - facCv.anchorY;
+          if (facCv.canvas) {
+            bctx.save();
+            if (entry.isMovingSource) bctx.globalAlpha = 0.32;
+            bctx.drawImage(facCv.canvas, dx, dy);
+            bctx.restore();
           }
-          if (['cad', 'mc', 'mc5', 'wire', 'cae_soft', 'press', 'servo', 'gantry_mc', 'tandem_press', 'smart_line'].includes(it.type)) {
+
+          // Dynamic signal glow overlay
+          if (['cad', 'cae_soft', 'mc', 'mc5', 'wire', 'cmm', 'heat_furnace', 'press', 'servo', 'spotting_press', 'gantry_mc', 'tandem_press', 'smart_line', 'giga_cast'].includes(it.type)) {
             const on = Math.floor(animTime * 3 + it.id) % 2 === 0;
-            const lampCol = activeTryout ? (on ? '#ef4444' : '#7f1d1d')
-              : ((activeDesign || activeMachine || activeFinish) ? (on ? '#22c55e' : '#14532d') : '#facc15');
-            bctx.fillStyle = '#0f172a'; bctx.fillRect(pt.x + 5, pt.y - 14 - (f.w === 2 ? 5 : 0), 4, 4);
-            bctx.fillStyle = lampCol; bctx.fillRect(pt.x + 6, pt.y - 13 - (f.w === 2 ? 5 : 0), 2, 2);
+            const lampCol = activeTryout && isPress ? (on ? '#ef4444' : '#7f1d1d')
+              : ((activeDesign || activeMachine || activeFinish) ? (on ? '#4ade80' : '#14532d') : '#fde047');
+            bctx.fillStyle = lampCol;
+            bctx.fillRect(dx + facCv.lampX - 1, dy + facCv.lampY, 2, 2);
           }
-          if ((it.type === 'press' || it.type === 'servo' || it.type === 'tandem_press') && !paused && activeTryout) {
+
+          // Machine Level star badge (Lv3-4 silver, Lv5 gold) & condition warning
+          const lv = it.lv || 1;
+          if (lv >= 3) {
+            bctx.fillStyle = '#0f172a';
+            bctx.fillRect(dx + facCv.lampX - 10, dy + facCv.lampY - 2, 7, 7);
+            bctx.fillStyle = lv >= 5 ? '#facc15' : '#e2e8f0';
+            bctx.fillRect(dx + facCv.lampX - 8, dy + facCv.lampY, 3, 3);
+          }
+          if ((it.cond ?? 100) < 45 && Math.floor(animTime * 3) % 2 === 0) {
+            bctx.fillStyle = '#dc2626';
+            bctx.fillRect(dx + facCv.lampX + 4, dy + facCv.lampY - 2, 7, 7);
+            bctx.fillStyle = '#ffffff';
+            bctx.fillRect(dx + facCv.lampX + 7, dy + facCv.lampY - 1, 1, 3);
+            bctx.fillRect(dx + facCv.lampX + 7, dy + facCv.lampY + 3, 1, 1);
+          }
+          if ((it.addons || []).length > 0) {
+            for (let ai = 0; ai < Math.min(2, it.addons.length); ai++) {
+              bctx.fillStyle = '#0ea5e9';
+              bctx.fillRect(dx + facCv.lampX - 6 + ai * 4, dy + facCv.lampY + 6, 3, 3);
+            }
+          }
+
+          // Sparks & press impact effects
+          const cx = it.c + (entry.sz.w - 1) * 0.5;
+          const cy = it.r + (entry.sz.h - 1) * 0.5;
+          if (isPress && !paused && activeTryout) {
             const beat = Math.floor(animTime * 1.4 + it.id * 0.3);
-            if (pressAnim > 0.65 && beat !== lastPressBeat) {
+            if (strokeDown && beat !== lastPressBeat) {
               lastPressBeat = beat;
-              addSparks(entry.cx, entry.cy, 5, '#e2e8f0');
-              addSparks(entry.cx + 0.15, entry.cy + 0.1, 3, '#fbbf24');
-              if (!modalOpen && Math.random() < 0.45) SFX.press();
+              addSparks(cx, cy, 5, '#e2e8f0');
+              addSparks(cx + 0.15, cy + 0.1, 3, '#fbbf24');
+              if (!modalOpen && Math.random() < 0.35) SFX.press();
               triggerShake(1.3);
             }
           }
-          if ((it.type === 'mc' || it.type === 'mc5' || it.type === 'gantry_mc') && !paused && activeMachine) {
-            if (Math.random() < 0.3) addSparks(entry.cx, entry.cy, 2, Math.random() < 0.6 ? '#ffe033' : '#fb923c');
-            if (!modalOpen && Math.random() < 0.025) SFX.spark();
+          if (['mc', 'mc5', 'gantry_mc'].includes(it.type) && !paused && activeMachine) {
+            if (Math.random() < 0.25) addSparks(cx, cy, 2, Math.random() < 0.6 ? '#ffe033' : '#fb923c');
+            if (!modalOpen && Math.random() < 0.02) SFX.spark();
           }
-          if (it.type === 'polish' && !paused && activeFinish && Math.random() < 0.14) {
-            addSparks(entry.cx, entry.cy - 0.15, 2, '#f8fafc');
+          if (it.type === 'polish' && !paused && activeFinish && Math.random() < 0.12) {
+            addSparks(cx, cy - 0.1, 2, '#f8fafc');
           }
-          if (it.type === 'weld' && !paused && (activeFinish || activeTryout) && Math.random() < 0.15) {
+          if (it.type === 'weld' && !paused && (activeFinish || activeTryout) && Math.random() < 0.14) {
             addSparks(it.c, it.r, 3, Math.random() < 0.5 ? '#e0f2fe' : '#38bdf8');
-            if (!modalOpen && Math.random() < 0.07) SFX.weld();
+            if (!modalOpen && Math.random() < 0.05) SFX.weld();
           }
         } else if (entry.kind === 'ghost') {
           const f = sim.getFacility(entry.type);
-          const pt = isoToPx(entry.cx, entry.cy);
-          const { spr, pal } = getFacilitySprite(f.sprKey || entry.type, false);
-          drawSprite(bctx, spr, pal, pt.x, pt.y + 7 + (f.w === 2 ? 4 : 0), f.w === 2 ? 1.45 : 1, 0.78);
+          const facCv = getFacilityCanvas(f.sprKey || entry.type, entry.rot || 0, 0);
+          const back = isoBackCorner(entry.c, entry.r);
+          if (facCv.canvas) {
+            bctx.save();
+            bctx.globalAlpha = 0.72;
+            bctx.drawImage(facCv.canvas, back.x - facCv.anchorX, back.y - facCv.anchorY);
+            bctx.restore();
+          }
         } else {
           const s = entry.s, pt = isoToPx(s.c, s.r), bob = paused ? 0 : (Math.floor(animTime * 6 + entry.idx) % 2);
-          if (s.fire > 0) drawSprite(bctx, sp.SPR_FIRE, sp.PAL_FIRE, pt.x, pt.y + 4, 1);
-          bctx.fillStyle = 'rgba(20,15,10,0.28)'; bctx.fillRect(pt.x - 4, pt.y + 2, 8, 2);
-          const pal = { K: '#1f1a16', H: s.job === 'micron' ? '#ffd43b' : (s.hat || '#ffffff'), S: '#ffdfb8', G: s.glass || '#1e293b', U: s.color || '#2f74d0', W: '#ffffff', P: '#2c3e50' };
-          drawSprite(bctx, bob === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, pt.x, pt.y + 3, 1);
-          if (s.energy < 40) { bctx.fillStyle = '#38bdf8'; bctx.fillRect(pt.x + 4, pt.y - 10 + bob, 2, 3); }
+          if (s.fire > 0) drawSprite(bctx, sp.SPR_FIRE, sp.PAL_FIRE, pt.x, pt.y + 4, 1.5);
+          bctx.fillStyle = 'rgba(20,15,10,0.32)'; bctx.fillRect(pt.x - 7, pt.y + 2, 14, 4);
+          const pal = {
+            K: '#1f1a16',
+            H: s.job === 'micron' || (s.certLv || 0) >= 3 ? '#ffd43b' : (s.hat || '#ffffff'),
+            L: '#fef08a', S: '#ffdfb8', M: '#7c2d12',
+            G: s.glass || '#1e293b', U: s.color || '#2f74d0',
+            B: '#1e3a8a', Y: '#facc15', W: '#ffffff', P: '#2c3e50', D: '#0f172a'
+          };
+          drawSprite(bctx, bob === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, pt.x, pt.y + 4, 1);
+          if (s.energy < 40) { bctx.fillStyle = '#38bdf8'; bctx.fillRect(pt.x + 7, pt.y - 16 + bob, 3, 5); }
         }
       });
 
@@ -675,12 +831,14 @@
       drawShippingTruck(bctx, grid, dt);
 
       for (let i = sparks.length - 1; i >= 0; i--) {
-        const sk = sparks[i]; sk.dx += sk.vx; sk.dy += sk.vy; sk.vy += 0.14; sk.life -= dt * 2.2;
+        const sk = sparks[i]; sk.dx += sk.vx; sk.dy += sk.vy; sk.vy += 0.18; sk.life -= dt * 2.2;
         if (sk.life <= 0) { sparks.splice(i, 1); continue; }
-        const pt = isoToPx(sk.c, sk.r); bctx.fillStyle = sk.color || '#ffe033'; bctx.fillRect(Math.round(pt.x + sk.dx), Math.round(pt.y - 8 + sk.dy), 2, 2);
+        const pt = isoToPx(sk.c, sk.r);
+        bctx.fillStyle = sk.color || '#ffe033';
+        bctx.fillRect(Math.round(pt.x + sk.dx), Math.round(pt.y - 18 + sk.dy), 3, 3);
       }
 
-      // Blit
+      // Blit buffer to display canvas
       const { dx, dy, dw, dh } = getTransformRect();
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = '#62bd4e'; ctx.fillRect(0, 0, W, H);
@@ -697,16 +855,16 @@
         return { x: dx + (pt.x / BW) * dw, y: dy + (pt.y / BH) * dh };
       };
 
-      // Synergy lines during ghost buy or move preview
+      // Synergy lines during ghost buy/move preview
       if (ghostSyns.length && buildMode?.ghost) {
-        const gf = sim.getFacility(ghostType);
-        const gPt = toDisp(buildMode.ghost.c + ((gf.w || 1) - 1) * 0.5, buildMode.ghost.r + ((gf.h || 1) - 1) * 0.5);
+        const gsz = sim.getEffectiveSize(ghostType, ghostRot);
+        const gPt = toDisp(buildMode.ghost.c + (gsz.w - 1) * 0.5, buildMode.ghost.r + (gsz.h - 1) * 0.5);
         ctx.strokeStyle = '#ff922b'; ctx.lineWidth = 3; ctx.setLineDash([5, 4]);
         ghostSyns.forEach(s => {
           const other = s.a.id === -1 ? s.b : s.a;
-          const of = sim.getFacility(other.type);
-          const oPt = toDisp(other.c + ((of.w || 1) - 1) * 0.5, other.r + ((of.h || 1) - 1) * 0.5);
-          ctx.beginPath(); ctx.moveTo(gPt.x, gPt.y - 8); ctx.lineTo(oPt.x, oPt.y - 8); ctx.stroke();
+          const osz = sim.getEffectiveSize(other.type, other.rot || 0);
+          const oPt = toDisp(other.c + (osz.w - 1) * 0.5, other.r + (osz.h - 1) * 0.5);
+          ctx.beginPath(); ctx.moveTo(gPt.x, gPt.y - 10); ctx.lineTo(oPt.x, oPt.y - 10); ctx.stroke();
         });
         ctx.setLineDash([]);
       }
@@ -715,7 +873,7 @@
       G.staff.forEach(s => {
         if (s.bubbleT > 0 && s.bubble) {
           const pt = toDisp(s.c, s.r);
-          drawPixelSpeech(pt.x, pt.y - 14 * (dh / BH), s.bubble);
+          drawPixelSpeech(pt.x, pt.y - 20 * (dh / BH), s.bubble);
         }
       });
       ctx.font = '13px "DotGothic16", "MS Gothic", monospace'; ctx.textAlign = 'center';
@@ -723,7 +881,7 @@
         const pp = popups[i]; pp.dy -= dt * 32; pp.life -= dt * 0.95;
         if (pp.life <= 0) { popups.splice(i, 1); continue; }
         const pt = toDisp(pp.c, pp.r);
-        const px = Math.round(pt.x), py = Math.round(pt.y - 12 + pp.dy);
+        const px = Math.round(pt.x), py = Math.round(pt.y - 16 + pp.dy);
         ctx.globalAlpha = Math.min(1, pp.life * 1.4);
         ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeText(pp.text, px, py);
         ctx.fillStyle = pp.color; ctx.fillText(pp.text, px, py);
@@ -780,8 +938,8 @@
           if (mood === 'panic') { c.fillStyle = '#fef08a'; c.fillRect(19, 3 + step * 2, 2, 3); }
         } else if (kind === 'staff' || kind === 'auditor') {
           const pal = kind === 'auditor'
-            ? { K: '#1f1a16', H: '#1f2937', S: '#ffdfb8', G: '#93c5fd', U: cv.dataset.col || '#1e3a8a', W: '#ffffff', P: '#111827' }
-            : { K: '#1f1a16', H: cv.dataset.hat || '#ffffff', S: '#ffdfb8', G: cv.dataset.gl || '#1e293b', U: cv.dataset.col || '#2f74d0', W: '#ffffff', P: '#2c3e50' };
+            ? { K: '#1f1a16', H: '#1f2937', L: '#475569', S: '#ffdfb8', M: '#7c2d12', G: '#93c5fd', U: cv.dataset.col || '#1e3a8a', B: '#0f172a', Y: '#cbd5e1', W: '#ffffff', P: '#111827', D: '#020617' }
+            : { K: '#1f1a16', H: cv.dataset.hat || '#ffffff', L: '#fef08a', S: '#ffdfb8', M: '#7c2d12', G: cv.dataset.gl || '#1e293b', U: cv.dataset.col || '#2f74d0', B: '#1e3a8a', Y: '#facc15', W: '#ffffff', P: '#2c3e50', D: '#0f172a' };
           const step = (beat + idx) % 2;
           let ox = 12, oy = 21;
           if (mood === 'panic') {
@@ -795,7 +953,7 @@
             oy = 21 - step;
           }
           c.fillStyle = 'rgba(15,23,42,0.28)'; c.fillRect(ox - 5, 20, 10, 2);
-          drawSprite(c, step === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, ox, oy, 1.3);
+          drawSprite(c, step === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, ox, oy, 1);
           if (mood === 'panic' || mood === 'tired') {
             c.fillStyle = '#38bdf8'; c.fillRect(ox + 6, 4 + ((beat + idx) % 3) * 2, 2, 3);
           } else if (mood === 'happy') {
@@ -831,8 +989,8 @@
           const xs = [26, 44, 86, 104];
           cast.forEach((st, ci) => {
             const jump = won ? ((beat + ci) % 2 === 0 ? 3 : 0) : ((beat + ci) % 4 === 0 ? 1 : 0);
-            const pal = { K: '#1f1a16', H: st.job === 'micron' ? '#ffd43b' : (st.hat || '#fff'), S: '#ffdfb8', G: st.glass || '#1e293b', U: st.color || '#2f74d0', W: '#fff', P: '#2c3e50' };
-            drawSprite(c, (beat + ci) % 2 === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, xs[ci], 25 - jump, 1);
+            const pal = { K: '#1f1a16', H: st.job === 'micron' ? '#ffd43b' : (st.hat || '#fff'), L: '#fef08a', S: '#ffdfb8', M: '#7c2d12', G: st.glass || '#1e293b', U: st.color || '#2f74d0', B: '#1e3a8a', Y: '#facc15', W: '#fff', P: '#2c3e50', D: '#0f172a' };
+            drawSprite(c, (beat + ci) % 2 === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, xs[ci], 27 - jump, 0.9);
           });
           const confCols = ['#fde047', '#f472b6', '#38bdf8', '#4ade80', '#ffffff'];
           for (let k = 0; k < (won ? 18 : 8); k++) {
