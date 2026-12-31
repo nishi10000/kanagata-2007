@@ -91,6 +91,31 @@
       return (c >= 0 && c < lastIso.grid && r >= 0 && r < lastIso.grid) ? { c, r } : null;
     }
 
+    function findTappedFacilityTile(clientX, clientY) {
+      const G = getState();
+      const rect = canvas.getBoundingClientRect();
+      const { dx, dy, dw, dh } = getTransformRect();
+      const sx = clientX - rect.left, sy = clientY - rect.top;
+      const bx = ((sx - dx) / dw) * BW, by = ((sy - dy) / dh) * BH;
+      // Check placed facilities from front-most to back-most
+      const sorted = [...G.placed].map(item => {
+        const f = sim.getFacility(item.type);
+        const cx = item.c + ((f.w || 1) - 1) * 0.5;
+        const cy = item.r + ((f.h || 1) - 1) * 0.5;
+        return { item, f, cx, cy, depth: cx + cy };
+      }).sort((a, b) => b.depth - a.depth);
+      for (const entry of sorted) {
+        const pt = isoToPx(entry.cx, entry.cy);
+        const hw = entry.f.w === 2 ? 24 : 13;
+        const top = entry.f.w === 2 ? pt.y - 24 : pt.y - 16;
+        const bot = pt.y + (entry.f.w === 2 ? 11 : 7);
+        if (bx >= pt.x - hw && bx <= pt.x + hw && by >= top && by <= bot) {
+          return { c: entry.item.c, r: entry.item.r };
+        }
+      }
+      return null;
+    }
+
     // Pointer drag, pinch & PC wheel zoom
     const pointers = new Map();
     let dragDist = 0, lastPinch = 0, downPos = null;
@@ -125,7 +150,7 @@
       pointers.delete(e.pointerId);
       if (pointers.size < 2) lastPinch = 0;
       if (dragDist < 10 && !isModalOpen() && downPos) {
-        const tile = screenToTile(e.clientX, e.clientY);
+        const tile = (!getBuildMode() && findTappedFacilityTile(e.clientX, e.clientY)) || screenToTile(e.clientX, e.clientY);
         if (tile && onTileTap) onTileTap(tile);
       }
       downPos = null;

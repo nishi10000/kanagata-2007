@@ -271,6 +271,13 @@
     const tb = document.getElementById('trend-badge');
     if (G.activeTrend) { tb.textContent = `📰 ${G.activeTrend.name}`; tb.classList.add('show'); }
     else tb.classList.remove('show');
+    const rb = document.getElementById('rush-offer-badge');
+    if (rb) {
+      if (G.rushOffer) {
+        rb.textContent = `🔥特急オファー(残${G.rushOffer.expiresWeeks}週)`;
+        rb.classList.add('show');
+      } else rb.classList.remove('show');
+    }
     document.getElementById('ticker-text').textContent = G.ticker;
 
     // Multi-project tabs & QCD Cockpit
@@ -281,8 +288,16 @@
     const activeP = G.projects.find(p => p.id === G.activeProjId) || G.projects[0] || null;
     if (activeP && G.activeProjId !== activeP.id) G.activeProjId = activeP.id;
 
+    const phShort = { design: '設', machining: '加', finishing: '仕', tryout: '試' };
     tabsRow.innerHTML = G.projects.map(p => {
-      const label = p.type === 'spot' ? `🔧${p.name.slice(0, 5)}` : `${p.isRush ? '🔥' : ''}${sim.getPart(p.partId).name.slice(0, 5)} ${Math.floor(p.progress)}%`;
+      let label = '';
+      if (p.type === 'spot') {
+        label = `🔧${p.name.slice(0, 5)} 残${p.weeksLeft}w`;
+      } else {
+        const wl = p.deadlineWeeks - (p.elapsedWeeks || 0);
+        const wTxt = wl < 0 ? `遅${Math.abs(wl)}w` : `残${wl}w`;
+        label = `${p.isRush ? '🔥' : ''}${phShort[p.phase] || ''} ${sim.getPart(p.partId).name.slice(0, 4)} ${Math.floor(p.progress)}% ${wTxt}`;
+      }
       const cls = ['proj-tab', p.id === activeP?.id ? 'active' : '', p.isRush ? 'rush' : '', p.priority === 'hold' ? 'hold' : ''].filter(Boolean).join(' ');
       return `<button class="${cls}" data-ptab="${p.id}">${escHtml(label)}</button>`;
     }).join('') + `<span class="proj-slot-info">枠 ${G.projects.length}/${maxP}</span><button class="proj-collapse-btn" id="btn-qcd-fold">${projBarCollapsed ? '▲' : '▼'}</button>`;
@@ -350,10 +365,11 @@
       const dTxt = qcd.delayed ? `遅延${qcd.delayWeeks}週` : `残${qcd.weeksLeft}週`;
       const pCls = qcd.estProfit < 0 ? 'bad' : (qcd.estProfit >= 150 ? 'good' : '');
       const qCls = qcd.estScore >= 32 ? 'good' : (qcd.estScore < 20 ? 'bad' : '');
-      const rw = (activeP.reworkCost || 0) > 0 ? `(手${activeP.reworkCost})` : '';
+      const rw = (activeP.reworkCost || 0) > 0 ? `<small>(手${activeP.reworkCost})</small>` : '';
+      const qPrefix = qcd.isProjected ? 'Q予' : 'Q';
       qcdGrid.innerHTML =
-        `<div class="qcd-cell ${qCls}">Q <b>${qcd.estScore}点</b></div>` +
-        `<div class="qcd-cell">C <b>${qcd.totalCost}万</b>${rw}</div>` +
+        `<div class="qcd-cell ${qCls}">${qPrefix} <b>${qcd.estScore}点</b></div>` +
+        `<div class="qcd-cell ${(activeP.reworkCost || 0) > 0 ? 'warn' : ''}">C <b>${qcd.totalCost}万</b>${rw}</div>` +
         `<div class="qcd-cell ${dCls}">D <b>${dTxt}</b></div>` +
         `<div class="qcd-cell ${pCls}">粗利 <b>${qcd.estProfit >= 0 ? '+' : ''}${qcd.estProfit}万</b></div>`;
 
@@ -477,7 +493,13 @@
       const st = G.staff.find(x => x.id === id);
       if (st) { st.fire = 2.5; st.bubble = 'まかせろ!'; st.bubbleT = 2.0; }
       setTicker(`👷 ${st ? st.name : ''}が「${p.title}」の${lbl}リーダーに就任！`);
-      closeModal();
+      closeModal(false);
+      if (p.pendingComboCutin) {
+        p.pendingComboCutin = false;
+        triggerCutin('傑作コンボ!!', p.title);
+        SFX.fanfare();
+      }
+      if (G.milestoneQueue && G.milestoneQueue.length > 0) setTimeout(flushMilestoneQueue, 120);
     }));
   }
 
@@ -581,7 +603,7 @@
     openModal('設計方向性の決定',
       `<div class="item-sub" style="margin-bottom:6px;">💡 ${part.hint}${knownDir ? '（◎はこの部品の既知適正です）' : ''}</div>
        <div class="sec-title">方向性ポイント配分 <span>残り <b>${rem}</b> / ${G.dirPoints} pt</span></div>${rows}`,
-      `<button class="btn gray" id="btn-dir-back">戻る</button><button class="btn orange full" id="btn-dir-go">受注して開始！</button>`);
+      `<button class="btn gray" id="btn-dir-back" style="flex:1;">戻る</button><button class="btn orange" id="btn-dir-go" style="flex:2;">受注して開始！</button>`);
     mBody.querySelectorAll('.dir-btn').forEach(btn => btn.addEventListener('click', () => {
       const id = btn.dataset.d, delta = parseInt(btn.dataset.v, 10), cur = d.dirs[id] || 0;
       if ((delta > 0 && rem <= 0) || (delta < 0 && cur <= 0)) return;
@@ -594,7 +616,7 @@
       if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
       const p = res.project;
       setTicker(`📐 「${p.title}」受注！納期${p.deadlineWeeks}週 / 着手金+${p.upfrontPay}万`);
-      if (p.comboRank === 'S') { triggerCutin('傑作コンボ!!', p.title); SFX.fanfare(); }
+      if (p.comboRank === 'S') p.pendingComboCutin = true;
       saveGame(); closeModal(true);
     });
   }
@@ -701,9 +723,9 @@
             }
           }
           const reqTxt = reqs.length ? `<span class="job-req-note">要:${reqs.join('+')}</span>` : '';
-          return `<div style="display:inline-flex;flex-direction:column;align-items:flex-start;"><button class="pick-btn ${ok ? '' : 'locked'}" data-chjob="${s.id}:${j.id}" ${ok ? '' : 'disabled'}>${j.name}</button>${ok ? '' : reqTxt}</div>`;
+          return `<div class="job-cell"><button class="pick-btn ${ok ? '' : 'locked'}" data-chjob="${s.id}:${j.id}" ${ok ? '' : 'disabled'}>${j.name}</button>${ok ? '' : reqTxt}</div>`;
         }).join('');
-        return `<div class="item-card" style="flex-direction:column;align-items:stretch;"><div class="item-name">${s.name}（現：${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}）</div><div class="pill-grid" style="margin-top:6px;align-items:flex-start;">${btns}</div></div>`;
+        return `<div class="item-card" style="flex-direction:column;align-items:stretch;"><div class="item-name">${s.name}（現：${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}）</div><div class="job-grid">${btns}</div></div>`;
       }).join('') + `</div>`;
     } else {
       const canHire = G.staff.length < sim.getFactory(G).maxStaff && G.money >= 0;
@@ -839,16 +861,38 @@
       <button class="tab-btn ${infoTab === 'sys' ? 'active' : ''}" data-it="sys">記録</button></div>`;
     let content = '';
     if (infoTab === 'combo') {
-      const totalCombos = Object.keys(data.COMBO_TABLE).length;
-      const foundKeys = Object.keys(G.discoveredCombos);
-      const entries = Object.keys(data.COMBO_TABLE).map(k => {
-        const [mid, pid] = k.split(':');
-        const found = !!G.discoveredCombos[k];
-        if (!found) return `<div class="item-card locked"><div class="item-name">？？？ × ？？？</div><span class="tag tag-b">未発見</span></div>`;
-        const cm = sim.comboMeta(G.discoveredCombos[k]);
-        return `<div class="item-card"><div class="item-name">${sim.getMethod(mid).name} × ${sim.getPart(pid).name}</div><span class="tag ${cm.cls}">${cm.label}</span></div>`;
+      const rankOrder = { S: 0, A: 1, B: 2, E: 3 };
+      const allPairs = [];
+      data.METHODS.forEach(m => {
+        data.PARTS.forEach(pt => {
+          const k = `${m.id}:${pt.id}`;
+          const found = G.discoveredCombos[k];
+          const bothUnlocked = !!(G.unlockedMethods[m.id] && G.unlockedParts[pt.id]);
+          allPairs.push({ k, m, pt, found, bothUnlocked });
+        });
+      });
+      const foundList = allPairs.filter(x => x.found).sort((a, b) => (rankOrder[a.found] ?? 9) - (rankOrder[b.found] ?? 9));
+      const openUnverified = allPairs.filter(x => !x.found && x.bothUnlocked);
+      const lockedPairs = allPairs.filter(x => !x.found && !x.bothUnlocked);
+
+      const foundHtml = foundList.map(x => {
+        const cm = sim.comboMeta(x.found);
+        return `<div class="item-card selected"><div class="item-name">${x.m.name} × ${x.pt.name}</div><span class="tag ${cm.cls}">${cm.label}</span></div>`;
       }).join('');
-      content = `<div class="sec-title">方式×部品コンボ図鑑 (${foundKeys.length}/${totalCombos})</div><div class="card-list">${entries}</div>`;
+      const openHtml = openUnverified.map(x =>
+        `<div class="item-card"><div class="item-name">${x.m.name} × ${x.pt.name}</div><span class="tag tag-b">未検証</span></div>`
+      ).join('');
+      const lockedHtml = lockedPairs.slice(0, 12).map(x => {
+        const mTxt = G.unlockedMethods[x.m.id] ? x.m.name : '？？？';
+        const pTxt = G.unlockedParts[x.pt.id] ? x.pt.name : '？？？';
+        return `<div class="item-card locked"><div class="item-name">${mTxt} × ${pTxt}</div><span class="tag tag-b">未解放</span></div>`;
+      }).join('');
+
+      content = `<div class="sec-title">発見済みコンボ (${foundList.length}/${allPairs.length})</div>
+        <div class="card-list">${foundHtml || '<div class="item-sub">まだ納品で検証した組み合わせはありません。</div>'}</div>
+        <div class="sec-title">受注可能・未検証 (${openUnverified.length})</div>
+        <div class="card-list">${openHtml || '<div class="item-sub">現在解放中の組み合わせはすべて検証済みです！</div>'}</div>
+        ${lockedPairs.length ? `<div class="sec-title">未解放コンボ (残${lockedPairs.length})</div><div class="card-list">${lockedHtml}</div>` : ''}`;
     } else if (infoTab === 'spec') {
       content = `<div class="card-list">` + data.SPECIALTY_AREAS.map(spItem => {
         const found = !!G.discoveredSpecs[spItem.id];
@@ -1087,7 +1131,7 @@
       openModal(`技術挑戦（${p.title}）`,
         `<div class="item-card" style="margin-bottom:7px;">${makeStaffActorWin(s, 'fire', '', '🔥')}<div class="item-info"><div class="item-name">${s.name}からの技術提案！</div><div class="item-sub">「スプリングバック0.1mm見込み補正に挑戦しませんか？」</div></div></div>
          <div class="item-card"><div class="item-info"><div class="item-name">成功率：<b>${rate}%</b>（研究投入:${boostRp}P）</div><div class="item-sub">失敗すると不具合 +5 件</div></div><button class="btn" id="btn-ch-rp" ${G.rp <= boostRp || rate >= 80 ? 'disabled' : ''}>研究+2P</button></div>`,
-        `<button class="btn gray" id="btn-ch-skip">見送る</button><button class="btn orange full" id="btn-ch-go">挑戦する！(${rate}%)</button>`, false);
+        `<button class="btn gray" id="btn-ch-skip" style="flex:1;">見送る</button><button class="btn orange" id="btn-ch-go" style="flex:2;">挑戦する！(${rate}%)</button>`, false);
       document.getElementById('btn-ch-rp')?.addEventListener('click', () => { SFX.tap(); boostRp = Math.min(G.rp, boostRp + 2); render(); });
       document.getElementById('btn-ch-skip').addEventListener('click', () => { SFX.tap(); closeModal(); });
       document.getElementById('btn-ch-go').addEventListener('click', () => {
@@ -1264,8 +1308,137 @@
         { label: `待機料＋突貫(-${c1}万・気力-20%)`, cls: 'orange', onClick: () => { G.money -= c1; p.reworkCost = (p.reworkCost || 0) + c1; G.staff.forEach(x => x.energy = Math.max(10, x.energy - 20)); showToast('🔥 ギリギリ間に合った！'); } },
         { label: '未仕上げで強行積込(信頼-5・不具合+4)', cls: 'red', onClick: () => { G.trust = Math.max(0, G.trust - 5); p.bugs += 4; showToast('💀 現地でクレーム…不具合+4'); } }
       ], '運転手さんが腕組みして待っています…', true);
+    } else if (ev.id === 'safety_patrol') {
+      openEventCard('⛑', '安全パトロール巡回日',
+        '地域の安全協会が巡回にやって来ました！ヘルメット＆5S整理はバッチリですか？',
+        [
+          { label: '徹底指導する(20万 / 信頼+7)', cls: 'green', disabled: G.money < 20, onClick: () => { G.money -= 20; G.trust += 7; SFX.fanfare(); showToast('⛑ 安全優良工場に認定！信頼+7'); } },
+          { label: 'いつも通り迎える(信頼+3)', cls: 'gray', onClick: () => { G.trust += 3; showToast('ヨシ！無災害記録を更新'); } }
+        ]);
+    } else if (ev.id === 'summer_heat') {
+      openEventCard('🥵', '工場が蒸し風呂状態！',
+        'エアコンの調子が悪く、現場の温度が急上昇しています！',
+        [
+          { label: 'スポットクーラー導入(35万 / 気力全快&燃え)', cls: 'orange', disabled: G.money < 35, onClick: () => { G.money -= 35; G.staff.forEach(x => { x.energy = 100; x.fire = 2.8; x.bubble = '涼しい!'; x.bubbleT = 2.2; }); SFX.coin(); showToast('❄️ 涼しくなって能率UP！'); } },
+          { label: '塩飴と扇風機で耐える(気力-8)', cls: 'gray', onClick: () => { G.staff.forEach(x => { x.energy = Math.max(20, x.energy - 8); }); showToast('ちょっとバテ気味…'); } }
+        ]);
+    } else if (ev.id === 'school_tour') {
+      openEventCard('🎒', '小学生の社会科見学',
+        '近所の小学生が町工場を見学に来ました！「金型ってすごーい！」と大歓声です。',
+        [
+          { label: '記念プレートを作って渡す(15万 / 信頼+9)', cls: 'green', disabled: G.money < 15, onClick: () => { G.money -= 15; G.trust += 9; G.staff.forEach(x => { x.energy = Math.min(100, x.energy + 25); x.bubble = '照れるな'; x.bubbleT = 2; }); SFX.fanfare(); showToast('😊 大好評！信頼+9＆気力UP'); } },
+          { label: '説明だけする(信頼+4)', cls: 'gray', onClick: () => { G.trust += 4; showToast('未来の職人が生まれるかも！'); } }
+        ]);
+    } else if (ev.id === 'veteran_note') {
+      openEventCard('📓', '先代の秘伝ノートを発見！',
+        '工具棚の奥から、ボロボロの手書き絞り型ノウハウ帳が見つかりました！',
+        [
+          { label: 'デジタル化して共有（研究+14P）', cls: 'orange', onClick: () => { G.rp += 14; SFX.fanfare(); showToast('💾 研究データ +14P！'); } },
+          { label: '全員で輪読会（全能力+2）', cls: 'green', onClick: () => { G.staff.forEach(x => { x.des += 2; x.mac += 2; x.fin += 2; x.adj += 2; }); SFX.fix(); showToast('📚 全社員の能力がアップ！'); } }
+        ]);
+    } else if (ev.id === 'power_cut') {
+      openEventCard('⚡', 'ゲリラ豪雨で瞬停発生！',
+        '工場の電気が一瞬落ちて、加工機がアラーム停止してしまいました…！',
+        [
+          { label: 'UPS電源を導入して復旧(55万 / 信頼+4)', cls: 'orange', disabled: G.money < 55, onClick: () => { G.money -= 55; if (p) p.reworkCost = (p.reworkCost || 0) + 55; G.trust += 4; SFX.fix(); showToast('⚡ これで停電も安心！'); } },
+          { label: '手動で原点出しする（不具合リスク）', cls: 'gray', onClick: () => { if (p) { p.bugs += 1; SFX.bug(); showToast('少しズレて不具合+1…'); } else showToast('無事復帰しました！'); } }
+        ], '天候トラブルも現場あるあるです', true);
+    } else if (ev.id === 'kaizen_contest') {
+      openEventCard('🏆', '社内カイゼン提案大会',
+        '段取り時間短縮のアイデアが社員から続々と集まりました！',
+        [
+          { label: '優秀賞に報奨金(30万 / 全員能力+3)', cls: 'green', disabled: G.money < 30, onClick: () => { G.money -= 30; G.rp += 6; G.staff.forEach(x => { x.des += 3; x.mac += 3; x.fin += 3; x.adj += 3; x.fire = 2.5; }); SFX.fanfare(); showToast('🔥 みんなやる気満々！'); } },
+          { label: '拍手で称える（研究+5P）', cls: 'gray', onClick: () => { G.rp += 5; showToast('いいアイデアが集まりました'); } }
+        ]);
+    } else if (ev.id === 'flu_outbreak') {
+      const c1 = pctLoss(0.04, 20);
+      openEventCard('🤒', '工場内でインフル大流行！',
+        '現場で風邪とインフルエンザが同時流行し、みんなフラフラです！',
+        [
+          { label: `臨時休業＆栄養剤(-${c1}万 / 全快)`, cls: 'green', disabled: G.money < c1, onClick: () => { G.money -= c1; G.staff.forEach(x => { x.energy = 100; x.bubble = '復活!'; x.bubbleT = 2; }); showToast('💊 しっかり休んで全員復活！'); } },
+          { label: '気合出勤(全員気力-25%・不具合+2)', cls: 'red', onClick: () => { G.staff.forEach(x => x.energy = Math.max(10, Math.round(x.energy * 0.75))); if (p) { p.stats.prod = Math.round(p.stats.prod * 0.9); p.bugs += 2; } showToast('😷 気力-25%・不具合+2…'); } }
+        ], '無理は禁物です、社長！', true);
+    } else if (ev.id === 'crane_bump') {
+      const c1 = pctLoss(0.06, 30);
+      openEventCard('🏗️', '玉掛けミスで金型をゴツン！',
+        'ガシャン！クレーン移動中にバランスが崩れ、ダイセットの角を柱に当ててしまいました！',
+        [
+          { label: `三次元測定＆手修正(-${c1}万 / 手戻り計上・被害0)`, cls: 'orange', onClick: () => { G.money -= c1; if (p) p.reworkCost = (p.reworkCost || 0) + c1; SFX.fix(); showToast('🔧 綺麗に直して事なきを得た！'); } },
+          { label: '目視OKで続行(成形性-15%・不具合+3)', cls: 'red', onClick: () => { if (p) { p.stats.form = Math.round(p.stats.form * 0.85); p.bugs += 3; } showToast('⚠ 当たり不良発生…成形性-15%'); } }
+        ], 'ご安全に！玉掛け確認は指差し呼称で！', true);
+    } else if (ev.id === 'oseibo_delicious') {
+      openEventCard('🎁', '協力メーカーから絶品お歳暮！',
+        '熱処理・鋼材メーカーから、<b>高級ロースハム＆ブランドみかん</b>が届きました！',
+        [
+          { label: 'みんなで美味しく頂く(気力+30%・信頼+2)', cls: 'green', onClick: () => { G.staff.forEach(st => { st.energy = Math.min(100, st.energy + 30); st.bubble = 'うまっ!'; st.bubbleT = 2.4; }); G.trust += 2; SFX.coin(); showToast('🍊 気力+30%！'); } },
+          { label: 'お礼状＋改善提案を返す(信頼+5・研究+6P)', cls: 'orange', onClick: () => { G.trust += 5; G.rp += 6; SFX.fix(); showToast('🤝 信頼+5・研究+6P'); } }
+        ]);
+    } else if (ev.id === 'korean_nori') {
+      openEventCard('🍙', '韓国メーカーから大量の韓国海苔！',
+        '取引先の韓国金型メーカーから、ダンボールいっぱいの<b>香ばしい高級韓国海苔</b>が届きました！',
+        [
+          { label: '現場みんなでパリパリ食べる(気力+25%・燃え!)', cls: 'green', onClick: () => { G.staff.forEach(st => { st.energy = Math.min(100, st.energy + 25); st.fire = 2.0; st.bubble = 'パリパリ!'; st.bubbleT = 2.3; }); SFX.coin(); showToast('🍙 気力+25%！'); } },
+          { label: '最新プレス事情を情報交換(研究+10P・信頼+3)', cls: 'orange', onClick: () => { G.rp += 10; G.trust += 3; SFX.fix(); showToast('🌏 研究+10P・信頼+3'); } }
+        ]);
+    } else if (ev.id === 'hand_panel') {
+      const c2 = pctLoss(0.08, 40), bonus = pctLoss(0.05, 25);
+      openEventCard('🔨', '無茶振り！ハンド加工でパネル納品！',
+        '「試作車用にパネル10枚だけ明日くれ！」と無茶振り！ハンマー叩き出しで乗り切るしかありません！',
+        [
+          { label: `職人が一晩で叩き出し(気力-25%・信頼+8・+${bonus}万)`, cls: 'orange', onClick: () => { G.money += bonus; G.trust += 8; G.staff.forEach(st => { st.energy = Math.max(10, Math.round(st.energy * 0.75)); st.bubble = '叩き出した!'; st.bubbleT = 2.4; }); SFX.coin(); showToast(`🔨 客先感動！+${bonus}万・信頼+8`); } },
+          { label: `試作板金屋へ緊急外注(-${c2}万 / 信頼+5)`, cls: 'gray', onClick: () => { G.money -= c2; if (p) p.reworkCost = (p.reworkCost || 0) + c2; G.trust += 5; showToast('🚚 なんとか間に合わせた！'); } },
+          { label: '金型完成まで待ってもらう(信頼-4)', cls: 'red', onClick: () => { G.trust = Math.max(0, G.trust - 4); showToast('💦 客先がっかり…信頼-4'); } }
+        ], '日本の町工場の底力！', true, 'client');
+    } else if (ev.id === 'cf_broken') {
+      const c1 = pctLoss(0.09, 40);
+      openEventCard('💥', '検具（C/F）がフォークリフトで破壊！',
+        'ガシャーン！搬送中のフォークリフトが激突し、<b>検具（チェッキングフィクスチャ）</b>の基準ピンが曲がりました！',
+        [
+          { label: `緊急修理＆三次元再校正(-${c1}万 / 手戻り計上・進捗-8%)`, cls: 'orange', onClick: () => { G.money -= c1; if (p) { p.reworkCost = (p.reworkCost || 0) + c1; p.progress = Math.max(5, p.progress - 8); } SFX.fix(); showToast('📏 検具を完全復旧！'); } },
+          { label: '自社治具で応急復旧(気力-20%・精度-10%)', cls: 'gray', onClick: () => { G.staff.forEach(st => st.energy = Math.max(10, Math.round(st.energy * 0.8))); if (p) p.stats.prec = Math.round(p.stats.prec * 0.9); showToast('🔧 なんとか測れるようにした…'); } },
+          { label: '代用ゲージで目視確認(精度-20%・不具合+4)', cls: 'red', onClick: () => { if (p) { p.stats.prec = Math.round(p.stats.prec * 0.8); p.bugs += 4; } showToast('⚠ 精度-20%・不具合+4'); } }
+        ], '検具が壊れると良品判定ができません…', true);
+    } else if (ev.id === 'poach') {
+      const c1 = pctLoss(0.08, 40), c2 = pctLoss(0.05, 25);
+      openEventCard('🕵', 'ライバル社から引き抜き工作！',
+        `大手ライバル社が<b>${s.name}</b>に高年俸でヘッドハントを仕掛けています！`,
+        [
+          { label: `慰留ボーナス(-${c1}万・月給+5万 / 燃え!)`, cls: 'orange', onClick: () => { G.money -= c1; s.sal = (s.sal || 20) + 5; s.energy = 100; s.fire = 3.5; s.bubble = 'ついていきます!'; s.bubbleT = 2.5; SFX.fanfare(); showToast(`🤝 ${s.name}が残留！`); } },
+          { label: '熱い想いで引き止める(50%で残留/失敗で-5%)', cls: 'gray', onClick: () => { s.energy = Math.max(15, Math.round(s.energy * 0.8)); if (Math.random() < 0.5) showToast('😅 なんとか残留…'); else { G.money -= c2; showToast(`💸 結局慰留費-${c2}万…`); } } }
+        ], '優秀な職人ほど狙われます！', true);
+    } else if (ev.id === 'claim_call') {
+      const last = G.history[0];
+      const c1 = pctLoss(0.07, 35), c2 = pctLoss(0.12, 55);
+      openEventCard('🚨', '納品先で型かじり！緊急クレーム',
+        `量産工場から怒号の電話！「<b>${last ? last.title : '納品金型'}</b>がラインでかじって止まった！すぐ来い！」`,
+        [
+          { label: `即・新幹線出張(-${c1}万・気力-20%)`, cls: 'orange', onClick: () => { G.money -= c1; G.staff.forEach(x => x.energy = Math.max(15, Math.round(x.energy * 0.8))); SFX.fix(); showToast('🚄 現地研磨で復旧！'); } },
+          { label: `電話指示で凌ぐ(賠償-${c2}万・信頼-5)`, cls: 'red', onClick: () => { G.money -= c2; G.trust = Math.max(0, G.trust - 5); showToast(`📉 賠償-${c2}万＆信頼-5…`); } }
+        ], '量産ライン停止は1分あたり莫大な損失です！', true, 'client');
+    } else if (ev.id === 'night_owl' && p) {
+      openEventCard('🌙', '終電間際の試打ちドラマ',
+        `${s.name}：「社長！<b>${p.title}</b>、あと1回だけ見込み補正試したいです！」`,
+        [
+          { label: '残業代を出して応援(25万 / 精+16・成+12)', cls: 'orange', onClick: () => { G.money -= 25; p.reworkCost = (p.reworkCost || 0) + 25; p.stats.prec += 16; p.stats.form += 12; s.fire = 3.5; s.bubble = 'キタッ!'; s.bubbleT = 2.6; SFX.fanfare(); showToast('✨ 渾身の補正が決まった！'); } },
+          { label: '今日は帰って寝かせる(気力+20)', cls: 'gray', onClick: () => { s.energy = Math.min(100, s.energy + 20); showToast('健康第一ですね！'); } }
+        ]);
+    } else if (ev.id === 'midnight_tryout' && p) {
+      const c1 = pctLoss(0.05, 25);
+      openEventCard('🌃', 'ライントライがまさかの深夜2時！',
+        `客先の量産ラインが止まる<b>深夜2時〜早朝5時</b>しかトライ枠が取れませんでした！（<b>${p.title}</b>）`,
+        [
+          { label: `深夜手当＋栄養剤(-${c1}万・気力-15%・精+10)`, cls: 'orange', onClick: () => { G.money -= c1; p.reworkCost = (p.reworkCost || 0) + c1; p.stats.prec += 10; G.staff.forEach(st => { st.energy = Math.max(10, Math.round(st.energy * 0.85)); st.fire = 2.0; }); showToast('☕ 深夜トライ成功！精度+10'); } },
+          { label: '気合と根性で徹夜(気力-30%・生+8)', cls: 'gray', onClick: () => { p.stats.prod += 8; G.staff.forEach(st => { st.energy = Math.max(10, Math.round(st.energy * 0.7)); st.bubble = 'ねむい…'; st.bubbleT = 2.4; }); showToast('😪 ボロボロだが生産性+8！'); } },
+          { label: '別日程へ再調整(進捗-12%・信頼-3)', cls: 'red', onClick: () => { p.progress = Math.max(5, p.progress - 12); G.trust = Math.max(0, G.trust - 3); showToast('📅 トライ延期…進捗-12%'); } }
+        ], '量産ライン優先は金型屋の宿命ですね…', true, 'client');
+    } else if (ev.id === 'staff_idea' && p) {
+      openEventCard('💡', '社員のひらめき提案！',
+        `${s.name}：「<b>${p.title}</b>の逃げ形状、工夫したらもっと精度が出そうです！」`,
+        [
+          { label: '研究Pを投入して採用(研究-5P / 精+14・成+10)', cls: 'orange', disabled: G.rp < 5, onClick: () => { G.rp -= 5; p.stats.prec += 14; p.stats.form += 10; s.fire = 3; s.bubble = 'ひらめいた!'; s.bubbleT = 2.4; SFX.fanfare(); showToast('✨ 精度+14・成形性+10！'); } },
+          { label: '今回は見送る', cls: 'gray', onClick: () => {} }
+        ]);
     } else {
-      // Fallback positive/flavor events (safety_patrol, summer_heat, school_tour, veteran_note, etc.)
       openEventCard('💡', '現場のカイゼン・交流チャンス',
         `${s.name}：「現場から良い改善提案とノウハウが集まってます！」`,
         [
@@ -1273,6 +1446,54 @@
           { label: '全員で共有して士気UP（気力+20・信頼+3）', cls: 'green', onClick: () => { G.staff.forEach(x => x.energy = Math.min(100, x.energy + 20)); G.trust += 3; showToast('✨ 気力+20＆信頼+3！'); } }
         ]);
     }
+  }
+
+  function openRushOfferModal() {
+    const offer = G.rushOffer;
+    if (!offer) { showToast('オファーは期限切れです'); updateHUD(); return; }
+    const mName = sim.getMethod(offer.methodId).name;
+    const pName = sim.getPart(offer.partId).name;
+    const matName = sim.getOem(offer.oemId).materialLabel;
+    openEventCard('🔥', offer.headline,
+      `${offer.speakerName}：${offer.desc}<br><br>案件：<b>${mName}×${pName}</b>（${matName}）<br>契約納期:<b>${offer.deadlineWeeks}週</b>｜基準単価:<b>${offer.estPay}万</b>（回答期限:残<b>${offer.expiresWeeks}週</b>）<br><small>※受諾すると受注枠を一時+1拡張し、既存案件とMC・プレスを取り合います。</small>`,
+      [
+        { label: `割り込み受諾！（単価${offer.estPay}万）`, cls: 'orange', disabled: !sim.canAcceptProject(G, true), onClick: () => {
+          const res = sim.acceptRushOffer(G);
+          if (res.ok) {
+            SFX.fanfare();
+            setTicker(`🔥 特急割込「${res.project.title}」開始！優先度管理が勝負です`);
+            showToast('🔥 特急案件を割り込み受注！');
+          } else showToast(res.reason);
+        }},
+        { label: '今回は丁重に辞退する（信頼-1）', cls: 'gray', onClick: () => {
+          sim.declineRushOffer(G);
+          showToast('特急オファーを辞退しました（信頼-1）');
+        }}
+      ], 'いつでも右上バッジから判断できます', true, offer.speaker);
+  }
+
+  function openQuickStaffAssignModal(p) {
+    if (!p) return;
+    const list = G.staff.map(s => {
+      const tr = sim.getTrait(s.trait);
+      const isMine = s.assignedProjId === p.id;
+      const isWorkingHere = (p.assignedStaffIds || []).includes(s.id);
+      const badge = isMine ? '<span class="tag tag-s">専任中</span>' : (isWorkingHere ? '<span class="tag tag-a">応援中</span>' : '<span class="tag tag-b">別案件/待機</span>');
+      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}
+        <div class="item-info"><div class="item-name">${s.name} ${badge}</div>
+        <div class="item-sub">${sim.getJob(s.job).name} / 気力:${s.energy}% / ${tr.name}</div></div>
+        <button class="btn ${isMine ? 'gray' : 'orange'}" data-qassign="${s.id}">${isMine ? '解除' : '専任'}</button></div>`;
+    }).join('');
+    openModal(`人員割当：${p.type === 'spot' ? p.name : p.title}`, `<div class="item-sub" style="margin-bottom:6px;">専任にすると他の案件へ回らずこの案件に集中します。</div><div class="card-list">${list}</div>`, `<button class="btn gray full" id="btn-qa-close">完了</button>`);
+    mBody.querySelectorAll('[data-qassign]').forEach(btn => btn.addEventListener('click', () => {
+      SFX.tap();
+      const s = G.staff.find(x => x.id === parseInt(btn.dataset.qassign, 10));
+      if (!s) return;
+      s.assignedProjId = (s.assignedProjId === p.id) ? null : p.id;
+      sim.resolveWeeklyAssignments(G);
+      saveGame(); updateHUD(); openQuickStaffAssignModal(p);
+    }));
+    document.getElementById('btn-qa-close')?.addEventListener('click', () => { SFX.tap(); closeModal(); });
   }
 
   /* ==================== TITLE & INTRO ==================== */
@@ -1344,6 +1565,12 @@
     SFX.tap();
     p.priority = p.priority === 'normal' ? 'high' : (p.priority === 'high' ? 'hold' : 'normal');
     saveGame(); updateHUD();
+  });
+  document.getElementById('rush-offer-badge')?.addEventListener('click', () => { SFX.tap(); exitBuildMode(); openRushOfferModal(); });
+  document.getElementById('btn-staff-quick')?.addEventListener('click', () => {
+    const p = G.projects.find(x => x.id === G.activeProjId);
+    if (!p) return;
+    SFX.tap(); exitBuildMode(); openQuickStaffAssignModal(p);
   });
   document.getElementById('btn-procure').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openProcureModal(); });
   document.getElementById('btn-ship-now').addEventListener('click', () => {

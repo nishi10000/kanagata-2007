@@ -33,10 +33,12 @@
 | `render.js` | アイソメ工場描画・カメラ制御・移動ゴースト・ライブドット絵ポートレート |
 | `ui.js` | 画面制御・モーダル・イベント演出・タイトル／15年総括画面 |
 | `sim.test.cjs` | Node標準 `assert` による回帰・バランス自動テスト |
+| `e2e.test.cjs` | ヘッドレスChrome CDPによる実ブラウザ自動E2Eテスト |
 
 ## テスト・検証
 
 ```bash
 node --check kanagata-story/data.js && node --check kanagata-story/sprites.js && node --check kanagata-story/sim.js && node --check kanagata-story/render.js && node --check kanagata-story/ui.js
 node kanagata-story/sim.test.cjs
+node kanagata-story/e2e.test.cjs
 ```

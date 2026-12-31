@@ -184,3 +184,44 @@ test('リアルタイムQCD計算：遅延・手戻り費が予想粗利に反�
   assert.strictEqual(qBad.delayWeeks, 3);
   assert.ok(qBad.estProfit < qOk.estProfit, 'delay and rework should reduce estimated profit');
 });
+
+test('序盤0%〜50%の完成時QCD予測が連続的で赤警告4点にならない', () => {
+  const G = sim.createInitialState();
+  const quote = sim.previewNewProjectQuote(G, G.draft);
+  const res = sim.startMainProject(G, G.draft);
+  assert.strictEqual(res.ok, true);
+  const p = res.project;
+  const q0 = sim.computeProjectQCD(G, p);
+  assert.strictEqual(q0.isProjected, true);
+  assert.ok(q0.estScore >= 18, `expected realistic projected score at 0%, got ${q0.estScore}`);
+  assert.ok(Math.abs(q0.estProfit - quote.estProfitStd) <= 220, `0% projected profit (${q0.estProfit}) should align reasonably with quote (${quote.estProfitStd})`);
+  // When rework cost hits, projected profit must drop immediately
+  p.reworkCost = 100;
+  const qAfterRw = sim.computeProjectQCD(G, p);
+  assert.strictEqual(qAfterRw.estProfit, q0.estProfit - 100);
+});
+
+test('特急オファー(G.rushOffer)の生成・期限切れ・受諾オーバーフロー', () => {
+  const G = sim.createInitialState();
+  // Fill normal 2 slots
+  sim.startMainProject(G, { oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'none', dirs: G.draft.dirs });
+  sim.startMainProject(G, { oemId: 'g1', methodId: 'single', partId: 'heatshield', policyId: 'normal', treatmentId: 'none', dirs: G.draft.dirs });
+  assert.strictEqual(G.projects.length, 2);
+
+  // Generate rush offer and test expiry
+  const o1 = sim.generateRushOffer(G, () => 0.2);
+  assert.ok(o1 && o1.expiresWeeks === 3);
+  o1.expiresWeeks = 1;
+  G.milestoneQueue = [];
+  sim.stepWeek(G, { rng: () => 0.99 });
+  assert.strictEqual(G.rushOffer, null);
+
+  // Generate rush offer and accept (should overflow to 3 projects!)
+  const o2 = sim.generateRushOffer(G, () => 0.2);
+  assert.ok(o2);
+  const acc = sim.acceptRushOffer(G);
+  assert.strictEqual(acc.ok, true);
+  assert.strictEqual(G.projects.length, 3);
+  assert.strictEqual(G.projects[2].isRush, true);
+  assert.strictEqual(G.rushOffer, null);
+});

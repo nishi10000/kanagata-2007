@@ -100,6 +100,8 @@
       ngPlusCount: carry?.ngPlusCount || 0,
       ticker: '🏭 4×4の小さな町工場から創業！',
       eventCooldown: 8,
+      rushOffer: null,
+      rushCooldown: 5,
       stats: { maxConcurrent: 0, rushCleared: 0, totalProfit: 0 },
       draft: {
         oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'none',
@@ -190,6 +192,8 @@
     G.claimedMissions = { ...(parsed.claimedMissions || {}) };
     G.milestoneQueue = Array.isArray(parsed.milestoneQueue) ? parsed.milestoneQueue : [];
     G.eventCooldown = typeof parsed.eventCooldown === 'number' ? Math.max(2, parsed.eventCooldown) : 8;
+    G.rushOffer = parsed.rushOffer && typeof parsed.rushOffer === 'object' ? parsed.rushOffer : null;
+    G.rushCooldown = typeof parsed.rushCooldown === 'number' ? Math.max(0, parsed.rushCooldown) : 5;
 
     // Staff trait & assignedProjId migration
     G.staff = (Array.isArray(parsed.staff) ? parsed.staff : base.staff).map((s, idx) => {
@@ -360,6 +364,56 @@
     return { estTotal, dirMatch, dirBonus };
   }
 
+  function estimateCompletionProjection(G, p) {
+    const oem = getOem(p.oemId), pol = getPolicy(p.policyId), cMeta = comboMeta(p.comboRank);
+    const part = getPart(p.partId);
+    const layout = computeLayoutBonuses(G);
+    const staffPool = (p.assignedStaffIds && p.assignedStaffIds.length > 0)
+      ? G.staff.filter(s => p.assignedStaffIds.includes(s.id))
+      : G.staff;
+    const n = Math.max(1, staffPool.length);
+    const avgDes = staffPool.reduce((s, x) => s + x.des, 0) / n + layout.desBonus;
+    const avgMac = staffPool.reduce((s, x) => s + x.mac, 0) / n + layout.macBonus;
+    const avgFin = staffPool.reduce((s, x) => s + x.fin, 0) / n + layout.finBonus;
+    const trt = getTreatment(p.treatmentId || 'none');
+
+    // Estimate weekly speed based on current state
+    const mcBoost = ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25;
+    const hasChief = G.staff.some(s => s.job === 'chief');
+    const eff = p.priority === 'hold' ? 0.5 : (p.machEff || 1.0);
+    let estSpd = (3.4 + Math.max(1, staffPool.length) * 1.45 + mcBoost) * pol.spd * Math.max(0.45, eff);
+    if (hasChief) estSpd *= 1.1;
+    if ((p.isRush || p.deadlineWeeks - p.elapsedWeeks <= 2) && staffPool.some(s => s.trait === 'firefighter')) estSpd *= 1.22;
+    estSpd = Math.max(2.5, estSpd);
+
+    const remPct = Math.max(0, 100 - (p.progress || 0));
+    const estRemWeeks = Math.ceil(remPct / estSpd);
+    const estTotalWeeks = (p.elapsedWeeks || 0) + estRemWeeks;
+
+    // Estimate final total stats (actual so far + projected gain for remaining progress)
+    const activeCount = Math.max(1, (G.projects || []).filter(x => x.priority !== 'hold').length);
+    const weeklyFixedShare = Math.max(4, Math.round((G.staff.reduce((sum, s) => sum + (s.sal || 20), 0) + getFactory(G).upkeep) / 4 / activeCount));
+    const estRemLabor = Math.round(estRemWeeks * weeklyFixedShare);
+
+    const avgPower = ((avgDes * 0.4 + avgMac * 0.4 + avgFin * 0.2) / 9.2) * cMeta.mult * layout.synMult * pol.qual * ((trt.duraMult + trt.formMult) * 0.5);
+    const expectedGainTotal = Math.max(60, avgPower * Math.max(1, staffPool.length) * 8.2);
+    const curSum = (p.stats?.prec || 0) + (p.stats?.prod || 0) + (p.stats?.dura || 0) + (p.stats?.form || 0);
+    const fracRem = remPct / 100;
+    const projSum = curSum + expectedGainTotal * fracRem;
+
+    let dirMatch = 0;
+    part.pref.forEach(k => { dirMatch += (p.dirs?.[k] || 0); });
+    const dirBonus = Math.min(1.35, 1 + dirMatch * 0.035);
+    const expected = 115 * oem.mult;
+    let baseScore = Math.round(((projSum * dirBonus) / expected) * 28);
+    if (p.comboRank === 'S') baseScore += 4;
+    if (p.comboRank === 'A') baseScore += 2;
+    if (p.comboRank === 'E') baseScore -= 3;
+    const estScore = Math.max(4, Math.min(40, baseScore - Math.min(24, (p.bugs || 0) * 2)));
+
+    return { estScore, estRemWeeks, estTotalWeeks, estRemLabor, dirMatch, dirBonus };
+  }
+
   function computeProjectQCD(G, p) {
     if (p.type === 'spot') {
       return {
@@ -368,37 +422,47 @@
         delayWeeks: 0,
         estScore: 0,
         estRevenue: p.pay,
+        spentCost: 0,
         totalCost: 0,
         estProfit: p.pay,
         earlyBonus: false,
         delayPenaltyPct: 0,
         trendMult: 1.0,
-        isHof: false
+        isHof: false,
+        isProjected: false
       };
     }
-    const { estTotal } = estimateProjectScore(p);
+    const isTryout = p.phase === 'tryout';
+    const proj = isTryout ? null : estimateCompletionProjection(G, p);
+    const estTotal = isTryout ? estimateProjectScore(p).estTotal : proj.estScore;
     const cMeta = comboMeta(p.comboRank);
     const weeksLeft = p.deadlineWeeks - p.elapsedWeeks;
     const delayed = weeksLeft < 0;
     const delayWeeks = delayed ? Math.abs(weeksLeft) : 0;
-    const earlyBonus = weeksLeft >= 2;
-    const delayPenaltyPct = delayed ? Math.min(0.36, delayWeeks * 0.06) : 0;
+
+    // Timing factor uses actual remaining at tryout, or projected completion week before tryout
+    const projWeeksLeft = isTryout ? weeksLeft : (p.deadlineWeeks - proj.estTotalWeeks);
+    const earlyBonus = projWeeksLeft >= 2;
+    const projDelayWeeks = projWeeksLeft < 0 ? Math.abs(projWeeksLeft) : 0;
+    const delayPenaltyPct = projDelayWeeks > 0 ? Math.min(0.36, projDelayWeeks * 0.06) : 0;
     const timeMult = earlyBonus ? 1.08 : (1 - delayPenaltyPct);
+
     const trendMult = (G.activeTrend && G.activeTrend.parts.includes(p.partId)) ? G.activeTrend.payMult : 1.0;
     const isHof = estTotal >= 32;
     const bugMult = p.bugs > 0 ? Math.max(0.25, 1 - p.bugs * 0.08) : 1.0;
     const qualityMult = Math.max(0.65, estTotal / 25);
     const lowballMult = p.isLowball ? 0.72 : 1.0;
 
-    // Estimated contract revenue based on current quality + timing
     const estRevenue = Math.max(40, Math.round(p.baseContractPay * qualityMult * cMeta.mult * trendMult * timeMult * bugMult * lowballMult * (isHof ? 1.15 : 1.0)));
-    const totalCost = Math.round((p.materialCost || 0) + (p.extraCost || 0) + (p.reworkCost || 0) + (p.laborCostAcc || 0));
+    const spentCost = Math.round((p.materialCost || 0) + (p.extraCost || 0) + (p.reworkCost || 0) + (p.laborCostAcc || 0));
+    const totalCost = isTryout ? spentCost : (spentCost + proj.estRemLabor);
     const estProfit = estRevenue - totalCost;
 
     return {
       weeksLeft, delayed, delayWeeks, estScore: estTotal,
-      estRevenue, totalCost, estProfit, earlyBonus, delayPenaltyPct,
-      trendMult, isHof
+      estRemWeeks: isTryout ? 0 : proj.estRemWeeks,
+      estRevenue, spentCost, totalCost, estProfit, earlyBonus, delayPenaltyPct,
+      trendMult, isHof, isProjected: !isTryout
     };
   }
 
@@ -470,6 +534,68 @@
     G.milestoneQueue.push({ type: 'assign_design', projId: p.id });
     checkMissions(G);
     return { ok: true, project: p };
+  }
+
+  /* ==================== RUSH OFFER (NON-BLOCKING BADGE) ==================== */
+  function generateRushOffer(G, rng = Math.random) {
+    if (!canAcceptProject(G, true)) return null;
+    const tpl = RUSH_TEMPLATES[Math.floor(rng() * RUSH_TEMPLATES.length)];
+    const unlockedOems = OEMS.filter(o => G.unlockedOems[o.id]);
+    const oem = unlockedOems[unlockedOems.length - 1] || OEMS[0];
+    const methodId = G.unlockedMethods[tpl.methodId] ? tpl.methodId : 'single';
+    const candParts = tpl.partPool.filter(pid => G.unlockedParts[pid]);
+    const partId = candParts[Math.floor(rng() * candParts.length)] || 'bracket';
+    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + tpl.deadlineDelta);
+    const estPay = Math.round(oem.basePay * tpl.payMult);
+    const offer = {
+      id: Date.now() + Math.floor(rng() * 1000),
+      tplId: tpl.id,
+      speaker: tpl.speaker,
+      speakerName: tpl.speakerName,
+      headline: tpl.headline,
+      desc: tpl.desc,
+      oemId: oem.id,
+      methodId,
+      partId,
+      deadlineWeeks,
+      rushPayMult: tpl.payMult,
+      estPay,
+      expiresWeeks: 3
+    };
+    G.rushOffer = offer;
+    return offer;
+  }
+
+  function acceptRushOffer(G) {
+    const offer = G.rushOffer;
+    if (!offer) return { ok: false, reason: 'オファーは期限切れです' };
+    if (!canAcceptProject(G, true)) return { ok: false, reason: '受注枠が上限です' };
+    const res = startMainProject(G, {
+      oemId: offer.oemId,
+      methodId: offer.methodId,
+      partId: offer.partId,
+      policyId: 'rush',
+      treatmentId: 'none',
+      dirs: G.draft.dirs
+    }, {
+      isRush: true,
+      rushPayMult: offer.rushPayMult,
+      deadlineWeeks: offer.deadlineWeeks,
+      ignoreFunds: true
+    });
+    if (res.ok) {
+      G.rushOffer = null;
+      G.rushCooldown = 7;
+    }
+    return res;
+  }
+
+  function declineRushOffer(G) {
+    if (!G.rushOffer) return { ok: false };
+    G.rushOffer = null;
+    G.rushCooldown = 6;
+    G.trust = Math.max(0, G.trust - 1);
+    return { ok: true };
   }
 
   function startSpotProject(G, spotId) {
@@ -863,9 +989,24 @@
     ];
 
     if (canAcceptProject(G, true)) pool.push({ id: 'rush_order' }, { id: 'dumb_sales_lowball' });
-    if (machiningProjs.length > 0) pool.push({ id: 'tool_break', projId: machiningProjs[0].id });
-    if (heatProjs.length > 0) pool.push({ id: 'heat_crack', projId: heatProjs[0].id });
-    if (preTryProjs.length > 0) pool.push({ id: 'design_change', projId: preTryProjs[0].id }, { id: 'night_owl', projId: preTryProjs[0].id }, { id: 'truck_waiting', projId: preTryProjs[0].id }, { id: 'midnight_tryout', projId: preTryProjs[0].id }, { id: 'fake_dim_in', projId: preTryProjs[0].id }, { id: 'fake_dim_out', projId: preTryProjs[0].id }, { id: 'staff_idea', projId: preTryProjs[0].id });
+    if (machiningProjs.length > 0) {
+      pool.push({ id: 'tool_break', projId: machiningProjs[0].id }, { id: 'tool_break', projId: machiningProjs[0].id });
+    }
+    if (heatProjs.length > 0) {
+      pool.push({ id: 'heat_crack', projId: heatProjs[0].id }, { id: 'heat_crack', projId: heatProjs[0].id });
+    }
+    if (preTryProjs.length > 0) {
+      const pid = preTryProjs[0].id;
+      pool.push(
+        { id: 'design_change', projId: pid }, { id: 'design_change', projId: pid },
+        { id: 'night_owl', projId: pid },
+        { id: 'truck_waiting', projId: pid }, { id: 'truck_waiting', projId: pid },
+        { id: 'midnight_tryout', projId: pid },
+        { id: 'fake_dim_in', projId: pid }, { id: 'fake_dim_in', projId: pid },
+        { id: 'fake_dim_out', projId: pid },
+        { id: 'staff_idea', projId: pid }
+      );
+    }
     if (G.staff.length >= 3) pool.push({ id: 'poach' });
     if (G.history.length >= 1) pool.push({ id: 'claim_call' });
 
@@ -1074,6 +1215,24 @@
       }
     });
 
+    // Rush offer badge lifecycle (non-blocking opportunity to accept rush overflow)
+    if (G.rushOffer) {
+      G.rushOffer.expiresWeeks = (G.rushOffer.expiresWeeks || 1) - 1;
+      if (G.rushOffer.expiresWeeks <= 0) {
+        G.rushOffer = null;
+        G.rushCooldown = 6;
+        res.triggers.push('⏰ 特急オファーの回答期限が切れました');
+      }
+    } else if ((G.projects || []).some(p => p.type === 'main') && canAcceptProject(G, true)) {
+      G.rushCooldown = (G.rushCooldown ?? 5) - 1;
+      if (G.rushCooldown <= 0 && rng() < 0.45) {
+        const offer = generateRushOffer(G, rng);
+        if (offer) {
+          res.triggers.push(`🔥 ${offer.speakerName}から特急オファー到着！(右上バッジから確認)`);
+        }
+      }
+    }
+
     // Random factory event pacing: 7-10 weeks cooldown
     const isIntroGrace = (G.year === 1 && G.month === 4 && G.week <= 3);
     if (!isIntroGrace && res.events.length === 0) {
@@ -1109,8 +1268,9 @@
     createInitialState, normalizeProject, migrateSave,
     getFootprint, getPlacedAt, canPlaceAt, minItemDist,
     computeLayoutBonuses, computeMachineCapacities,
-    estimateProjectScore, computeProjectQCD, previewNewProjectQuote,
-    startMainProject, startSpotProject, enqueueGate, advanceProjectProgress, applyOutsource,
+    estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
+    startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
+    enqueueGate, advanceProjectProgress, applyOutsource,
     resolveWeeklyAssignments, trainStaff, checkUnlocks, checkMissions,
     finishProject, evaluateYearAwards, pickContextualEvent, stepWeek, calcClearScore
   };
