@@ -1,0 +1,288 @@
+(() => {
+  'use strict';
+
+  const root = (typeof globalThis !== 'undefined' ? globalThis : window);
+  const KG = root.KG = root.KG || {};
+
+  const FLOOR_TYPES = [
+    { id: 'normal', name: '通常床', cost: 0, a: '#e3c796', b: '#d8ba84', line: '#bd9e6b' },
+    { id: 'safety', name: '安全通路(黄線)', cost: 15, a: '#c7d3de', b: '#b9c6d4', line: '#eab308' },
+    { id: 'epoxy', name: 'エポキシ床(緑)', cost: 20, a: '#a8e0b8', b: '#96d4a8', line: '#6ab07c' },
+    { id: 'clean', name: '検査室床(青)', cost: 25, a: '#cbe6fa', b: '#b8dbf5', line: '#7aaed6' }
+  ];
+
+  // cap: phase capacity units consumed at 1.0 per active project in that phase
+  const FACILITIES = [
+    { id: 'cad', name: 'CADデスク', cost: 160, phase: 'design', cap: 1.0, sprKey: 'cad', desc: '設計容量+1.0 / 速度＆精度UP', bonus: { des: 4 } },
+    { id: 'mc', name: 'MC加工機', cost: 320, phase: 'machining', cap: 1.0, sprKey: 'mc', desc: '加工容量+1.0 / 速度＆生産性UP', bonus: { mac: 5 } },
+    { id: 'polish', name: '仕上げ台', cost: 200, phase: 'finishing', cap: 1.0, sprKey: 'polish', desc: '仕上容量+1.0 / 磨き・型寿命UP', bonus: { fin: 4 } },
+    { id: 'press', name: 'トライプレス機', cost: 480, phase: 'tryout', cap: 1.0, sprKey: 'press', desc: '自社トライ解禁(賃借不要) / 成形性UP', bonus: { adj: 6 } },
+    { id: 'wire', name: 'ワイヤー放電機', cost: 780, phase: 'machining', cap: 0.9, sprKey: 'wire', desc: '加工容量+0.9 / 精度・寿命大幅強化', bonus: { des: 4, fin: 5 } },
+    { id: 'cae_soft', name: '3D-CAE解析サーバー', cost: 650, phase: 'design', cap: 1.2, sprKey: 'cae', desc: '設計容量+1.2 / 不具合低減＆設計UP', bonus: { adj: 7, des: 4 } },
+    { id: 'mc5', name: '同時5軸MC加工機', cost: 1400, phase: 'machining', cap: 1.8, sprKey: 'mc5', desc: '加工容量+1.8 / 超高速・高精度', bonus: { mac: 11, des: 4 } },
+    { id: 'servo', name: '1000tサーボプレス', cost: 2800, phase: 'tryout', cap: 1.8, sprKey: 'servo', desc: 'トライ容量+1.8 / 成形性大幅UP', bonus: { adj: 12, fin: 5 } },
+    { id: 'smart_line', name: '自社スマートライン', cost: 8500, phase: 'any', cap: 1.0, capMap: { design: 1.0, machining: 1.2, finishing: 1.0, tryout: 1.2 }, sprKey: 'smart_line', desc: '全工程の容量UP＆能力大幅強化！', bonus: { des: 10, mac: 10, fin: 10, adj: 10 } },
+    { id: 'shelf', name: '工具棚・測定室', cost: 140, phase: 'any', cap: 0, sprKey: 'shelf', desc: '隣接設備と相性発動・精度UP', bonus: { des: 2, mac: 2 } },
+    { id: 'plant', name: '観葉植物', cost: 60, phase: 'any', cap: 0, sprKey: 'plant', desc: '癒やし・気力回復UP', bonus: { energy: 4 } },
+    { id: 'vending', name: '自販機コーナー', cost: 120, phase: 'any', cap: 0, sprKey: 'vending', desc: '休憩で気力回復UP', bonus: { energy: 7 } },
+    { id: 'die_yard', name: '金型置き場', cost: 220, phase: 'any', cap: 0, sprKey: 'die_yard', desc: '段取り効率・型寿命UP', bonus: { fin: 3, adj: 3 } },
+    { id: 'weld', name: '肉盛り溶接ブース', cost: 380, phase: 'finishing', cap: 0.9, sprKey: 'weld', desc: '仕上容量+0.9 / 不具合低減＆寿命UP', bonus: { fin: 5, adj: 5 } },
+    { id: 'gantry_mc', name: '門型5面加工機(2×2)', cost: 2400, w: 2, h: 2, phase: 'machining', cap: 2.4, sprKey: 'gantry_mc', desc: '加工容量+2.4 / 大物加工・生産性激増', bonus: { mac: 18, des: 7 } },
+    { id: 'tandem_press', name: '大型タンデムプレス(2×2)', cost: 4200, w: 2, h: 2, phase: 'tryout', cap: 2.6, sprKey: 'tandem_press', desc: 'トライ容量+2.6 / 量産力激増', bonus: { adj: 20, fin: 10 } }
+  ];
+
+  const FACILITY_SYNERGIES = [
+    { a: 'cad', b: 'cae_soft', name: 'CAE解析連携' },
+    { a: 'mc', b: 'shelf', name: '精密加工ライン' },
+    { a: 'mc', b: 'wire', name: '超精密マシニング' },
+    { a: 'mc5', b: 'wire', name: '5軸超精密ライン' },
+    { a: 'mc5', b: 'shelf', name: '高速測定連携' },
+    { a: 'press', b: 'polish', name: '高速トライライン' },
+    { a: 'servo', b: 'polish', name: 'サーボ仕上げ連携' },
+    { a: 'cad', b: 'plant', name: '癒やしの設計室' },
+    { a: 'plant', b: 'vending', name: '快適リフレッシュ' },
+    { a: 'die_yard', b: 'press', name: '金型段取り連携' },
+    { a: 'die_yard', b: 'weld', name: '補修・保全エリア' },
+    { a: 'weld', b: 'polish', name: '肉盛り仕上げライン' },
+    { a: 'gantry_mc', b: 'die_yard', name: '大物加工ライン' },
+    { a: 'tandem_press', b: 'die_yard', name: '量産出荷ライン' }
+  ];
+
+  const SPECIALTY_AREAS = [
+    { id: 'analysis', name: 'デジタル解析室', req: ['cad', 'cae_soft', 'shelf'], desc: '不具合大幅低減＆精度+12%', bonus: { mult: 1.12 } },
+    { id: 'precision', name: '超精密加工工房', req: ['mc', 'wire', 'shelf'], desc: '生産性・型寿命+15%', bonus: { mult: 1.15 } },
+    { id: 'tryout_bay', name: '高速トライ棟', req: ['press', 'polish', 'shelf'], desc: 'トライ解消・成形性+15%', bonus: { mult: 1.15 } },
+    { id: 'refresh', name: '快適休憩コーナー', req: ['cad', 'plant', 'vending'], desc: '全社員の気力回復UP', bonus: { mult: 1.08 } },
+    { id: 'smart_hub', name: '次世代マザー棟', req: ['mc5', 'servo', 'smart_line'], desc: '究極エリア！全性能+25%', bonus: { mult: 1.25 } },
+    { id: 'yard_bay', name: '物流・保全ヤード', req: ['die_yard', 'weld', 'press'], desc: '段取り＆保全UP！全性能+16%', bonus: { mult: 1.16 } }
+  ];
+
+  const TRENDS = [
+    { id: 'ev_boom', name: 'EV急拡大!', desc: 'バッテリーケース/フロアパン売価1.4倍', parts: ['battery', 'floor'], payMult: 1.4, costMult: 1.0 },
+    { id: 'safety_reg', name: '衝突安全規制!', desc: 'Bピラー/バンパー売価1.35倍', parts: ['bpillar', 'bumper', 'sill'], payMult: 1.35, costMult: 1.0 },
+    { id: 'steel_up', name: '鋼材価格高騰!', desc: '全案件の材料費+15%', parts: [], payMult: 1.0, costMult: 1.15 },
+    { id: 'kei_hit', name: '軽自動車ブーム!', desc: 'ブラケット/ドア売価1.3倍', parts: ['bracket', 'door', 'hood'], payMult: 1.3, costMult: 1.0 }
+  ];
+
+  const OEMS = [
+    { id: 'g1', tier: 1, name: 'G1: 町工場・軟鋼(SPCC)', materialLabel: '軟鋼(SPCC)', year: 1, fee: 0, basePay: 380, bugRate: 0.14, mult: 1.0, deadlineWeeks: 11, desc: '入門向け。不具合が少なく納期も比較的穏やか' },
+    { id: 'g2', tier: 2, name: 'G2: 大衆車・冷間ハイテン', materialLabel: '冷間ハイテン材', year: 2, fee: 350, basePay: 820, bugRate: 0.22, mult: 1.25, deadlineWeeks: 13, desc: '量産で順送・タンデムが活躍。部門賞の対象' },
+    { id: 'g3', tier: 3, name: 'G3: 高級車・アルミパネル', materialLabel: 'アルミ合金パネル', year: 4, fee: 1200, basePay: 1700, bugRate: 0.30, mult: 1.55, deadlineWeeks: 15, desc: '表面品質と割れ対策がシビア。大賞GPの対象' },
+    { id: 'g4', tier: 4, name: 'G4: 安全骨格・超ハイテン', materialLabel: '超ハイテン(980MPa+)', year: 6, fee: 2800, basePay: 3300, bugRate: 0.38, mult: 1.9, deadlineWeeks: 16, desc: 'スプリングバック多発。CAE必須' },
+    { id: 'g5', tier: 5, name: 'G5: 次世代・ホットスタンプ', materialLabel: 'ホットスタンプ材(SKD61型)', year: 9, fee: 5500, basePay: 5900, bugRate: 0.44, mult: 2.35, deadlineWeeks: 18, desc: '冷却水路と型寿命が鍵' },
+    { id: 'g6', tier: 6, name: 'G6: EV次世代・ギガキャスト', materialLabel: 'ギガキャスト用大型アルミ材', year: 12, fee: 11000, basePay: 10800, bugRate: 0.50, mult: 2.9, deadlineWeeks: 20, desc: '最高単価の一体成形' }
+  ];
+
+  const TOOL_BREAK_BY_OEM = {
+    g1: { headline: '標準鋼ポケット加工でエンドミル欠け！', msg: 'S50C/標準鋼ブロックのポケット荒加工中、切り粉噛みでエンドミルが欠けました！', mult: 0.85 },
+    g2: { headline: 'ハイテン型荒加工でチップ欠損！', msg: 'ハイテン成形用SKD11ダイスの荒加工中、負荷急増でチップが欠損しました！', mult: 1.0 },
+    g3: { headline: 'アルミR面切削でむしれ発生！', msg: 'アルミ外板型のR面高速切削中、構成刃先で仕上げ面がむしれました！', mult: 1.05 },
+    g4: { headline: '超ハイテン高硬度重切削で工具折損！', msg: '超ハイテン用高硬度材(HAP/SKD11)の重切削中、超硬エンドミルが根元から折損！', mult: 1.2 },
+    g5: { headline: '冷却水路ガンドリル折れ込み！', msg: '熱間ダイス鋼(SKD61)の深穴冷却水路加工中、ガンドリルが折れ込みました！', mult: 1.25 },
+    g6: { headline: 'ギガキャスト入れ子深彫りで折損！', msg: '大型ダイカスト入れ子の深彫り加工中、ロングネック工具がビビり折損！', mult: 1.35 }
+  };
+
+  const METHODS = [
+    { id: 'single', name: '単発・試作型', cost: 110, unlock: true },
+    { id: 'prog', name: '順送型(プログレ)', cost: 210, unlock: true },
+    { id: 'tandem', name: 'タンデム型', cost: 380, unlock: false },
+    { id: 'transfer', name: 'トランスファー型', cost: 520, unlock: false },
+    { id: 'hot', name: 'ホットスタンプ型', cost: 850, unlock: false },
+    { id: 'giga', name: '大型ダイカスト型', cost: 1350, unlock: false }
+  ];
+
+  const PARTS = [
+    { id: 'bracket', name: 'ブラケット', unlock: true, pref: ['speed', 'cost'], hint: '量産ショット速度と低コスト化が鍵' },
+    { id: 'heatshield', name: '遮熱板', unlock: true, pref: ['yield', 'cost'], hint: '薄板の材料歩留まりと原価低減が重要' },
+    { id: 'door', name: 'ドアアウター', unlock: true, pref: ['tol', 'light'], hint: '外観の面公差精度と薄肉軽量化が命' },
+    { id: 'hood', name: 'ボンネット', unlock: true, pref: ['tol', 'light'], hint: 'チリ隙間の公差精度と軽量化を両立' },
+    { id: 'fender', name: 'フェンダー', unlock: false, pref: ['tol', 'setup'], hint: 'R面の公差精度と段取り替え性が効く' },
+    { id: 'seat', name: 'シートフレーム', unlock: false, pref: ['speed', 'dura'], hint: '高サイクル量産と型寿命の両立が鍵' },
+    { id: 'floor', name: 'フロアパン', unlock: false, pref: ['yield', 'dura'], hint: '大判ブランク歩留まりと耐久性が重要' },
+    { id: 'bpillar', name: 'Bピラー', unlock: false, pref: ['safety', 'light'], hint: '衝突安全性と軽量化の両立が最優先' },
+    { id: 'cross', name: 'クロスメンバー', unlock: false, pref: ['safety', 'dura'], hint: '骨格の衝突安全性と高硬度耐久が鍵' },
+    { id: 'sill', name: 'サイドシル', unlock: false, pref: ['safety', 'tol'], hint: '側面衝突強度と組付公差精度が重要' },
+    { id: 'bumper', name: 'バンパービーム', unlock: false, pref: ['safety', 'speed'], hint: '耐衝撃性と量産ショット速度が必須' },
+    { id: 'battery', name: 'EVバッテリーケース', unlock: false, pref: ['light', 'safety'], hint: '電費向けの軽量化と電池保護の安全性' }
+  ];
+
+  const COMBO_TABLE = {
+    'single:bracket': 'A', 'single:heatshield': 'A', 'single:fender': 'A', 'single:battery': 'E',
+    'prog:bracket': 'S', 'prog:heatshield': 'S', 'prog:seat': 'S', 'prog:door': 'E', 'prog:floor': 'E', 'prog:battery': 'E',
+    'tandem:door': 'S', 'tandem:hood': 'S', 'tandem:fender': 'S', 'tandem:floor': 'A', 'tandem:bracket': 'E', 'tandem:heatshield': 'E',
+    'transfer:bpillar': 'S', 'transfer:cross': 'S', 'transfer:floor': 'S', 'transfer:sill': 'A', 'transfer:heatshield': 'E',
+    'hot:bpillar': 'S', 'hot:bumper': 'S', 'hot:sill': 'S', 'hot:cross': 'A', 'hot:heatshield': 'E', 'hot:door': 'E',
+    'giga:battery': 'S', 'giga:floor': 'S', 'giga:cross': 'A', 'giga:bracket': 'E', 'giga:fender': 'E'
+  };
+
+  const POLICIES = [
+    { id: 'normal', name: '通常製作', costMult: 1.0, spd: 1.0, qual: 1.0, rp: 1.0, deadlineDelta: 0, payMult: 1.0, desc: '標準バランス（契約納期・基準単価）' },
+    { id: 'rush', name: '短納期優先', costMult: 1.15, spd: 1.35, qual: 0.88, rp: 0.9, deadlineDelta: -3, payMult: 1.12, desc: '納期-3週 / 単価+12% / 速度UP・品質やや↓' },
+    { id: 'quality', name: '品質重視', costMult: 1.25, spd: 0.86, qual: 1.22, rp: 1.0, deadlineDelta: 2, payMult: 1.05, desc: '納期+2週 / 単価+5% / 品質大幅UP' },
+    { id: 'research', name: '研究重視', costMult: 1.25, spd: 0.94, qual: 0.95, rp: 1.6, deadlineDelta: 1, payMult: 1.0, desc: '材料費+25% / 研究P大幅UP' },
+    { id: 'budget', name: '予算増額', costMult: 1.65, spd: 1.18, qual: 1.25, rp: 1.25, deadlineDelta: 0, payMult: 1.0, desc: '材料費1.65倍 / 全性能・速度UP' }
+  ];
+
+  const TREATMENTS = [
+    { id: 'none', name: '処理なし', cost: 0, duraMult: 1.0, formMult: 1.0, bugMult: 1.0, desc: '標準鋼材のまま（追加費用なし）' },
+    { id: 'quench', name: '真空焼入れ・焼戻し', cost: 90, duraMult: 1.18, formMult: 1.0, bugMult: 0.92, desc: '型寿命+18% / 摩耗低減' },
+    { id: 'nitride', name: 'ガス軟窒化処理', cost: 150, duraMult: 1.28, formMult: 1.05, bugMult: 0.85, desc: '型寿命+28% / かじり低減' },
+    { id: 'chrome', name: '硬質クロムメッキ', cost: 180, duraMult: 1.12, formMult: 1.24, bugMult: 0.88, desc: '成形性+24% / 離型性・面品質UP' },
+    { id: 'pvd', name: 'PVD/TDコーティング', cost: 280, duraMult: 1.45, formMult: 1.18, bugMult: 0.72, desc: '最強被膜！型寿命+45%・不具合-28%' }
+  ];
+
+  const STD_PARTS = [
+    { id: 'guide_post', name: '精密ガイドポストセット', brand: 'ミスミィ標準', cost: 80, prec: 8, prod: 0, dura: 6, form: 0, desc: '型合わせ精度と寿命を底上げ' },
+    { id: 'gas_spring', name: '高圧ガススプリング', brand: 'ミスミィ標準', cost: 150, prec: 0, prod: 4, dura: 4, form: 12, desc: '成形安定＆しわ抑え力UP' },
+    { id: 'carbide_punch', name: '超硬パンチ・ダイブッシュ', brand: 'ミスミィ特選', cost: 220, prec: 6, prod: 12, dura: 12, form: 0, desc: '量産ショットに耐える超硬部品' },
+    { id: 'cam_unit', name: '高精度エアカムユニット', brand: 'ミスミィ特選', cost: 320, prec: 12, prod: 10, dura: 6, form: 12, desc: '複雑形状を一発成形！全性能UP' }
+  ];
+
+  const OUTSOURCE_OPTS = [
+    { id: 'local_rough', name: '近所の加工屋に粗加工外注', cost: 120, prog: 18, prec: 2, prod: 6, bugChance: 0.35, desc: '工期+18%短縮。稀に寸法ズレ(+1不具合)' },
+    { id: 'pro_5ax', name: '大手専門工場に5軸外注', cost: 320, prog: 32, prec: 14, prod: 12, bugChance: 0.0, desc: '工期+32%短縮＆高精度で納品！' }
+  ];
+
+  const DIRECTIONS = [
+    { id: 'tol', name: '公差精度' }, { id: 'yield', name: '歩留まり' }, { id: 'speed', name: '高速ショット' }, { id: 'dura', name: '型寿命' },
+    { id: 'light', name: '薄肉軽量' }, { id: 'cost', name: 'コスト低減' }, { id: 'setup', name: '段取り性' }, { id: 'safety', name: '衝突安全性' }
+  ];
+
+  const JOBS = [
+    { id: 'cad', name: 'CAD設計士', req: null },
+    { id: 'mc', name: 'MCオペレーター', req: null },
+    { id: 'polish', name: '仕上げ職人', req: null },
+    { id: 'tryout', name: 'トライ調整員', req: null },
+    { id: 'cae', name: 'CAE解析技師', req: { cad: 4, tryout: 2 } },
+    { id: 'dir', name: '生産技術ディレクター', req: { mc: 4, cad: 2 } },
+    { id: 'chief', name: '工場長', req: { polish: 4, mc: 2 } },
+    { id: 'micron', name: 'ミクロン職人', req: { cae: 3, dir: 3, chief: 3 } }
+  ];
+
+  const PHASE_JOB_MAP = {
+    design: ['cad', 'cae', 'dir', 'micron'],
+    machining: ['mc', 'dir', 'chief', 'micron'],
+    finishing: ['polish', 'chief', 'micron'],
+    tryout: ['tryout', 'cae', 'chief', 'micron']
+  };
+
+  const STAFF_TRAITS = [
+    { id: 'cad_ace', name: '図面の鬼', desc: '設計工程の精度+18%', phase: 'design', gainMult: 1.18 },
+    { id: 'heavy_cut', name: '重切削マニア', desc: '加工工程の能率+18%', phase: 'machining', gainMult: 1.18 },
+    { id: 'mirror', name: '鏡面の魔術師', desc: '仕上工程の品質+20%', phase: 'finishing', gainMult: 1.20 },
+    { id: 'stethoscope', name: 'トライの聴診器', desc: '不具合発生率-25%', bugMult: 0.75 },
+    { id: 'firefighter', name: '特急火消し役', desc: '特急・遅延案件の進捗+22%', rushSpdMult: 1.22 },
+    { id: 'eco_worker', name: '省エネ職人', desc: '気力消費-35%', energyCostMult: 0.65 },
+    { id: 'setup_pro', name: '段取り名人', desc: '設備渋滞ペナルティ軽減', contentionBonus: 0.15 }
+  ];
+
+  const TRAININGS = [
+    { id: 'book', name: '専門書で学ぶ', cost: 40, rp: 4, stat: 'des', gain: 6, unlockPart: 'fender' },
+    { id: 'cut', name: '高速切削研修', cost: 60, rp: 5, stat: 'mac', gain: 6, unlockPart: 'seat' },
+    { id: 'hand', name: '手磨き合宿', cost: 60, rp: 5, stat: 'fin', gain: 6, unlockPart: 'floor' },
+    { id: 'cae_sem', name: 'CAE解析セミナー', cost: 110, rp: 8, stat: 'adj', gain: 8, unlockPart: 'bpillar' },
+    { id: 'tour', name: '大手工場視察', cost: 180, rp: 12, stat: 'all', gain: 5, unlockPart: 'cross' },
+    { id: 'abroad', name: '欧州金型留学', cost: 350, rp: 18, stat: 'all', gain: 10, unlockPart: 'battery' }
+  ];
+
+  const FACTORIES = [
+    { level: 0, name: '小さな町工場', grid: 4, maxStaff: 3, maxProjects: 2, upkeep: 28, creditLimit: -250, moveCost: 0, req: '' },
+    { level: 1, name: '町工場(増築)', grid: 6, maxStaff: 4, maxProjects: 3, upkeep: 50, creditLimit: -450, moveCost: 900, req: '優秀認定1回以上' },
+    { level: 2, name: '中堅金型工場', grid: 8, maxStaff: 6, maxProjects: 3, upkeep: 110, creditLimit: -800, moveCost: 2600, req: '優秀認定3回以上 または 大賞1回' },
+    { level: 3, name: 'マザー工場', grid: 10, maxStaff: 8, maxProjects: 4, upkeep: 240, creditLimit: -1500, moveCost: 8500, req: '大賞受賞2回 または 認定6回' }
+  ];
+
+  const INITIAL_STAFF_DEFS = [
+    { id: 1, name: '田中 一郎', job: 'cad', jobLv: { cad: 1 }, trait: 'cad_ace', des: 20, mac: 15, fin: 14, adj: 15, sal: 16, energy: 100, color: '#2f74d0', hat: '#ffffff', glass: '#1e3a8a', c: 0.6, r: 1.6, tc: 0.6, tr: 1.6 },
+    { id: 2, name: '小林 健二', job: 'mc', jobLv: { mc: 1 }, trait: 'heavy_cut', des: 13, mac: 22, fin: 17, adj: 14, sal: 16, energy: 100, color: '#e67c19', hat: '#fde047', glass: '#1e293b', c: 1.5, r: 1.2, tc: 1.5, tr: 1.2 }
+  ];
+
+  const HIRE_POOL = [
+    { name: '吉田 花子', job: 'polish', trait: 'eco_worker', des: 14, mac: 14, fin: 23, adj: 18, sal: 18, hireCost: 110, color: '#259e5a', hat: '#e0f2fe', glass: '#1e293b', bio: '細かいバリ取りが得意な若手' },
+    { name: '佐藤 健太', job: 'cad', trait: 'setup_pro', des: 24, mac: 14, fin: 12, adj: 16, sal: 22, hireCost: 140, color: '#2f74d0', hat: '#f8fafc', glass: '#2563eb', bio: '真面目なCADモデラー' },
+    { name: '藤田 リキ', job: 'mc', trait: 'firefighter', des: 12, mac: 25, fin: 16, adj: 14, sal: 22, hireCost: 150, color: '#ea580c', hat: '#1e293b', glass: '#facc15', bio: '元バイク屋で手先が器用' },
+    { name: '鈴木 美咲', job: 'mc', trait: 'heavy_cut', des: 15, mac: 26, fin: 15, adj: 12, sal: 24, hireCost: 160, color: '#d94c8a', hat: '#fde047', glass: '#1e293b', bio: '工具選定にセンスあり' },
+    { name: '森下 あかり', job: 'cad', trait: 'cad_ace', des: 27, mac: 15, fin: 14, adj: 18, sal: 25, hireCost: 175, color: '#0ea5e9', hat: '#ffffff', glass: '#1e3a8a', bio: '3D設計が爆速の新鋭' },
+    { name: '高橋 鉄男', job: 'polish', trait: 'mirror', des: 12, mac: 18, fin: 28, adj: 16, sal: 26, hireCost: 180, color: '#e68a19', hat: '#ffffff', glass: '#1e293b', bio: '砥石にこだわる職人肌' },
+    { name: '渡辺 匠', job: 'tryout', trait: 'stethoscope', des: 18, mac: 16, fin: 18, adj: 28, sal: 28, hireCost: 220, color: '#259e5a', hat: '#e0f2fe', glass: '#334155', bio: '音を聞いて当たりを読む' },
+    { name: '木村 翔太', job: 'cad', trait: 'cad_ace', des: 32, mac: 20, fin: 14, adj: 26, sal: 34, hireCost: 340, color: '#4f46e5', hat: '#cbd5e1', glass: '#38bdf8', bio: '高専出身のCAEオタク' },
+    { name: '松本 さくら', job: 'polish', trait: 'mirror', des: 18, mac: 22, fin: 36, adj: 24, sal: 38, hireCost: 420, color: '#ec4899', hat: '#fef08a', glass: '#831843', bio: '鏡面磨きの達人' },
+    { name: '伊藤 剛史', job: 'mc', trait: 'heavy_cut', des: 22, mac: 38, fin: 24, adj: 20, sal: 42, hireCost: 480, color: '#7c52d9', hat: '#ffffff', glass: '#0f172a', bio: '重切削を恐れない男' },
+    { name: '黒田 権蔵', job: 'tryout', trait: 'firefighter', des: 22, mac: 26, fin: 30, adj: 38, sal: 45, hireCost: 540, color: '#475569', hat: '#fde047', glass: '#0f172a', bio: '叩き上げのベテラン親方' },
+    { name: '山本 凛', job: 'cad', trait: 'setup_pro', des: 42, mac: 22, fin: 20, adj: 30, sal: 48, hireCost: 620, color: '#149bb5', hat: '#fef08a', glass: '#1e3a8a', bio: '誤差0.01mmを許さない女史' },
+    { name: '小林 鉄丸', job: 'mc', trait: 'heavy_cut', des: 26, mac: 48, fin: 30, adj: 28, sal: 56, hireCost: 780, color: '#1d4ed8', hat: '#93c5fd', glass: '#0f172a', bio: '同時5軸の鬼オペレーター' },
+    { name: '中村 源蔵', job: 'polish', trait: 'mirror', des: 25, mac: 34, fin: 48, adj: 36, sal: 62, hireCost: 950, color: '#d63b3b', hat: '#d6d3d1', glass: '#111827', bio: '昭和の伝説的仕上げ職人' },
+    { name: '井上 誠一', job: 'tryout', trait: 'stethoscope', des: 36, mac: 34, fin: 36, adj: 50, sal: 68, hireCost: 1200, color: '#0f766e', hat: '#f8fafc', glass: '#115e59', bio: '元大手OEM工場長' },
+    { name: 'ハンス・マイヤー', job: 'mc', trait: 'setup_pro', des: 48, mac: 62, fin: 48, adj: 52, sal: 80, hireCost: 2200, color: '#334155', hat: '#eab308', glass: '#38bdf8', bio: 'ドイツ招聘の金型マイスター', secretLv: 2 },
+    { name: '鋼鉄チンパンジー', job: 'polish', trait: 'eco_worker', des: 52, mac: 55, fin: 68, adj: 58, sal: 40, hireCost: 2800, color: '#78350f', hat: '#facc15', glass: '#ef4444', bio: 'なぜか図面が読める名物枠', secret: true },
+    { name: 'カイロ鉄工ロボ', job: 'tryout', trait: 'firefighter', des: 68, mac: 72, fin: 65, adj: 75, sal: 95, hireCost: 3500, color: '#e6b800', hat: '#ffd43b', glass: '#ef4444', bio: '究極の自律試打ちロボット', secret: true }
+  ];
+
+  const SPOT_JOBS = [
+    { id: 'repair', name: '既存金型の緊急補修', weeks: 3, pay: 140, rp: 6, desc: 'すぐ終わる日銭稼ぎ（1枠使用）' },
+    { id: 'jig', name: '検査治具の単品製作', weeks: 5, pay: 280, rp: 10, desc: '安定した報酬と設計ノウハウ' },
+    { id: 'spare', name: 'パンチ・ダイ予備品加工', weeks: 4, pay: 220, rp: 8, desc: 'MC加工の腕慣らしに' },
+    { id: 'kaizen', name: '他社型スプリングバック対策', weeks: 7, pay: 520, rp: 18, desc: '高報酬＆研究データ大量獲得！' }
+  ];
+
+  const AWARD_BENCHMARKS = [
+    { id: 'local', label: '地域ものづくり奨励賞', rival: '他社（地元鉄工所）', reqText: '無遅延・不具合0・30点以上', prize: 120, rp: 6, trust: 4 },
+    { id: 'prec', label: '最優秀精度賞', rival: '他社（ライバル精機）', reqText: 'G2以上・精95以上・32点以上', prize: 250, rp: 0, trust: 5 },
+    { id: 'dura', label: 'ベスト耐久・型寿命賞', rival: '他社（大京プレス）', reqText: 'G2以上・寿100以上・32点以上', prize: 280, rp: 0, trust: 5 },
+    { id: 'recall', label: '話題のリコール大賞', rival: '該当なし（安心！）', reqText: '不具合6件以上 または 4週以上遅延', prize: 0, rp: 12, trust: -4, bad: true },
+    { id: 'gp', label: '日本金型大賞GP', rival: '他社（帝国ダイス）', reqText: 'G3以上・無遅延・不具合0・36点以上', prize: 800, rp: 0, trust: 12, gp: true }
+  ];
+
+  const MISSIONS = [
+    { id: 'm1', title: '初納品を黒字・納期内で完遂', reward: '資金+80万', check: (G) => G.history.some(h => h.profit >= 0 && !h.delayed), pay: 80 },
+    { id: 'm2', title: '2案件を同時並行で動かす', reward: '研究+8P', check: (G) => (G.projects || []).length >= 2 || G.stats?.maxConcurrent >= 2, rp: 8 },
+    { id: 'm3', title: '自社トライプレス機を導入', reward: '信頼+5', check: (G) => G.placed.some(p => ['press', 'servo', 'tandem_press'].includes(p.type)), trust: 5 },
+    { id: 'm4', title: '優秀サプライヤー認定(32点+)を獲得', reward: '資金+150万', check: (G) => G.hallOfFameCount >= 1, pay: 150 },
+    { id: 'm5', title: '工場を6×6へ増築', reward: '研究+12P', check: (G) => G.factoryLv >= 1, rp: 12 },
+    { id: 'm6', title: '特急割り込み案件を完遂', reward: '信頼+8', check: (G) => G.history.some(h => h.isRush), trust: 8 },
+    { id: 'm7', title: '専門エリアを3種類発見', reward: '資金+300万', check: (G) => Object.keys(G.discoveredSpecs || {}).length >= 3, pay: 300 },
+    { id: 'm8', title: 'G3(アルミパネル)の認定を取得', reward: '研究+20P', check: (G) => !!G.unlockedOems.g3, rp: 20 },
+    { id: 'm9', title: '年末アワードで部門賞以上を受賞', reward: '信頼+12', check: (G) => (G.awards || []).length >= 1, trust: 12 },
+    { id: 'm10', title: '日本金型大賞GPを受賞', reward: '資金+500万', check: (G) => (G.awards || []).some(a => String(a).includes('GP')), pay: 500 }
+  ];
+
+  const RUSH_TEMPLATES = [
+    {
+      id: 'oem_line_gap',
+      speaker: 'client',
+      speakerName: '親会社生技・鬼塚',
+      headline: '【特急割込】試作ラインの穴埋め！',
+      desc: '「他社が飛んだ！この型を<b>短納期</b>で捩じ込んでくれ。単価は弾むぞ！」',
+      deadlineDelta: -3,
+      payMult: 1.55,
+      methodId: 'single',
+      partPool: ['bracket', 'heatshield', 'fender', 'door']
+    },
+    {
+      id: 'sales_urgent',
+      speaker: 'sales',
+      speakerName: '営業部長・鮫島',
+      headline: '【特急割込】大口顧客の緊急増産型！',
+      desc: '「社長スミマセン！断れない大口から特急で頼まれちゃいまして…<b>単価1.5倍</b>で取ってきました！」',
+      deadlineDelta: -2,
+      payMult: 1.48,
+      methodId: 'prog',
+      partPool: ['bracket', 'heatshield', 'seat']
+    }
+  ];
+
+  const BUG_NAMES = ['スプリングバック', '割れ', 'シワ', 'バリ発生', 'かじり', '面ひずみ'];
+  const BUBBLES = ['いいかんじ', '見込みOK!', '削るぜ!', 'ひらめいた!', 'バッチリ!', '精度よし!'];
+
+  KG.data = {
+    FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, TRENDS,
+    OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, COMBO_TABLE, POLICIES,
+    TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
+    STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
+    SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = KG.data;
+  }
+})();
