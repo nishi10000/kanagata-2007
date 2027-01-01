@@ -823,7 +823,7 @@
             <div class="item-info"><div class="item-name">${s.name} ${cert.badge ? `<span class="tag tag-cert">${cert.badge}</span>` : ''}<span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>
             <div class="item-sub">設:${s.des} 加:${s.mac} 仕:${s.fin} 調:${s.adj} ｜ 気力:${s.energy}% ｜ 月給:${s.sal || 20}万<br>${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div></div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:10.5px;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;border:2px solid #5e84b5;padding:2px;">${opts}</select></div>
+          <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;font-weight:700;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;font-size:11.5px;border:2px solid #5e84b5;padding:3px;">${opts}</select></div>
         </div>`;
       }).join('') + `</div>`;
     } else if (staffTab === 'train') {
@@ -940,7 +940,7 @@
       content = (G.money < 0 ? '<div class="quote-box bad">⚠ 赤字のため新規設備購入はロックされています。</div>' : '') +
         `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
            <span class="item-sub" style="margin:0;">⚙ 容量 <b>${capLine}</b></span>
-           ${maintTargets.length ? `<button class="btn teal" id="btn-maint-all" style="min-height:26px;padding:2px 6px;font-size:10px;">🔧一括点検(${totalMaint}万)</button>` : ''}
+           ${maintTargets.length ? `<button class="btn teal" id="btn-maint-all" style="min-height:28px;padding:3px 7px;font-size:11px;">🔧一括点検(${totalMaint}万)</button>` : ''}
          </div>
          <div class="sec-title">専門エリア (${layout.activeSpecs.length}/${data.SPECIALTY_AREAS.length}) / 相性(${layout.activeSynergies.length})</div>
          <div style="margin-bottom:6px;">${specText}</div><div class="card-list">` +
@@ -971,7 +971,7 @@
           return `<div class="item-card selected"><div class="item-info"><div class="item-name"><span class="tag tag-stamp">量産中</span> ${escHtml(r.title)}</div>
             <div class="item-sub">毎週 <b>+${r.perWeek}万</b> ｜ 残<b>${r.weeksLeft}週</b>/${r.totalWeeks}週 ｜ 使用プレス容量:${r.capUsed.toFixed(1)}</div>
             <div class="meter-wrap"><div class="meter-fill" style="width:${pct}%;"></div></div></div>
-            <button class="btn red" data-cancel-stamp="${r.id}" style="min-height:28px;padding:2px 6px;font-size:10px;">解除</button></div>`;
+            <button class="btn red" data-cancel-stamp="${r.id}" style="min-height:28px;padding:3px 7px;font-size:11px;">解除</button></div>`;
         }).join('') + `</div>` : '<div class="item-sub" style="padding:8px 0;">現在稼働中の量産受託ラインはありません。まずは自社プレスを導入して良品金型を納品しよう！</div>');
     } else if (equipTab === 'floor') {
       const layout = sim.computeLayoutBonuses(G);
@@ -1070,7 +1070,7 @@
 
     const addonsEquipped = (item.addons || []).map(aid => {
       const ad = sim.getAddon(aid);
-      return ad ? `<div class="addon-slot"><span>⚙ <b>${ad.name}</b> <small>(${ad.desc})</small></span><button class="btn gray" data-rm-addon="${aid}" style="min-height:24px;padding:1px 5px;font-size:9.5px;">外す</button></div>` : '';
+      return ad ? `<div class="addon-slot"><span>⚙ <b>${ad.name}</b> <small>(${ad.desc})</small></span><button class="btn gray" data-rm-addon="${aid}" style="min-height:26px;padding:2px 6px;font-size:11px;">外す</button></div>` : '';
     }).join('');
     const availAddons = sim.getAvailableAddonsForFacility(G, item);
     const addonsAvailHtml = availAddons.length ? `<div class="card-list">` + availAddons.map(ad => {
@@ -1078,7 +1078,7 @@
       const full = (item.addons || []).length >= 2;
       const rdName = rdLocked ? (sim.getRdTech(ad.reqRd)?.name || ad.reqRd) : '';
       return `<div class="item-card ${rdLocked ? 'locked' : ''}"><div class="item-info"><div class="item-name">${ad.name}</div><div class="item-sub">${rdLocked ? `🔒 要R&D「${rdName}」<br>` : ''}${ad.desc}</div></div>
-        <button class="btn teal" data-add-addon="${ad.id}" ${rdLocked || full || G.money < ad.cost ? 'disabled' : ''} style="min-height:28px;padding:2px 7px;font-size:10.5px;">${ad.cost}万</button></div>`;
+        <button class="btn teal" data-add-addon="${ad.id}" ${rdLocked || full || G.money < ad.cost ? 'disabled' : ''} style="min-height:30px;padding:3px 8px;font-size:11.5px;">${ad.cost}万</button></div>`;
     }).join('') + `</div>` : '<div class="item-sub">装着できる追加アタッチメントはありません。</div>';
 
     openModal(`${f.name} (Lv.${lv})`,
@@ -1213,7 +1213,7 @@
     document.getElementById('btn-save-export')?.addEventListener('click', () => {
       SFX.tap(); saveGame();
       const bytes = new TextEncoder().encode(JSON.stringify(G)); let bin = ''; bytes.forEach(b => bin += String.fromCharCode(b)); const b64 = btoa(bin);
-      openModal('セーブ書き出し', `<textarea class="intro-input" id="exp-text" rows="5" readonly style="font-size:10px;word-break:break-all;">${b64}</textarea>`, `<button class="btn green full" id="btn-exp-copy">コピー</button><button class="btn gray full" id="btn-exp-close">戻る</button>`);
+      openModal('セーブ書き出し', `<textarea class="intro-input" id="exp-text" rows="5" readonly style="font-size:11.5px;word-break:break-all;">${b64}</textarea>`, `<button class="btn green full" id="btn-exp-copy">コピー</button><button class="btn gray full" id="btn-exp-close">戻る</button>`);
       document.getElementById('btn-exp-copy')?.addEventListener('click', () => {
         document.getElementById('exp-text')?.select();
         if (navigator.clipboard) navigator.clipboard.writeText(b64).catch(() => {});
@@ -1223,7 +1223,7 @@
     });
     document.getElementById('btn-save-import')?.addEventListener('click', () => {
       SFX.tap();
-      openModal('セーブ読込（復元）', `<textarea class="intro-input" id="imp-text" rows="5" placeholder="ここに貼り付け" style="font-size:10px;word-break:break-all;"></textarea>`, `<button class="btn green full" id="btn-imp-ok">復元する</button><button class="btn gray full" id="btn-imp-cancel">戻る</button>`);
+      openModal('セーブ読込（復元）', `<textarea class="intro-input" id="imp-text" rows="5" placeholder="ここに貼り付け" style="font-size:11.5px;word-break:break-all;"></textarea>`, `<button class="btn green full" id="btn-imp-ok">復元する</button><button class="btn gray full" id="btn-imp-cancel">戻る</button>`);
       document.getElementById('btn-imp-ok')?.addEventListener('click', () => {
         try {
           const raw = (document.getElementById('imp-text')?.value || '').replace(/\s+/g, '');
@@ -1263,15 +1263,15 @@
 
   /* ==================== AUDIT, AWARD & 15Y SUMMARY ==================== */
   function openAuditModal(done) {
-    const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions, rankUpMsg, stampingOffer } = done;
-    const names = ['設計監査', '量産監査', '品質保証', '購買評価'];
+    const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions, rankUpMsg, stampingOffer, hofCapNote } = done;
+    const names = ['設計監査(精)', '量産監査(生)', '耐久品証(寿)', '成形購買(成)'];
     const audCols = ['#1e3a8a', '#374151', '#0f766e', '#7c2d12'];
-    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="32" height="32" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
+    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="32" height="32" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub" style="font-weight:700;">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
     const footHtml = stampingOffer
       ? `<button class="btn teal full" id="btn-audit-stamp" disabled>🏭 自社プレスで量産受託も開始！（+${stampingOffer.perWeek}万×${stampingOffer.weeks}週 / 容量-${stampingOffer.capUsed}）</button><button class="btn orange full" id="btn-audit-ok" disabled>🚚 金型のみ納品して完了</button>`
       : `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`;
     openModal('OEM品質監査＆QCD精算',
-      `<div style="text-align:center;font-size:14px;">${rec.isRush ? '🔥' : ''}${rec.title}</div><div class="audit-grid">${grid}</div>
+      `<div style="text-align:center;font-size:14px;font-weight:700;">${rec.isRush ? '🔥' : ''}${rec.title}</div><div class="audit-grid">${grid}</div>
        <div class="big-total" id="aud-total">採点中…</div>
        <div class="quote-box" id="aud-pay" style="opacity:0.25;">
          <b>📊 最終QCD収支</b><br>
@@ -1279,6 +1279,7 @@
          原価合計:材料${rec.materialCost}万＋外注等${rec.extraCost}万＋手戻り${rec.reworkCost}万＋労務${rec.laborCostAcc}万<br>
          <b>最終粗利：${rec.profit >= 0 ? '+' : ''}${rec.profit.toLocaleString()}万</b>｜納期:${rec.delayed ? `<span style="color:#dc2626">遅延${rec.delayWeeks}週</span>` : (rec.earlyBonus ? '<span style="color:#16a34a">早期ボーナス+8%</span>' : '納期通り')}｜信頼:${trustDelta >= 0 ? '+' : ''}${trustDelta}<br>
          ${perWeek > 0 ? `量産保全収入：毎週+${perWeek}万（8週・良品特典）` : '※品質26点以上＆不具合1以下で量産保全収入が発生'}
+         ${hofCapNote ? `<br><span style="color:#b45309;font-weight:700;">${hofCapNote}</span>` : ''}
          ${rankUpMsg ? `<br>${rankUpMsg}` : ''}${firstDiscover ? '<br>📘 新コンボを図鑑登録！' : ''}${lvUpMsg ? `<br>⬆ ${lvUpMsg}` : ''}
        </div>`,
       footHtml, false, '32点以上で優秀サプライヤー認定！');
@@ -1325,7 +1326,7 @@
     const res = sim.evaluateYearAwards(G);
     const listHtml = res.rows.map((r, i) => `
       <div class="aw-row ${r.gp ? 'gp-slot' : ''}" id="aw-r-${i}">
-        <div><div style="font-size:9.5px;color:#47648f;">${r.label}（${r.reqText}）</div><div id="aw-w-${i}">集計中…</div></div>
+        <div><div style="font-size:11px;color:#334155;">${r.label}（${r.reqText}）</div><div id="aw-w-${i}" style="font-weight:700;">集計中…</div></div>
         <span class="aw-badge" id="aw-b-${i}">発表待ち</span>
       </div>`).join('');
     const isEnding = G.year === 15 && !G.cleared15;
@@ -1812,7 +1813,7 @@
          ${makeCharWin('sec', 'wave', '✨')}
          <div class="evt-msg">社長、今日から<b>小さな町工場(4×4)</b>のスタートです！<br>複数案件の<b>QCD（品質・原価・納期）</b>をやりくりして日本一の金型工場を目指しましょう。</div>
        </div>
-       <div style="font-size:11px;">会社名（あとでも変更できます）</div>
+       <div style="font-size:12px;font-weight:700;">会社名（あとでも変更できます）</div>
        <input class="intro-input" id="intro-company" maxlength="12" value="${escHtml(G.companyName || '浜風金型工業')}">
        <div class="intro-tips">
          ・同時に<b>2案件（拡張で最大4枠）</b>を抱え、人・機械の取り合いを裁けます<br>

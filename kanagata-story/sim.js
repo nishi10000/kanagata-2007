@@ -217,7 +217,7 @@
       rushCooldown: 5,
       stats: { maxConcurrent: 0, rushCleared: 0, totalProfit: 0 },
       draft: {
-        oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'none',
+        oemId: 'g1', methodId: 'single', partId: 'bracket', policyId: 'normal', treatmentId: 'none',
         dirs: { tol: 2, yield: 2, speed: 2, dura: 2, light: 0, cost: 2, setup: 0, safety: 0 }
       }
     };
@@ -887,19 +887,39 @@
   }
 
   /* ==================== QCD CALCULATION ==================== */
-  function estimateProjectScore(p) {
-    const oem = getOem(p.oemId), part = getPart(p.partId), cMeta = comboMeta(p.comboRank);
+  function computeAuditPillars(stats, oem, part, dirs, comboRank, bugs = 0) {
+    const scale = oem.mult * Math.max(0.96, part.qualReqMult || 1.0);
     let dirMatch = 0;
-    part.pref.forEach(k => { dirMatch += (p.dirs[k] || 0); });
-    const dirBonus = Math.min(1.35, 1 + dirMatch * 0.035);
-    const raw = (p.stats.prec + p.stats.prod + p.stats.dura + p.stats.form) * dirBonus;
-    const expected = 115 * oem.mult * (part.qualReqMult || 1.0);
-    let baseScore = Math.round((raw / expected) * 28);
-    if (p.comboRank === 'S') baseScore += 4;
-    if (p.comboRank === 'A') baseScore += 2;
-    if (p.comboRank === 'E') baseScore -= 3;
-    const estTotal = Math.max(4, Math.min(40, baseScore - Math.min(24, p.bugs * 2)));
-    return { estTotal, dirMatch, dirBonus };
+    part.pref.forEach(k => { dirMatch += (dirs?.[k] || 0); });
+    const dirBonus = Math.min(1.28, 1 + dirMatch * 0.025);
+    const cAdd = comboRank === 'S' ? 0.5 : (comboRank === 'A' ? 0.25 : (comboRank === 'E' ? -0.75 : 0));
+    const prec = stats?.prec || 0, prod = stats?.prod || 0, dura = stats?.dura || 0, form = stats?.form || 0;
+    const eff = [
+      prec * 0.72 + form * 0.28, // 設計監査(精)
+      prod * 0.72 + prec * 0.28, // 量産監査(生)
+      dura * 0.75 + prod * 0.25, // 耐久品証(寿)
+      form * 0.72 + dura * 0.28  // 成形購買(成)
+    ];
+    const targets = [52 * scale, 36 * scale, 33 * scale, 40 * scale];
+    const scores = eff.map((v, i) => {
+      let sc = 2.0 + ((v * dirBonus) / targets[i]) * 5.6 + cAdd;
+      if (sc > 7.6) sc = 7.6 + (sc - 7.6) * 0.55;
+      return Math.max(1, Math.min(10, Math.round(sc)));
+    });
+    let pen = Math.min(24, (bugs || 0) * 2);
+    let idx = 0;
+    while (pen > 0 && scores.some(s => s > 1)) {
+      const i = idx % 4;
+      if (scores[i] > 1) { scores[i]--; pen--; }
+      idx++;
+    }
+    const estTotal = Math.max(4, Math.min(40, scores.reduce((a, b) => a + b, 0)));
+    return { scores, estTotal, dirMatch, dirBonus };
+  }
+
+  function estimateProjectScore(p) {
+    const oem = getOem(p.oemId), part = getPart(p.partId);
+    return computeAuditPillars(p.stats, oem, part, p.dirs, p.comboRank, p.bugs);
   }
 
   function baseProgressSpeed(staffCount, layout, pol, eff, nightMult, equipFit, part) {
@@ -941,22 +961,17 @@
     const estRemLabor = Math.round(estRemWeeks * weeklyFixedShare);
 
     const avgPower = ((avgDes * 0.4 + avgMac * 0.4 + avgFin * 0.2) / 9.2) * cMeta.mult * layout.synMult * pol.qual * ((trt.duraMult + trt.formMult) * 0.5);
-    const expectedGainTotal = Math.max(60, avgPower * Math.max(1, staffPool.length) * 8.2);
-    const curSum = (p.stats?.prec || 0) + (p.stats?.prod || 0) + (p.stats?.dura || 0) + (p.stats?.form || 0);
+    const expectedGainTotal = Math.max(66, avgPower * Math.max(1, staffPool.length) * 9.5);
     const fracRem = remPct / 100;
-    const projSum = curSum + expectedGainTotal * fracRem;
-
-    let dirMatch = 0;
-    part.pref.forEach(k => { dirMatch += (p.dirs?.[k] || 0); });
-    const dirBonus = Math.min(1.35, 1 + dirMatch * 0.035);
-    const expected = 115 * oem.mult * (part.qualReqMult || 1.0);
-    let baseScore = Math.round(((projSum * dirBonus) / expected) * 28);
-    if (p.comboRank === 'S') baseScore += 4;
-    if (p.comboRank === 'A') baseScore += 2;
-    if (p.comboRank === 'E') baseScore -= 3;
-    const estScore = Math.max(4, Math.min(40, baseScore - Math.min(24, (p.bugs || 0) * 2)));
-
-    return { estScore, estRemWeeks, estTotalWeeks, estRemLabor, dirMatch, dirBonus };
+    const remGain = expectedGainTotal * fracRem;
+    const projStats = {
+      prec: (p.stats?.prec || 0) + remGain * 0.37,
+      prod: (p.stats?.prod || 0) + remGain * 0.22,
+      dura: (p.stats?.dura || 0) + remGain * 0.16 * trt.duraMult,
+      form: (p.stats?.form || 0) + remGain * 0.25 * trt.formMult
+    };
+    const pillars = computeAuditPillars(projStats, oem, part, p.dirs, p.comboRank, p.bugs || 0);
+    return { estScore: pillars.estTotal, estRemWeeks, estTotalWeeks, estRemLabor, dirMatch: pillars.dirMatch, dirBonus: pillars.dirBonus };
   }
 
   function computeProjectQCD(G, p) {
@@ -1444,15 +1459,8 @@
   /* ==================== FINISH PROJECT ==================== */
   function finishProject(G, p, rng = Math.random) {
     const oem = getOem(p.oemId), part = getPart(p.partId), cMeta = comboMeta(p.comboRank);
-    const { estTotal, dirMatch } = estimateProjectScore(p);
-
-    const scores = [0, 0, 0, 0];
-    let rem = estTotal;
-    for (let i = 0; i < 4; i++) {
-      const avg = Math.round(rem / (4 - i));
-      const sc = Math.max(1, Math.min(10, avg + (i < 3 ? Math.floor(rng() * 3) - 1 : 0)));
-      scores[i] = sc; rem -= sc;
-    }
+    const { scores: rawScores, dirMatch } = estimateProjectScore(p);
+    const scores = rawScores.slice();
     const total = scores.reduce((a, b) => a + b, 0);
     const isHof = total >= 32;
 
@@ -1496,12 +1504,34 @@
       G.dirPoints += 2;
       lvUpMsg = '方式LvUP! 方向性ポイント+2';
     }
+    const assignedSet = new Set(p.assignedStaffIds || []);
     G.staff.forEach(s => {
       const cur = s.jobLv[s.job] || 1;
-      if (cur < 5 && rng() < 0.65) { s.jobLv[s.job] = cur + 1; s.des += 2; s.mac += 2; s.fin += 2; s.adj += 2; }
+      const isActive = (s.id === p.leadId || assignedSet.has(s.id));
+      const lvChance = isActive ? 0.25 : 0.10;
+      if (cur < 5 && rng() < lvChance) {
+        s.jobLv[s.job] = cur + 1;
+        if (s.job === 'cad' || s.job === 'cae') { s.des += 2; s.adj += 1; }
+        else if (s.job === 'mc' || s.job === 'dir') { s.mac += 2; s.adj += 1; }
+        else if (s.job === 'polish') { s.fin += 2; s.adj += 1; }
+        else { s.adj += 2; s.fin += 1; }
+      }
       if (s.assignedProjId === p.id) s.assignedProjId = null;
     });
-    if (isHof) G.hallOfFameCount++;
+    let hofCounted = false;
+    let hofCapNote = '';
+    if (isHof) {
+      const isIntroPart = (oem.tier || 1) === 1 && (part.stars || 1) <= 1;
+      const isMidOrLower = (oem.tier || 1) <= 2 && (part.stars || 1) <= 2;
+      if (isIntroPart && G.hallOfFameCount >= 1) {
+        hofCapNote = '※入門(G1×★1)での認定実績は上限1回（次は★2部品またはG2以上へ挑戦！）';
+      } else if (isMidOrLower && G.hallOfFameCount >= 3) {
+        hofCapNote = '※さらなる認定実績には★3部品またはG3以上が必要です';
+      } else {
+        G.hallOfFameCount++;
+        hofCounted = true;
+      }
+    }
     if (p.isRush) G.stats.rushCleared = (G.stats.rushCleared || 0) + 1;
     G.stats.totalProfit = (G.stats.totalProfit || 0) + profit;
 
@@ -1537,7 +1567,7 @@
     return {
       record, scores, settlement, perWeek, firstDiscover, lvUpMsg,
       isTrend: trendMult > 1, trustDelta, unlocks, doneMissions,
-      repGain, rankUpMsg, stampingOffer
+      repGain, rankUpMsg, stampingOffer, hofCounted, hofCapNote
     };
   }
 
@@ -1965,7 +1995,7 @@
     getFacilityMaintCost, maintainFacility, maintainAllFacilities,
     researchTech, buildStampingOffer, startStampingContract, cancelStampingContract,
     getCertExamInfo, challengeCertExam,
-    estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
+    computeAuditPillars, estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource,
     resolveWeeklyAssignments, trainStaff, checkUnlocks, checkMissions,

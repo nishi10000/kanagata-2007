@@ -222,8 +222,8 @@
     }, { passive: false });
 
     function drawPixelSpeech(x, y, text) {
-      ctx.font = '12px "DotGothic16", "MS Gothic", monospace';
-      const w = Math.ceil(Math.max(46, ctx.measureText(text).width + 12)), h = 18;
+      ctx.font = 'bold 12px "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif';
+      const w = Math.ceil(Math.max(48, ctx.measureText(text).width + 14)), h = 20;
       const bx = Math.round(x - w / 2), by = Math.round(y - h - 6);
       ctx.fillStyle = 'rgba(16,40,82,0.4)'; ctx.fillRect(bx + 2, by + 2, w, h);
       ctx.fillStyle = '#1e355e'; ctx.fillRect(bx - 2, by - 2, w + 4, h + 4);
@@ -231,7 +231,7 @@
       ctx.fillStyle = '#1e355e'; ctx.fillRect(Math.round(x) - 3, by + h + 2, 6, 2);
       ctx.fillStyle = '#1e355e'; ctx.fillRect(Math.round(x) - 1, by + h + 4, 2, 2);
       ctx.fillStyle = '#ffffff'; ctx.fillRect(Math.round(x) - 1, by + h, 2, 3);
-      ctx.fillStyle = '#102852'; ctx.textAlign = 'center'; ctx.fillText(text, Math.round(x), by + 13);
+      ctx.fillStyle = '#102852'; ctx.textAlign = 'center'; ctx.fillText(text, Math.round(x), by + 14);
     }
 
     function fillIsoPoly(c, pts, fill, stroke) {
@@ -1066,14 +1066,14 @@
           drawPixelSpeech(pt.x, pt.y - 20 * (dh / BH), s.bubble);
         }
       });
-      ctx.font = '13px "DotGothic16", "MS Gothic", monospace'; ctx.textAlign = 'center';
+      ctx.font = 'bold 13.5px "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';
       for (let i = popups.length - 1; i >= 0; i--) {
         const pp = popups[i]; pp.dy -= dt * 32; pp.life -= dt * 0.95;
         if (pp.life <= 0) { popups.splice(i, 1); continue; }
         const pt = toDisp(pp.c, pp.r);
         const px = Math.round(pt.x), py = Math.round(pt.y - 16 + pp.dy);
         ctx.globalAlpha = Math.min(1, pp.life * 1.4);
-        ctx.lineWidth = 3; ctx.strokeStyle = '#ffffff'; ctx.strokeText(pp.text, px, py);
+        ctx.lineWidth = 3.5; ctx.strokeStyle = '#ffffff'; ctx.strokeText(pp.text, px, py);
         ctx.fillStyle = pp.color; ctx.fillText(pp.text, px, py);
       }
       ctx.globalAlpha = 1;

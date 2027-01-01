@@ -261,8 +261,8 @@
   const FACTORIES = [
     { level: 0, name: '小さな町工場', grid: 4, maxStaff: 3, maxProjects: 2, upkeep: 28, creditLimit: -250, moveCost: 0, req: '' },
     { level: 1, name: '町工場(増築)', grid: 6, maxStaff: 4, maxProjects: 3, upkeep: 50, creditLimit: -450, moveCost: 900, req: '優秀認定1回以上' },
-    { level: 2, name: '中堅金型工場', grid: 8, maxStaff: 6, maxProjects: 3, upkeep: 110, creditLimit: -800, moveCost: 2600, req: '優秀認定3回以上 または 大賞1回' },
-    { level: 3, name: 'マザー工場', grid: 10, maxStaff: 8, maxProjects: 4, upkeep: 240, creditLimit: -1500, moveCost: 8500, req: '大賞受賞2回 または 認定6回' }
+    { level: 2, name: '中堅金型工場', grid: 8, maxStaff: 6, maxProjects: 3, upkeep: 110, creditLimit: -800, moveCost: 2600, req: '優秀認定3回(2回目〜は★2/G2以上) または 大賞1回' },
+    { level: 3, name: 'マザー工場', grid: 10, maxStaff: 8, maxProjects: 4, upkeep: 240, creditLimit: -1500, moveCost: 8500, req: '大賞受賞2回 または 優秀認定6回(4回目〜は★3/G3以上)' }
   ];
 
   const INITIAL_STAFF_DEFS = [

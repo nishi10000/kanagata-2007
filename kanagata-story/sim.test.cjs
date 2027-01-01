@@ -204,7 +204,7 @@ test('初回のG1・順送型・ブラケットは見積りと受注直後の予
   G.projects = [];
   const known = sim.previewNewProjectQuote(G, draft);
   assert.strictEqual(known.estRevenueStd, Math.round(quote.estRevenueStd * 1.4));
-  assert.ok(Math.abs(q.estProfit - known.estProfitStd) < Math.abs(q.estProfit - quote.estProfitStd));
+  assert.ok(known.estProfitStd > quote.estProfitStd && Math.abs(q.estProfit - known.estProfitStd) <= 120);
 });
 
 test('2周目に研究・取引先の評価・発見済みの部品別方針を引き継ぐ', () => {
@@ -501,4 +501,82 @@ test('空き通路探索(findFreeFloorTile)と既存セーブ右下つっかえ�
     const hit = rescued.placed.find(p => sim.getFootprint(p.c, p.r, p.type, p.rot || 0).some(fc => fc.c === Math.round(s.c) && fc.r === Math.round(s.r)));
     assert.strictEqual(hit, undefined, `rescued staff ${s.name} must not overlap a machine`);
   });
+});
+
+test('成長バランス：初期単発型スタート・4項目バランス監査・創業直後32点インフレ防止', () => {
+  const G = sim.createInitialState();
+  assert.strictEqual(G.draft.methodId, 'single', 'initial draft should start with single (not S-combo prog)');
+
+  // Un-upgraded Day-1 G1 x single x bracket and G1 x prog x bracket must NOT reach Hof (>=32)
+  const runDay1 = (methodId) => {
+    const S = sim.createInitialState();
+    let seed = 42;
+    const rng = () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; };
+    const r = sim.startMainProject(S, { ...S.draft, oemId: 'g1', methodId, partId: 'bracket' });
+    const p = r.project; p.leadId = S.staff[0].id; p.leadMult = 1.25;
+    let done = null;
+    for (let w = 0; w < 25 && !done; w++) {
+      const st = sim.stepWeek(S, { rng });
+      while (S.milestoneQueue.length) {
+        const g = S.milestoneQueue.shift();
+        if (g.type === 'dr40') { p.leadId = S.staff[1].id; p.leadMult = 1.25; }
+        if (g.type === 'fin80') { p.leadId = S.staff[0].id; p.leadMult = 1.25; }
+      }
+      if (st.completedMains.length) done = st.completedMains[0];
+    }
+    return done;
+  };
+  const dSingle = runDay1('single');
+  const dProg = runDay1('prog');
+  assert.ok(dSingle && dSingle.record.total < 32 && dSingle.record.isHof === false, `Day-1 single must not Hof, got ${dSingle?.record.total}`);
+  assert.ok(dProg && dProg.record.total < 32 && dProg.record.isHof === false, `Day-1 prog without upgrades must not Hof, got ${dProg?.record.total}`);
+
+  // 4-pillar audit: neglecting durability must keep pillar #3 (耐久品証) low even when prec is huge
+  const skewed = sim.computeAuditPillars(
+    { prec: 120, prod: 45, dura: 4, form: 45 },
+    sim.getOem('g1'),
+    sim.getPart('bracket'),
+    { tol: 2, yield: 2, speed: 2, dura: 2, light: 0, cost: 2, setup: 0, safety: 0 },
+    'S',
+    0
+  );
+  assert.ok(skewed.scores[0] >= 9, `high prec should score well in pillar 0, got ${skewed.scores}`);
+  assert.ok(skewed.scores[2] <= 6, `neglected dura must keep pillar 2 low, got ${skewed.scores}`);
+
+  // Balanced investment (high stats across all 4 pillars) reaches 32+
+  const strong = sim.computeAuditPillars(
+    { prec: 56, prod: 32, dura: 34, form: 38 },
+    sim.getOem('g1'),
+    sim.getPart('bracket'),
+    { tol: 2, yield: 2, speed: 2, dura: 2, light: 0, cost: 2, setup: 0, safety: 0 },
+    'S',
+    0
+  );
+  assert.ok(strong.estTotal >= 32, `balanced trained die must reach Hof (>=32), got ${strong.estTotal}`);
+});
+
+test('優秀認定の段階制限：G1×★1連打は1回まで、★2/G2以上で2〜3回目をカウント', () => {
+  const G = sim.createInitialState();
+  G.money = 5000;
+  const deliverStrong = (oemId, partId) => {
+    const res = sim.startMainProject(G, { ...G.draft, oemId, methodId: 'prog', partId }, { ignoreFunds: true });
+    const p = res.project;
+    p.stats = { prec: 120, prod: 100, dura: 100, form: 110 };
+    p.bugs = 0; p.phase = 'tryout'; p.progress = 100;
+    return sim.finishProject(G, p, () => 0.5);
+  };
+  const r1 = deliverStrong('g1', 'bracket');
+  assert.strictEqual(r1.record.isHof, true);
+  assert.strictEqual(r1.hofCounted, true);
+  assert.strictEqual(G.hallOfFameCount, 1);
+
+  const r2 = deliverStrong('g1', 'bracket');
+  assert.strictEqual(r2.record.isHof, true);
+  assert.strictEqual(r2.hofCounted, false, 'second G1x★1 Hof must NOT increment hallOfFameCount');
+  assert.ok(r2.hofCapNote.includes('上限1回'));
+  assert.strictEqual(G.hallOfFameCount, 1);
+
+  const r3 = deliverStrong('g1', 'inner_panel'); // ★2
+  assert.strictEqual(r3.hofCounted, true);
+  assert.strictEqual(G.hallOfFameCount, 2);
 });
