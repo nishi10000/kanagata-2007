@@ -410,7 +410,7 @@ async function runE2E() {
       const rpf = document.getElementById('rp-float').getBoundingClientRect();
       const trb = document.getElementById('top-right-badges').getBoundingClientRect();
       const tut = document.getElementById('tut-hint').getBoundingClientRect();
-      const sec = document.getElementById('sec-float').getBoundingClientRect();
+      const sec = document.getElementById('sec-bubble').getBoundingClientRect();
       const cam = document.getElementById('cam-controls').getBoundingClientRect();
       const hit = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
       return {
@@ -424,7 +424,7 @@ async function runE2E() {
     await saveShot('mobile_375_badges.png');
     assert.strictEqual(ovCheck.tut_vs_trb, false, 'tut-hint must not overlap top-right-badges on 375x667');
     assert.strictEqual(ovCheck.tut_vs_rpf, false, 'tut-hint must not overlap rp-float on 375x667');
-    assert.strictEqual(ovCheck.tut_vs_sec, false, 'tut-hint must not overlap sec-float on 375x667');
+    assert.strictEqual(ovCheck.tut_vs_sec, false, 'tut-hint must not overlap secretary text on 375x667');
     assert.strictEqual(ovCheck.tut_vs_cam, false, 'tut-hint must not overlap cam-controls on 375x667');
     assert.strictEqual(ovCheck.rpf_vs_trb, false, 'rp-float must not overlap top-right-badges on 375x667');
 
@@ -464,6 +464,11 @@ async function runE2E() {
     await sleep(950);
     const auditTitle = await evalJs(`document.getElementById('modal-title').textContent`);
     assert.ok(auditTitle.includes('品質監査'), `expected audit modal first in Dec W1, got: ${auditTitle}`);
+    await send('Page.reload', {}, sessionId);
+    await sleep(700);
+    await evalJs("document.getElementById('btn-title-continue').click()");
+    assert.strictEqual(await evalJs("document.getElementById('modal-title').textContent"), auditTitle);
+    assert.strictEqual(await evalJs("JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)).history.length"), 1);
     // Wait for audit scoring animation to enable OK button (4 * 280ms = 1120ms)
     await sleep(1350);
     await saveShot('audit_gauges_375.png');
@@ -710,6 +715,76 @@ async function runE2E() {
     await sleep(100);
 
     console.log('PASS E2E 11: 4方向車両描画・スポット/新規見積り/部品/教育/拡張のビジュアルカードUX');
+
+    // The guide now sits alongside the secretary's speech. Exercise the new controls on a short screen.
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 1, mobile: true }, sessionId);
+    async function reloadGame() {
+      await send('Page.reload', {}, sessionId);
+      await sleep(700);
+    }
+    const press = selector => evalJs("document.querySelector(" + JSON.stringify(selector) + ").click()");
+    await evalJs('localStorage.removeItem(KG.sim.SAVE_KEY)');
+    await reloadGame();
+    await press('#btn-title-new'); await press('#btn-intro-go');
+    for (const speed of ['1x','2x','4x']) {
+      await press('#btn-pause');
+      assert.ok(await evalJs('JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)).paused'));
+      await press('#btn-pause');
+      assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'), speed);
+      await press('#btn-speed');
+    }
+    await press('#btn-pause');
+    await press('#dock-new'); await press('#btn-to-dir');
+    await saveShot('forecast.png');
+    const forecastNote = await evalJs('document.querySelector("#modal-sec-note").textContent');
+    await press('#btn-dir-go');
+    for (let n = 0; n < 30 && !await evalJs('!!document.querySelector("[data-assign]")'); n++) await sleep(50);
+    await press('[data-assign]');
+    await sleep(250);
+    const forecastValue = await evalJs('document.querySelector("#profit-detail b").textContent');
+    assert.ok(forecastNote.includes('予想粗利 '+forecastValue));
+    await saveShot('active.png');
+    await press('#profit-detail');
+    assert.ok(await evalJs('document.querySelector("#modal-body").textContent.includes("予想原価")'));
+    await saveShot('ledger.png');
+    await press('#modal-close');
+    await press('#project-list');
+    await saveShot('project-list.png');
+    await press('[data-project]');
+    await evalJs('Storage.prototype.setItem = () => { throw new Error("quota"); }');
+    await press('#btn-pause');
+    assert.ok(await evalJs('!document.querySelector("#save-alert").hidden'));
+    await reloadGame();
+    await evalJs('window.confirm = () => false');
+    await press('#btn-title-new');
+    assert.ok(await evalJs('!document.querySelector("#title-screen").classList.contains("hidden")'));
+    await evalJs('window.confirm = () => true');
+    await press('#btn-title-new');
+    assert.strictEqual(await evalJs('JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)).projects.length'),1);
+    await reloadGame();
+    await press('#btn-title-continue');
+    assert.ok(await evalJs('!!document.querySelector("#profit-detail")'));
+    console.log('PASS E2E 12: pause, profit, project list, save errors and overwrite protection');
+
+    await evalJs(`(() => {
+      const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
+      const p = g.projects[0];
+      p.phase = 'tryout'; p.progress = 100; p.partId = 'door';
+      g.activeIncident = {id:'draw_split', projId:p.id};
+      g.milestoneQueue = []; g.paused = true;
+      localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
+    })()`);
+    await reloadGame(); await press('#btn-title-continue');
+    await evalJs('Math.random=()=>0.1');
+    await press('[data-evch="0"]');
+    await reloadGame(); await press('#btn-title-continue');
+    assert.ok(await evalJs('document.querySelector("#modal-title").textContent.includes("精度")'));
+    await press('[data-evch="0"]');
+    await reloadGame(); await press('#btn-title-continue');
+    await press('#profit-detail'); await press('.ledger summary');
+    assert.ok(await evalJs('document.querySelector(".ledger").textContent.includes("205万")'));
+    await saveShot('incident.png');
+    console.log('PASS E2E 13: resume coating follow-up and charge only once');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

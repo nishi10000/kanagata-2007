@@ -622,3 +622,29 @@ test('ドロー割れの表面処理成功・精度変化と再改修の費用�
   assert.strictEqual(G.money, money - p.reworkCost);
   assert.strictEqual(p.bugs, bugs + 3);
 });
+
+test('受注前の予測は状態を変更せず、同時案件があっても受注時の粗利と一致', () => {
+  const G = sim.createInitialState();
+  for (const methodId of ['single', 'prog']) {
+    const draft = { ...G.draft, methodId, partId: 'bracket' };
+    const before = JSON.stringify(G);
+    const { forecast } = sim.startMainProject(G, draft, { previewOnly: true });
+    assert.strictEqual(JSON.stringify(G), before);
+    const { project } = sim.startMainProject(G, draft);
+    assert.strictEqual(forecast.estProfit, project.initialProfit);
+    assert.strictEqual(project.initialProfit, sim.computeProjectQCD(G, project).estProfit);
+  }
+});
+
+test('連鎖トラブルの手戻り明細と受注時粗利はセーブ・納品後も保持', () => {
+  const G = sim.createInitialState();
+  const {project} = sim.startMainProject(G);
+  const next = sim.resolveShopChoice(G, project, sim.getShopIncident('draw_split').choices[0], () => 0);
+  sim.resolveShopChoice(G, project, next.choices[0]);
+  const saved = sim.migrateSave(JSON.parse(JSON.stringify(G)));
+  const { record } = sim.finishProject(saved, saved.projects[0]);
+  assert.strictEqual(record.initialProfit, project.initialProfit);
+  assert.deepStrictEqual(record.incidentLog.map(e => e.cost), [80,125]);
+  assert.strictEqual(record.reworkCost, 205);
+  assert.strictEqual(saved.history[0].incidentLog.length, 2);
+});

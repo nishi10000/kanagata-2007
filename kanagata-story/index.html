@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20270101j">
+<link rel="stylesheet" href="styles.css?v=20270101k">
 </head>
 <body>
 <div id="app">
@@ -42,6 +42,7 @@
       <div class="hud-date"><span id="hud-date">1年 4月 1週</span><span class="hud-dot" id="hud-dot"></span></div>
       <div class="hud-money-wrap" id="hud-money-wrap"><span id="hud-money">850</span>万円</div>
       <div class="hud-btns">
+        <button class="hud-btn" id="btn-pause" aria-label="一時停止">Ⅱ</button>
         <button class="hud-btn" id="btn-speed" title="速度切替">1x</button>
         <button class="hud-btn" id="btn-bgm" title="BGM切替">♪</button>
         <button class="hud-btn" id="btn-mute" title="音声切替">🔊</button>
@@ -75,10 +76,11 @@
     </div>
     <div id="sec-float" title="タップして秘書のヒント表示">
       <div id="sec-avatar"><canvas id="sec-live" width="32" height="26"></canvas></div>
+      <div id="tut-hint" hidden><button id="tut-skip">ガイド終了</button></div>
       <div id="sec-bubble"><b>新規案件</b>で最初の金型を作ろう！</div>
     </div>
     <div id="ticker"><span id="ticker-text">🏭 4×4の小さな町工場から創業！</span></div>
-    <div id="tut-hint"><span id="tut-hint-txt">👇 まずは「新規案件」で金型を受注！</span><button id="tut-skip">スキップ</button></div>
+
     <div id="cutin"><div class="cutin-box"><div class="cutin-main" id="cutin-main">傑作!!</div><div class="cutin-sub" id="cutin-sub">最高の組み合わせ！</div></div></div>
   </main>
 
@@ -141,13 +143,14 @@
     </div>
   </div>
 
+  <button id="save-alert" hidden>保存失敗　再試行・書き出し</button>
   <div class="toast" id="toast"></div>
 </div>
 
 <script src="data.js?v=20270101j"></script>
 <script src="sprites.js?v=20270101j"></script>
-<script src="sim.js?v=20270101j-events"></script>
+<script src="sim.js?v=20270101k"></script>
 <script src="render.js?v=20270101j"></script>
-<script src="ui.js?v=20270101j-events"></script>
+<script src="ui.js?v=20270101k"></script>
 </body>
 </html>

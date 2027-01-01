@@ -204,7 +204,7 @@
       projects: [],
       nextProjId: 1,
       activeProjId: null,
-      milestoneQueue: [],
+      milestoneQueue: [], pendingAudits: [], pendingTickEvents: [],
       royalties: [],
       history: [],
       awards: [],
@@ -288,6 +288,8 @@
       materialCost,
       extraCost: raw.extraCost || 0,
       reworkCost: raw.reworkCost || 0,
+      incidentLog: Array.isArray(raw.incidentLog) ? raw.incidentLog : [],
+      initialProfit: raw.initialProfit,
       laborCostAcc: raw.laborCostAcc || 0,
       gatesDone,
       bottleneck: '',
@@ -302,6 +304,8 @@
     const prevSchema = parsed.schemaVersion || 0;
     const G = { ...base, ...parsed };
     G.schemaVersion = 8;
+    G.pendingAudits = Array.isArray(parsed.pendingAudits) ? parsed.pendingAudits : [];
+    G.pendingTickEvents = Array.isArray(parsed.pendingTickEvents) ? parsed.pendingTickEvents : [];
     G.stats = { maxConcurrent: 0, rushCleared: 0, totalProfit: 0, ...(parsed.stats || {}) };
     G.discoveredDirParts = { ...(parsed.discoveredDirParts || {}) };
     G.claimedMissions = { ...(parsed.claimedMissions || {}) };
@@ -1076,10 +1080,10 @@
       return { ok: false, reason: '与信限度額を超えるため受注できません' };
     }
 
-    G.money = G.money - materialCost + upfrontPay;
+
     const rank = getComboRank(d.methodId, d.partId);
     const p = normalizeProject({
-      id: G.nextProjId++,
+      id: G.nextProjId,
       type: 'main',
       title: `${isRush ? '【特急】' : ''}${seriesOrder ? '【連鎖】' : ''}${method.name}×${part.name}`,
       oemId: d.oemId,
@@ -1105,6 +1109,12 @@
       laborCostAcc: 0,
       gatesDone: { dr40: false, fin80: false, shot100: false }
     });
+    // Use the actual order and workload for the pre-acceptance forecast, without committing it.
+    const forecast = computeProjectQCD({ ...G, projects: [...G.projects, p] }, p);
+    p.initialProfit = forecast.estProfit;
+    if (opts.previewOnly) return { ok: true, forecast };
+    G.money = G.money - materialCost + upfrontPay;
+    G.nextProjId++;
     G.projects.push(p);
     G.activeProjId = p.id;
     G.lastOemId = d.oemId;
@@ -1552,6 +1562,8 @@
       materialCost: p.materialCost || 0,
       extraCost: p.extraCost || 0,
       reworkCost: p.reworkCost || 0,
+      incidentLog: p.incidentLog || [],
+      initialProfit: p.initialProfit,
       laborCostAcc: p.laborCostAcc || 0,
       profit, delayed, delayWeeks, earlyBonus,
       isRush: !!p.isRush,
@@ -1723,6 +1735,10 @@
     p.progress = Math.max(0, p.progress - setback);
     G.trust = Math.max(0, G.trust - trustLoss);
     if (energy) G.staff.forEach(st => { st.energy = Math.max(0, st.energy - energy); });
+    const incident = shopIncidents.find(item => item.choices.includes(choice));
+    if (incident) {
+      (p.incidentLog ||= []).push({ week: p.elapsedWeeks, title: incident.title, action: choice.label, cost });
+    }
     if (choice.coat && rng() < 0.30) return getShopIncident('coat_drift');
     return null;
   }
