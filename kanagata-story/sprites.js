@@ -796,6 +796,12 @@
       const c = cv.getContext('2d');
       c.imageSmoothingEnabled = false;
       const lamp = drawFacilityModel(c, sprKey, w, h, ox, oy, rot ? 1 : 0, frame ? 1 : 0);
+      // 透明な余白と床の影を除き、設備本体だけをタップ対象にする。
+      const img = c.getImageData(0, 0, w, h).data;
+      entry.hitMask = new Uint8Array(w * h);
+      for (let i = 0; i < entry.hitMask.length; i++) {
+        if (img[i * 4 + 3] >= 120) entry.hitMask[i] = 1;
+      }
       entry.canvas = cv;
       entry.lampX = lamp.x;
       entry.lampY = lamp.y;

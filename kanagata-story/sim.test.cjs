@@ -185,6 +185,41 @@ test('リアルタイムQCD計算：遅延・手戻り費が予想粗利に反�
   assert.ok(qBad.estProfit < qOk.estProfit, 'delay and rework should reduce estimated profit');
 });
 
+test('初回のG1・順送型・ブラケットは見積りと受注直後の予測がともに黒字で納期内', () => {
+  const G = sim.createInitialState();
+  const draft = { ...G.draft, oemId: 'g1', methodId: 'prog', partId: 'bracket' };
+  const quote = sim.previewNewProjectQuote(G, draft);
+  const res = sim.startMainProject(G, draft);
+  assert.strictEqual(res.ok, true);
+  const p = res.project;
+  assert.strictEqual(p.progress, 0);
+  assert.strictEqual(p.comboRank, 'S');
+  const q = sim.computeProjectQCD(G, p);
+  assert.ok(q.estRemWeeks <= p.deadlineWeeks);
+  assert.strictEqual(q.delayPenaltyPct, 0);
+  assert.ok(quote.estProfitStd > 0 && q.estProfit > 0);
+  assert.strictEqual(quote.estRevenueStd - quote.estProfitStd, q.totalCost);
+  assert.ok(Math.abs(q.estProfit - quote.estProfitStd) <= 220);
+  G.discoveredCombos['prog:bracket'] = 'S';
+  G.projects = [];
+  const known = sim.previewNewProjectQuote(G, draft);
+  assert.strictEqual(known.estRevenueStd, Math.round(quote.estRevenueStd * 1.4));
+  assert.ok(Math.abs(q.estProfit - known.estProfitStd) < Math.abs(q.estProfit - quote.estProfitStd));
+});
+
+test('2周目に研究・取引先の評価・発見済みの部品別方針を引き継ぐ', () => {
+  const carry = {
+    ngPlusCount: 1, researched: { night_unmanned: true },
+    clientRep: { g1: 36, g2: 12 }, discoveredDirParts: { bracket: true }
+  };
+  const G = sim.createInitialState(carry);
+  assert.strictEqual(G.ngPlusCount, 1);
+  assert.deepStrictEqual(G.researched, carry.researched);
+  assert.strictEqual(G.clientRep.g1, 36);
+  assert.strictEqual(G.clientRep.g2, 12);
+  assert.deepStrictEqual(G.discoveredDirParts, carry.discoveredDirParts);
+});
+
 test('序盤0%〜50%の完成時QCD予測が連続的で赤警告4点にならない', () => {
   const G = sim.createInitialState();
   const quote = sim.previewNewProjectQuote(G, G.draft);

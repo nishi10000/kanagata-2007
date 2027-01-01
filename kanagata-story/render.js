@@ -167,7 +167,9 @@
         const back = isoBackCorner(e.item.c, e.item.r);
         const drawX = back.x - facCv.anchorX;
         const drawY = back.y - facCv.anchorY;
-        if (bx >= drawX + 8 && bx <= drawX + facCv.w - 8 && by >= drawY + 6 && by <= drawY + facCv.h - 4) {
+        const lx = Math.floor(bx - drawX), ly = Math.floor(by - drawY);
+        if (lx >= 0 && lx < facCv.w && ly >= 0 && ly < facCv.h &&
+            facCv.hitMask && facCv.hitMask[ly * facCv.w + lx] === 1) {
           return { c: e.item.c, r: e.item.r };
         }
       }

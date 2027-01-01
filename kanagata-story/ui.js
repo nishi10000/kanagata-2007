@@ -10,6 +10,8 @@
 
   let G = sim.createInitialState();
   let modalOpen = false;
+  const pendingAudits = [];
+  const pendingTickEvents = [];
   let buildMode = null; // { mode: 'buy'|'move'|'floor', type?, placeId?, ghost: {c,r}|null }
   let hasSave = false;
   let selectedTrainStaffId = null;
@@ -149,6 +151,7 @@
     if (rotBtn) rotBtn.classList.toggle('show', modeObj.mode !== 'floor' && isRotatable(
       modeObj.mode === 'buy' ? modeObj.type : (G.placed.find(p => p.id === modeObj.placeId)?.type || 'cad')
     ));
+    document.getElementById('stage-wrap')?.classList.add('build-active');
     document.getElementById('build-banner').classList.add('show');
     closeModal();
     updateHUD();
@@ -156,6 +159,7 @@
 
   function exitBuildMode() {
     buildMode = null;
+    document.getElementById('stage-wrap')?.classList.remove('build-active');
     document.getElementById('build-banner').classList.remove('show');
     document.getElementById('build-confirm').classList.remove('show');
     document.getElementById('build-rotate')?.classList.remove('show');
@@ -542,10 +546,27 @@
 
   /* ==================== MILESTONE QUEUE (NO SKIPPED GATES!) ==================== */
   function flushMilestoneQueue() {
-    if (modalOpen || !G.milestoneQueue || G.milestoneQueue.length === 0) return;
-    const gate = G.milestoneQueue.shift();
+    while (!modalOpen) {
+      if (pendingAudits.length) {
+        const done = pendingAudits.shift();
+        renderer.triggerTruckShipment();
+        saveGame();
+        openAuditModal(done);
+      } else if (G.milestoneQueue?.length) {
+        openMilestone(G.milestoneQueue.shift());
+      } else if (pendingTickEvents.length) {
+        handleTickEvent(pendingTickEvents.shift());
+        saveGame();
+        updateHUD();
+      } else {
+        break;
+      }
+    }
+  }
+
+  function openMilestone(gate) {
     const p = G.projects.find(x => x.id === gate.projId);
-    if (!p || p.type !== 'main') { flushMilestoneQueue(); return; }
+    if (!p || p.type !== 'main') return;
     G.activeProjId = p.id;
     updateHUD();
 
@@ -583,7 +604,7 @@
         triggerCutin('傑作コンボ!!', p.title);
         SFX.fanfare();
       }
-      if (G.milestoneQueue && G.milestoneQueue.length > 0) setTimeout(flushMilestoneQueue, 120);
+      setTimeout(flushMilestoneQueue, 120);
     }));
   }
 
@@ -711,6 +732,7 @@
       if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
       const p = res.project;
       setTicker(`📐 「${p.title}」受注！納期${p.deadlineWeeks}週 / 着手金+${p.upfrontPay}万`);
+      showSecretaryLine('設計担当を決めたら、<b>進捗と納期</b>を確認しましょう！', true);
       if (p.comboRank === 'S') p.pendingComboCutin = true;
       saveGame(); closeModal(true);
     });
@@ -723,6 +745,7 @@
       SFX.tap();
       const res = sim.startSpotProject(G, btn.dataset.spot);
       if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      showSecretaryLine('スポット仕事を受注しました！<b>人員の割り振り</b>に気をつけましょう。', true);
       setTicker(`🔧 スポット「${res.project.name}」に着手！`);
       saveGame(); closeModal();
     }));
@@ -1012,7 +1035,6 @@
     document.getElementById('btn-move-fac')?.addEventListener('click', () => {
       const next = data.FACTORIES[G.factoryLv + 1]; if (!next || G.money < next.moveCost) return;
       G.money -= next.moveCost; G.factoryLv = next.level; SFX.fanfare();
-      sim.checkUnlocks(G).forEach(u => showToast(u));
       const unlockMsgs = sim.checkUnlocks(G);
       if (unlockMsgs.length) {
         const doorMsg = unlockMsgs.find(m => m.includes('ドアアウター'));
@@ -1370,7 +1392,10 @@
     document.getElementById('end-cont').addEventListener('click', () => { SFX.tap(); if (SFX.bgmOn) SFX.setBgmMode('normal'); saveGame(); closeModal(); });
     document.getElementById('end-ng').addEventListener('click', () => {
       SFX.fanfare();
-      G = sim.createInitialState({ unlockedMethods: G.unlockedMethods, unlockedParts: G.unlockedParts, methodLv: G.methodLv, dirPoints: G.dirPoints, discoveredCombos: G.discoveredCombos, discoveredSpecs: G.discoveredSpecs, ngPlusCount: G.ngPlusCount + 1 });
+      pendingAudits.length = pendingTickEvents.length = 0;
+      G = sim.createInitialState({ unlockedMethods: G.unlockedMethods, unlockedParts: G.unlockedParts, methodLv: G.methodLv, dirPoints: G.dirPoints, discoveredCombos: G.discoveredCombos, discoveredSpecs: G.discoveredSpecs,
+        discoveredDirParts: G.discoveredDirParts, researched: G.researched, clientRep: G.clientRep,
+        ngPlusCount: G.ngPlusCount + 1 });
       saveGame(); closeModal(false); renderer.resizeCanvas(); renderer.resetCamera(); openIntroModal();
     });
   }
@@ -1887,42 +1912,31 @@
     });
     if (res.doneMissions?.length) announceMissions(res.doneMissions);
 
-    if (res.completedMains.length > 0) {
-      const done = res.completedMains[0];
-      renderer.triggerTruckShipment();
-      saveGame(); openAuditModal(done);
-      return;
-    }
-
-    if (G.milestoneQueue && G.milestoneQueue.length > 0 && !modalOpen) {
-      flushMilestoneQueue();
-      return;
-    }
-
-    for (const ev of res.events) {
-      if (ev.type === 'trend') {
-        setTicker(`📰 トレンド：${ev.trend.name}（${ev.trend.desc}）`);
-        openEventCard('📰', '業界トレンド発表！（4月）', `今年度は「<b>${ev.trend.name}</b>」です！<br>${ev.trend.desc}`, [
-          { label: 'トレンドを狙う！（研究+3P）', cls: 'orange', onClick: () => { G.rp += 3; showToast('💾 市場調査データ+3P'); } }
-        ]);
-        break;
-      } else if (ev.type === 'expo') { openExpoModal(); break; }
-      else if (ev.type === 'symposium') { openTechSymposiumModal(); break; }
-      else if (ev.type === 'award') { openAwardModal(); break; }
-      else if (ev.type === 'bailout') {
-        openEventCard('🏦', '町工場緊急支援融資', '与信限度額を下回りました！信用金庫のつなぎ融資を受けますか？', [
-          { label: '融資を受ける(+300万 / 月25万返済)', cls: 'green', onClick: () => { G.money += 300; G.bailoutDebt = (G.bailoutDebt || 0) + 300; SFX.coin(); showToast('🏦 +300万'); } },
-          { label: '自力で乗り切る(気力+20)', cls: 'gray', onClick: () => { G.staff.forEach(x => x.energy = Math.min(100, x.energy + 20)); } }
-        ], '経営サポートデスク', true, 'sec');
-        break;
-      } else if (ev.type === 'challenge') { openChallengeModal(ev.projId); break; }
-      else if (ev.type === 'random') {
-        handleRandomFactoryEvent(ev.event);
-        if (modalOpen) break;
-      }
-    }
+    pendingAudits.push(...res.completedMains);
+    pendingTickEvents.push(...res.events);
     saveGame();
     updateHUD();
+    flushMilestoneQueue();
+  }
+
+  function handleTickEvent(ev) {
+    if (ev.type === 'trend') {
+      setTicker(`📰 トレンド：${ev.trend.name}（${ev.trend.desc}）`);
+      openEventCard('📰', '業界トレンド発表！（4月）', `今年度は「<b>${ev.trend.name}</b>」です！<br>${ev.trend.desc}`, [
+        { label: 'トレンドを狙う！（研究+3P）', cls: 'orange', onClick: () => { G.rp += 3; showToast('💾 市場調査データ+3P'); } }
+      ]);
+    } else if (ev.type === 'expo') { openExpoModal(); }
+    else if (ev.type === 'symposium') { openTechSymposiumModal(); }
+    else if (ev.type === 'award') { openAwardModal(); }
+    else if (ev.type === 'bailout') {
+      openEventCard('🏦', '町工場緊急支援融資', '与信限度額を下回りました！信用金庫のつなぎ融資を受けますか？', [
+        { label: '融資を受ける(+300万 / 月25万返済)', cls: 'green', onClick: () => { G.money += 300; G.bailoutDebt = (G.bailoutDebt || 0) + 300; SFX.coin(); showToast('🏦 +300万'); } },
+        { label: '自力で乗り切る(気力+20)', cls: 'gray', onClick: () => { G.staff.forEach(x => x.energy = Math.min(100, x.energy + 20)); } }
+      ], '経営サポートデスク', true, 'sec');
+    } else if (ev.type === 'challenge') { openChallengeModal(ev.projId); }
+    else if (ev.type === 'random') {
+      handleRandomFactoryEvent(ev.event);
+    }
   }
 
   function loop(ts) {

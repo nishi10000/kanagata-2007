@@ -902,6 +902,12 @@
     return { estTotal, dirMatch, dirBonus };
   }
 
+  function baseProgressSpeed(staffCount, layout, pol, eff, nightMult, equipFit, part) {
+    const mcBoost = ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25;
+    return (5.0 + staffCount * 2.05 + mcBoost) * pol.spd * eff * layout.aisleSpdMult *
+      (1 + layout.addonSpdBonus) * nightMult * equipFit.spdMult / (part.workMult || 1.0);
+  }
+
   function estimateCompletionProjection(G, p) {
     const oem = getOem(p.oemId), pol = getPolicy(p.policyId), cMeta = comboMeta(p.comboRank);
     const part = getPart(p.partId);
@@ -917,10 +923,10 @@
 
     // Estimate weekly speed based on current state
     const equipFit = evaluatePartEquipFit(G, p.partId);
-    const mcBoost = ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25;
     const hasChief = G.staff.some(s => s.job === 'chief');
     const eff = p.priority === 'hold' ? 0.5 : (p.machEff || 1.0);
-    let estSpd = (3.4 + Math.max(1, staffPool.length) * 1.45 + mcBoost) * pol.spd * Math.max(0.45, eff) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * equipFit.spdMult / (part.workMult || 1.0);
+    const nightMult = (G.researched?.night_unmanned && (p.progress || 0) < 80) ? 1.08 : 1.0;
+    let estSpd = baseProgressSpeed(n, layout, pol, Math.max(0.45, eff), nightMult, equipFit, part);
     if (hasChief) estSpd *= 1.1;
     if ((p.isRush || p.deadlineWeeks - p.elapsedWeeks <= 2) && staffPool.some(s => s.trait === 'firefighter')) estSpd *= 1.22;
     estSpd = Math.max(2.5, estSpd);
@@ -1023,8 +1029,12 @@
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
     const upfrontPay = Math.round(baseContractPay * 0.25);
-    const estRevenueStd = Math.round(baseContractPay * trendPay * (draft.isLowball ? 0.72 : 1.0));
-    const estProfitStd = estRevenueStd - materialCost - Math.round(deadlineWeeks * 12);
+    // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
+    const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
+    const candidate = { ...draft, deadlineWeeks, comboRank: known, elapsedWeeks: 0, progress: 0 };
+    const projection = estimateCompletionProjection({ ...G, projects: [...G.projects, candidate] }, candidate);
+    const estRevenueStd = Math.round(baseContractPay * trendPay * comboMeta(known).mult * (draft.isLowball ? 0.72 : 1.0));
+    const estProfitStd = estRevenueStd - materialCost - projection.estRemLabor;
     return { materialCost, deadlineWeeks, baseContractPay, upfrontPay, estRevenueStd, estProfitStd, trendPay, clientRank: rk, seriesOrder, equipFit, trtCostDiscounted: layout.hasHeatFurnace && trt.cost > 0 };
   }
 
@@ -1768,7 +1778,7 @@
         const part = getPart(p.partId);
         const equipFit = evaluatePartEquipFit(G, p.partId);
         const nightMult = (p.phase === 'machining' && G.researched?.night_unmanned) ? 1.18 : 1.0;
-        const baseSpd = (3.4 + assigned.length * 1.45 + ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25) * pol.spd * (p.machEff || 1.0) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * nightMult * equipFit.spdMult / (part.workMult || 1.0);
+        const baseSpd = baseProgressSpeed(assigned.length, layout, pol, p.machEff || 1.0, nightMult, equipFit, part);
         let spd = baseSpd;
         if (hasChief) spd *= 1.1;
         if (isUrgent && assigned.some(s => staffHasTrait(s, 'firefighter'))) spd *= 1.22;

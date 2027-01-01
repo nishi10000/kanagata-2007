@@ -134,9 +134,14 @@ async function runE2E() {
     const qText0 = await evalJs(`document.getElementById('qcd-grid').textContent`);
     assert.ok(qText0.includes('Q予'), `expected projected Q label, got: ${qText0}`);
     assert.ok(!qText0.includes('Q 4点'), `0% must not show raw 4pt warning: ${qText0}`);
+    const qcdProfitTxt = await evalJs(`document.getElementById('qcd-grid').textContent`);
+    assert.ok(qcdProfitTxt.includes('粗利 +'), `initial G1xprogxbracket 0% QCD must show positive profit, got: ${qcdProfitTxt}`);
 
     await evalJs(`document.querySelector('[data-assign]').click()`);
     await sleep(250);
+    // Secretary bubble must update after accepting first order
+    const secTxtAfterOrder = await evalJs(`document.getElementById('sec-bubble').textContent`);
+    assert.ok(!secTxtAfterOrder.includes('最初の金型を受注しましょう'), `secretary bubble should update after order, got: ${secTxtAfterOrder}`);
 
     // Quick staff assign button
     await evalJs(`document.getElementById('btn-staff-quick').click()`);
@@ -340,6 +345,132 @@ async function runE2E() {
     })()`);
     assert.strictEqual(placedOk, true, 'R&D cad_std must be persisted');
     console.log('PASS E2E 7: #rp-float→R&D開発・2×1回転ボタン・10×10マザー工場スクショ撮影');
+
+    // 8. Pixel-exact tap hit testing on initial 4x4, equipment card duplicate size check, mobile 375x667 badge overlap, and Dec 1 simultaneous audit -> award chain
+    await evalJs(`localStorage.removeItem('kanagata_story_v5')`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 2, mobile: true }, sessionId);
+    await send('Page.navigate', { url: TARGET_URL }, sessionId);
+    await sleep(600);
+    await evalJs(`document.getElementById('btn-title-new').click()`);
+    await sleep(160);
+    await evalJs(`document.getElementById('btn-intro-go').click()`);
+    await sleep(260);
+
+    // 8a. Tap CAD(0,1), MC(1,0), Polish(2,2), Empty(1,1)
+    const tapTileCenter = async (c, r) => {
+      const pt = await evalJs(`(() => {
+        const cv = document.getElementById('factory-canvas');
+        const rect = cv.getBoundingClientRect();
+        const W = cv.width, H = cv.height;
+        const BW = Math.max(312, 4 * 56 + 88);
+        const BH = Math.max(250, Math.round(BW * (H / W)));
+        const ox = Math.floor(BW / 2);
+        const oy = Math.floor(BH * 0.48 - (4 * 14) / 2);
+        const bx = Math.floor(ox + (${c} - ${r}) * 28);
+        const by = Math.floor(oy + (${c} + ${r}) * 14);
+        const dw = W * 1.06, dh = H * 1.06;
+        const dx = (W - dw) / 2, dy = (H - dh) / 2;
+        return { x: Math.round(rect.left + dx + (bx / BW) * dw), y: Math.round(rect.top + dy + (by / BH) * dh) };
+      })()`);
+      await tapScreen(pt.x, pt.y);
+      await sleep(100);
+      const t = await evalJs(`document.getElementById('modal-title').textContent`);
+      await evalJs(`document.getElementById('modal-close').click()`);
+      await sleep(80);
+      return t;
+    };
+    const tCad = await tapTileCenter(0, 1);
+    const tMc = await tapTileCenter(1, 0);
+    const tPolish = await tapTileCenter(2, 2);
+    const tEmpty1 = await tapTileCenter(3, 1);
+    const tEmpty2 = await tapTileCenter(1, 3);
+    assert.ok(tCad.includes('CADデスク'), `expected CADデスク at (0,1), got ${tCad}`);
+    assert.ok(tMc.includes('MC加工機'), `expected MC加工機 at (1,0), got ${tMc}`);
+    assert.ok(tPolish.includes('仕上げ定盤'), `expected 仕上げ定盤 at (2,2), got ${tPolish}`);
+    assert.ok(tEmpty1.includes('設備・研究'), `expected equipment modal on empty (3,1), got ${tEmpty1}`);
+    assert.ok(tEmpty2.includes('設備・研究'), `expected equipment modal on empty (1,3), got ${tEmpty2}`);
+
+    // 8b. Check equipment build tab has NO duplicate [1×1] prefix
+    await evalJs(`document.getElementById('dock-equip').click()`);
+    await sleep(150);
+    await evalJs(`document.querySelector('[data-et=build]').click()`);
+    await sleep(150);
+    const buildBodyTxt = await evalJs(`document.getElementById('modal-body').textContent`);
+    assert.ok(!/\[\d×\d\]/.test(buildBodyTxt), 'equipment descriptions must not repeat [WxH] prefix');
+    await saveShot('equip_build_clean.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(120);
+
+    // 8c. Mobile 375x667 badge overlap check with trend + rush offer + tutorial hint + build-active
+    const ovCheck = await evalJs(`(() => {
+      document.getElementById('trend-badge').textContent = '📰 EV軽量化・アルミボディ特需';
+      document.getElementById('trend-badge').classList.add('show');
+      document.getElementById('rush-offer-badge').textContent = '🔥特急オファー(残3週)';
+      document.getElementById('rush-offer-badge').classList.add('show');
+      const rpf = document.getElementById('rp-float').getBoundingClientRect();
+      const trb = document.getElementById('top-right-badges').getBoundingClientRect();
+      const tut = document.getElementById('tut-hint').getBoundingClientRect();
+      const sec = document.getElementById('sec-float').getBoundingClientRect();
+      const cam = document.getElementById('cam-controls').getBoundingClientRect();
+      const hit = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+      return {
+        tut_vs_trb: hit(tut, trb),
+        tut_vs_rpf: hit(tut, rpf),
+        tut_vs_sec: hit(tut, sec),
+        tut_vs_cam: hit(tut, cam),
+        rpf_vs_trb: hit(rpf, trb)
+      };
+    })()`);
+    await saveShot('mobile_375_badges.png');
+    assert.strictEqual(ovCheck.tut_vs_trb, false, 'tut-hint must not overlap top-right-badges on 375x667');
+    assert.strictEqual(ovCheck.tut_vs_rpf, false, 'tut-hint must not overlap rp-float on 375x667');
+    assert.strictEqual(ovCheck.tut_vs_sec, false, 'tut-hint must not overlap sec-float on 375x667');
+    assert.strictEqual(ovCheck.tut_vs_cam, false, 'tut-hint must not overlap cam-controls on 375x667');
+    assert.strictEqual(ovCheck.rpf_vs_trb, false, 'rp-float must not overlap top-right-badges on 375x667');
+
+    // Verify build-active hides top-right-badges
+    await evalJs(`document.getElementById('dock-equip').click();`);
+    await sleep(120);
+    await evalJs(`document.querySelector('[data-place=cad]').click();`);
+    await sleep(120);
+    const buildBadgeHidden = await evalJs(`(() => {
+      const wrap = document.getElementById('stage-wrap').classList.contains('build-active');
+      const op = getComputedStyle(document.getElementById('top-right-badges')).opacity;
+      return { wrap, op };
+    })()`);
+    assert.strictEqual(buildBadgeHidden.wrap, true);
+    assert.strictEqual(buildBadgeHidden.op, '0');
+    await evalJs(`document.getElementById('build-cancel').click();`);
+    await sleep(100);
+
+    // 8d. Simultaneous delivery audit + December Week 1 Award ceremony must chain without dropping award
+    await evalJs(`(() => {
+      const G = KG.sim.createInitialState();
+      G.introShown = true; G.tutDone = true;
+      G.year = 2; G.month = 11; G.week = 4; // Next stepWeek enters Dec W1 -> award event!
+      G.money = 1200;
+      G.placed.push({ id: 9, type: 'press', c: 1, r: 2, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+      KG.sim.startMainProject(G, { ...G.draft, oemId: 'g1', methodId: 'prog', partId: 'bracket' });
+      const p = G.projects[0];
+      p.phase = 'tryout'; p.progress = 100; p.bugs = 0; p.gatesDone = { dr40: true, fin80: true, shot100: true };
+      p.stats = { prec: 45, prod: 45, dura: 45, form: 45 };
+      G.milestoneQueue = [];
+      G.speed = 4;
+      localStorage.setItem('kanagata_story_v5', JSON.stringify(G));
+    })()`);
+    await send('Page.navigate', { url: TARGET_URL }, sessionId);
+    await sleep(500);
+    await evalJs(`document.getElementById('btn-title-continue').click()`);
+    await sleep(950);
+    const auditTitle = await evalJs(`document.getElementById('modal-title').textContent`);
+    assert.ok(auditTitle.includes('品質監査'), `expected audit modal first in Dec W1, got: ${auditTitle}`);
+    // Wait for audit scoring animation to enable OK button (4 * 280ms = 1120ms)
+    await sleep(1350);
+    await evalJs(`document.getElementById('btn-audit-ok').click()`);
+    await sleep(300);
+    const awardTitle = await evalJs(`document.getElementById('modal-title').textContent`);
+    assert.ok(awardTitle.includes('アワード授賞式'), `expected award ceremony modal right after audit, got: ${awardTitle}`);
+    console.log('PASS E2E 8: ピクセル設備タップ・二重表記解消・375px重なり解消・12月納品→授賞式連鎖');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

@@ -15,29 +15,29 @@
   // 4-tier multi-tile hierarchy: 1x1 (small), 2x1 (rotatable medium), 2x2 (4-tile heavy), 3x2 (rotatable flagship)
   const FACILITIES = [
     // --- 1x1 (小型・初期4x4対応) ---
-    { id: 'cad', name: 'CADデスク', cost: 160, w: 1, h: 1, phase: 'design', cap: 1.0, sprKey: 'cad', desc: '[1×1] 設計容量+1.0 / 速度＆精度UP', bonus: { des: 4 } },
-    { id: 'mc', name: 'MC加工機', cost: 320, w: 1, h: 1, phase: 'machining', cap: 1.0, sprKey: 'mc', desc: '[1×1] 加工容量+1.0 / 速度＆生産性UP', bonus: { mac: 5 } },
-    { id: 'polish', name: '仕上げ定盤', cost: 200, w: 1, h: 1, phase: 'finishing', cap: 1.0, sprKey: 'polish', desc: '[1×1] 仕上容量+1.0 / 磨き・型寿命UP', bonus: { fin: 4 } },
-    { id: 'press', name: '小型トライプレス機', cost: 480, w: 1, h: 1, phase: 'tryout', cap: 1.0, sprKey: 'press', desc: '[1×1] 自社トライ解禁(賃借不要) / 成形性UP', bonus: { adj: 6 } },
-    { id: 'shelf', name: '工具棚・測定具', cost: 140, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'shelf', desc: '[1×1] 隣接設備と相性発動・精度UP', bonus: { des: 2, mac: 2 } },
-    { id: 'plant', name: '観葉植物', cost: 60, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'plant', desc: '[1×1] 癒やし・気力回復UP', bonus: { energy: 4 } },
-    { id: 'vending', name: '自販機コーナー', cost: 120, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'vending', desc: '[1×1] 休憩で気力回復UP', bonus: { energy: 7 } },
-    { id: 'die_yard', name: '金型ストッカー', cost: 220, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'die_yard', desc: '[1×1] 段取り効率・型寿命UP', bonus: { fin: 3, adj: 3 } },
-    { id: 'weld', name: '肉盛り溶接ブース', cost: 380, w: 1, h: 1, phase: 'finishing', cap: 0.9, sprKey: 'weld', desc: '[1×1] 仕上容量+0.9 / 不具合低減＆寿命UP', bonus: { fin: 5, adj: 5 } },
+    { id: 'cad', name: 'CADデスク', cost: 160, w: 1, h: 1, phase: 'design', cap: 1.0, sprKey: 'cad', desc: '設計容量+1.0 / 速度＆精度UP', bonus: { des: 4 } },
+    { id: 'mc', name: 'MC加工機', cost: 320, w: 1, h: 1, phase: 'machining', cap: 1.0, sprKey: 'mc', desc: '加工容量+1.0 / 速度＆生産性UP', bonus: { mac: 5 } },
+    { id: 'polish', name: '仕上げ定盤', cost: 200, w: 1, h: 1, phase: 'finishing', cap: 1.0, sprKey: 'polish', desc: '仕上容量+1.0 / 磨き・型寿命UP', bonus: { fin: 4 } },
+    { id: 'press', name: '小型トライプレス機', cost: 480, w: 1, h: 1, phase: 'tryout', cap: 1.0, sprKey: 'press', desc: '自社トライ解禁(賃借不要) / 成形性UP', bonus: { adj: 6 } },
+    { id: 'shelf', name: '工具棚・測定具', cost: 140, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'shelf', desc: '隣接設備と相性発動・精度UP', bonus: { des: 2, mac: 2 } },
+    { id: 'plant', name: '観葉植物', cost: 60, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'plant', desc: '癒やし・気力回復UP', bonus: { energy: 4 } },
+    { id: 'vending', name: '自販機コーナー', cost: 120, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'vending', desc: '休憩で気力回復UP', bonus: { energy: 7 } },
+    { id: 'die_yard', name: '金型ストッカー', cost: 220, w: 1, h: 1, phase: 'any', cap: 0, sprKey: 'die_yard', desc: '段取り効率・型寿命UP', bonus: { fin: 3, adj: 3 } },
+    { id: 'weld', name: '肉盛り溶接ブース', cost: 380, w: 1, h: 1, phase: 'finishing', cap: 0.9, sprKey: 'weld', desc: '仕上容量+0.9 / 不具合低減＆寿命UP', bonus: { fin: 5, adj: 5 } },
     // --- 2x1 (中型専門設備・回転で1x2可) ---
-    { id: 'wire', name: 'ワイヤー放電機', cost: 780, w: 2, h: 1, phase: 'machining', cap: 1.1, sprKey: 'wire', desc: '[2×1] 加工容量+1.1 / 精度・寿命大幅強化', bonus: { des: 5, fin: 6 } },
-    { id: 'cae_soft', name: '3D-CAE解析クラスター', cost: 680, w: 2, h: 1, phase: 'design', cap: 1.4, sprKey: 'cae', desc: '[2×1] 設計容量+1.4 / 不具合低減＆設計UP', bonus: { adj: 8, des: 5 } },
-    { id: 'mc5', name: '同時5軸MC加工機', cost: 1450, w: 2, h: 1, phase: 'machining', cap: 1.9, sprKey: 'mc5', desc: '[2×1] 加工容量+1.9 / 超高速・高精度', bonus: { mac: 12, des: 5 } },
-    { id: 'cmm', name: '三次元測定機(CMM)室', cost: 920, w: 2, h: 1, phase: 'design', cap: 1.1, sprKey: 'cmm', desc: '[2×1] 設計容量+1.1 / DR・検査精度大幅UP＆外注寸法不良防止', bonus: { des: 9, adj: 6 } },
-    { id: 'heat_furnace', name: '真空熱処理炉', cost: 1280, w: 2, h: 1, phase: 'finishing', cap: 1.1, sprKey: 'heat_furnace', desc: '[2×1] 仕上容量+1.1 / 熱処理費40%削減＆焼割れ防止・寿命UP', bonus: { fin: 8, adj: 5 } },
+    { id: 'wire', name: 'ワイヤー放電機', cost: 780, w: 2, h: 1, phase: 'machining', cap: 1.1, sprKey: 'wire', desc: '加工容量+1.1 / 精度・寿命大幅強化', bonus: { des: 5, fin: 6 } },
+    { id: 'cae_soft', name: '3D-CAE解析クラスター', cost: 680, w: 2, h: 1, phase: 'design', cap: 1.4, sprKey: 'cae', desc: '設計容量+1.4 / 不具合低減＆設計UP', bonus: { adj: 8, des: 5 } },
+    { id: 'mc5', name: '同時5軸MC加工機', cost: 1450, w: 2, h: 1, phase: 'machining', cap: 1.9, sprKey: 'mc5', desc: '加工容量+1.9 / 超高速・高精度', bonus: { mac: 12, des: 5 } },
+    { id: 'cmm', name: '三次元測定機(CMM)室', cost: 920, w: 2, h: 1, phase: 'design', cap: 1.1, sprKey: 'cmm', desc: '設計容量+1.1 / DR・検査精度大幅UP＆外注寸法不良防止', bonus: { des: 9, adj: 6 } },
+    { id: 'heat_furnace', name: '真空熱処理炉', cost: 1280, w: 2, h: 1, phase: 'finishing', cap: 1.1, sprKey: 'heat_furnace', desc: '仕上容量+1.1 / 熱処理費40%削減＆焼割れ防止・寿命UP', bonus: { fin: 8, adj: 5 } },
     // --- 2x2 (4マス大型主力設備) ---
-    { id: 'spotting_press', name: 'ダイスポッティングプレス', cost: 1950, w: 2, h: 2, phase: 'finishing', cap: 2.2, sprKey: 'spotting_press', desc: '[2×2] 仕上容量+2.2 / 型合わせ高速化＆トライ初期不具合-1〜2', bonus: { fin: 15, adj: 10 } },
-    { id: 'gantry_mc', name: '門型5面加工機', cost: 2400, w: 2, h: 2, phase: 'machining', cap: 2.5, sprKey: 'gantry_mc', desc: '[2×2] 加工容量+2.5 / 大物加工・生産性激増', bonus: { mac: 18, des: 7 } },
-    { id: 'servo', name: '1000tサーボプレス', cost: 2800, w: 2, h: 2, phase: 'tryout', cap: 2.2, sprKey: 'servo', desc: '[2×2] トライ容量+2.2 / 成形性・量産力大幅UP', bonus: { adj: 15, fin: 6 } },
-    { id: 'smart_line', name: '自社スマートセル', cost: 8500, w: 2, h: 2, phase: 'any', cap: 1.0, capMap: { design: 1.2, machining: 1.5, finishing: 1.2, tryout: 1.5 }, sprKey: 'smart_line', desc: '[2×2] 全工程の容量UP＆能力大幅強化！', bonus: { des: 11, mac: 11, fin: 11, adj: 11 } },
+    { id: 'spotting_press', name: 'ダイスポッティングプレス', cost: 1950, w: 2, h: 2, phase: 'finishing', cap: 2.2, sprKey: 'spotting_press', desc: '仕上容量+2.2 / 型合わせ高速化＆トライ初期不具合-1〜2', bonus: { fin: 15, adj: 10 } },
+    { id: 'gantry_mc', name: '門型5面加工機', cost: 2400, w: 2, h: 2, phase: 'machining', cap: 2.5, sprKey: 'gantry_mc', desc: '加工容量+2.5 / 大物加工・生産性激増', bonus: { mac: 18, des: 7 } },
+    { id: 'servo', name: '1000tサーボプレス', cost: 2800, w: 2, h: 2, phase: 'tryout', cap: 2.2, sprKey: 'servo', desc: 'トライ容量+2.2 / 成形性・量産力大幅UP', bonus: { adj: 15, fin: 6 } },
+    { id: 'smart_line', name: '自社スマートセル', cost: 8500, w: 2, h: 2, phase: 'any', cap: 1.0, capMap: { design: 1.2, machining: 1.5, finishing: 1.2, tryout: 1.5 }, sprKey: 'smart_line', desc: '全工程の容量UP＆能力大幅強化！', bonus: { des: 11, mac: 11, fin: 11, adj: 11 } },
     // --- 3x2 (6マス超大型フラッグシップ・回転で2x3可) ---
-    { id: 'tandem_press', name: '大型タンデムプレスライン', cost: 4400, w: 3, h: 2, phase: 'tryout', cap: 3.2, sprKey: 'tandem_press', desc: '[3×2] トライ容量+3.2 / 3連門型ラインで量産力激増', bonus: { adj: 24, fin: 12 } },
-    { id: 'giga_cast', name: 'ギガキャスト大型成形機', cost: 9800, w: 3, h: 2, phase: 'tryout', cap: 3.4, capMap: { machining: 1.0, tryout: 3.4 }, sprKey: 'giga_cast', reqRd: 'giga_die_rd', desc: '[3×2] 超大型一体成形機！トライ容量+3.4・量産収益激増(要R&D)', bonus: { mac: 14, fin: 14, adj: 28 } }
+    { id: 'tandem_press', name: '大型タンデムプレスライン', cost: 4400, w: 3, h: 2, phase: 'tryout', cap: 3.2, sprKey: 'tandem_press', desc: 'トライ容量+3.2 / 3連門型ラインで量産力激増', bonus: { adj: 24, fin: 12 } },
+    { id: 'giga_cast', name: 'ギガキャスト大型成形機', cost: 9800, w: 3, h: 2, phase: 'tryout', cap: 3.4, capMap: { machining: 1.0, tryout: 3.4 }, sprKey: 'giga_cast', reqRd: 'giga_die_rd', desc: '超大型一体成形機！トライ容量+3.4・量産収益激増(要R&D)', bonus: { mac: 14, fin: 14, adj: 28 } }
   ];
 
   const FACILITY_SYNERGIES = [
