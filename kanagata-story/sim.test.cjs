@@ -580,3 +580,45 @@ test('優秀認定の段階制限：G1×★1連打は1回まで、★2/G2以上�
   assert.strictEqual(r3.hofCounted, true);
   assert.strictEqual(G.hallOfFameCount, 2);
 });
+
+test('現場トラブルは対象工程・部品でのみ抽選し、保留案件と再処理単独は除外', () => {
+  const G = sim.createInitialState();
+  sim.startMainProject(G, { ...G.draft, methodId: 'single', partId: 'bracket' });
+  const p = G.projects[0];
+  G.projects.unshift({ ...p, id: 'held', priority: 'hold', phase: 'tryout', partId: 'door' });
+  function incidents(phase, partId, methodId = 'tandem') {
+    Object.assign(p, { phase, partId, methodId });
+    const ids = new Set();
+    for (let i = 0; i < 128; i++) {
+      const ev = sim.pickContextualEvent(G, () => i / 128);
+      if (!sim.getShopIncident(ev.id)) continue;
+      assert.strictEqual(ev.projId, p.id);
+      ids.add(ev.id);
+    }
+    return [...ids].sort();
+  }
+  assert.deepStrictEqual(incidents('design', 'bracket'), ['wrong_part_no']);
+  assert.deepStrictEqual(incidents('machining', 'floor'), ['casting_rust', 'wrong_part_no']);
+  assert.deepStrictEqual(incidents('finishing', 'floor'), ['casting_rust', 'wrong_destination']);
+  const trial = ['pierce_break', 'product_rust', 'prototype_warp', 'trial_stock', 'wrong_destination'];
+  assert.deepStrictEqual(incidents('tryout', 'bracket', 'single'), trial);
+  assert.deepStrictEqual(incidents('tryout', 'door'), ['draw_split', ...trial]);
+  assert.deepStrictEqual(incidents('tryout', 'battery', 'giga'), ['wrong_destination']);
+  p.priority = 'hold';
+  assert.deepStrictEqual(incidents('tryout', 'door'), []);
+});
+
+test('ドロー割れの表面処理成功・精度変化と再改修の費用、別案の調整負荷', () => {
+  const G = sim.createInitialState();
+  sim.startMainProject(G, { ...G.draft, methodId: 'single', partId: 'bracket' });
+  const p = G.projects[0], money = G.money, bugs = p.bugs;
+  const [coat, adjust] = sim.getShopIncident('draw_split').choices;
+  assert.strictEqual(sim.resolveShopChoice(G, p, coat, () => 0.30), null);
+  const follow = sim.resolveShopChoice(G, p, coat, () => 0.29);
+  assert.strictEqual(follow.id, 'coat_drift');
+  assert.strictEqual(sim.resolveShopChoice(G, p, follow.choices[0]), null);
+  assert.strictEqual(sim.resolveShopChoice(G, p, adjust, () => 0), null);
+  assert.strictEqual(p.reworkCost, 80 + 80 + 125 + 35);
+  assert.strictEqual(G.money, money - p.reworkCost);
+  assert.strictEqual(p.bugs, bugs + 3);
+});

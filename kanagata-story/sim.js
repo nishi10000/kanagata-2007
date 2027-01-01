@@ -1623,6 +1623,110 @@
   }
 
   /* ==================== CONTEXTUAL EVENT PICKER ==================== */
+  // Each eligible incident gets one slot even when several jobs qualify.
+  const pressTry = p => p.phase === 'tryout' && p.methodId !== 'giga';
+  const shopIncidents = [
+    {
+      id: 'pierce_break', when: p => pressTry(p) && p.methodId !== 'hot',
+      icon: '💥', title: '特注ピアスパンチが破損！',
+      text: '穴抜きの途中で刃先が欠けた。「これ、カタログ品じゃないぞ。予備ももうない！」',
+      choices: [
+        { label: '特急で新作して交換', cost: 65 },
+        { label: '通常便で取り寄せて再調整', cost: 28, bugs: 2 }
+      ]
+    },
+    {
+      id: 'wrong_part_no', when: p => ['design', 'machining'].includes(p.phase),
+      icon: '📦', title: '設計が品番を間違えて発注！',
+      text: '「末尾の一桁、違ってます……」届いたのは長さ違いの部品。正しい品番で手配し直そう。',
+      choices: [
+        { label: '正規品を特急で再発注', cost: 42 },
+        { label: '返品して交換を待つ', cost: 8, setback: 7 }
+      ]
+    },
+    {
+      id: 'wrong_destination', when: p => ['finishing', 'tryout'].includes(p.phase),
+      icon: '🚚', title: 'トラックの行き先が違う！',
+      text: '「依頼書どおり本社に着きましたよ」運転手から電話だ。荷物を待っているのは隣県の工場だ！',
+      choices: [
+        { label: '別便を手配して時間に間に合わせる', cost: 48 },
+        { label: '先方に遅れを詫びて転送', cost: 15, trustLoss: 2 }
+      ]
+    },
+    {
+      id: 'trial_stock', when: pressTry,
+      icon: '📋', title: 'トライ材を使い切った！',
+      text: '条件を振って何度も打つうちに、確認用の一枚まで使ってしまった。同じ規格の材料を追加注文しよう。',
+      choices: [
+        { label: '特急で切り板を追加注文', cost: 55 },
+        { label: '定期便で追加して条件を再調整', cost: 24, bugs: 1 }
+      ]
+    },
+    {
+      id: 'draw_split', when: p => pressTry(p) && p.methodId !== 'hot' &&
+        ['inner_panel', 'floor', 'fender', 'door', 'hood'].includes(p.partId),
+      icon: '⚡', title: 'ドロー型の割れが止まらない！',
+      text: '何度打っても同じ角で製品が割れる。仕上げ担当が「型に表面処理をかければ止まりますよ」。処理後に寸法が変わるリスクもある。どうする？',
+      choices: [
+        { label: '表面処理に賭ける（30%で再改修）', cost: 80, coat: true },
+        { label: '型を改修して材料の流れを調整', cost: 35, bugs: 2 }
+      ]
+    },
+    {
+      id: 'coat_drift',
+      icon: '📏', title: '表面処理後に精度が変わった！',
+      text: '割れは止まった。ところが検具に載せると寸法が公差外だ。型を再改修して、もう一度表面処理をかけよう。',
+      choices: [
+        { label: '特急で再改修・再処理', cost: 125, bugs: 1 },
+        { label: '社内で再改修して再処理に出す', cost: 85, bugs: 3 }
+      ]
+    },
+    {
+      id: 'product_rust', when: pressTry,
+      icon: '🧽', title: '置き場がなくて製品に錆！',
+      text: '製品棚がいっぱいで、搬入口に仮置きしたトライ品に赤錆が浮いた。錆を落として検査し直そう。',
+      choices: [
+        { label: '専門業者に錆取りと再検査を依頼', cost: 32 },
+        { label: '全員で錆取りと置き場の整理', energy: 12 }
+      ]
+    },
+    {
+      id: 'casting_rust', when: p => ['machining', 'finishing'].includes(p.phase) &&
+        ['inner', 'frame', 'outer'].includes(getPart(p.partId).category),
+      icon: '🔧', title: '金型の鋳物に錆が出た！',
+      text: '「シートをめくったら、鋳物の合わせ面まで真っ赤です！」錆取りと防錆のやり直しだ。',
+      choices: [
+        { label: '応援を呼んで錆取り・防錆', cost: 38 },
+        { label: '作業を止めて自社で錆取り', setback: 6 }
+      ]
+    },
+    {
+      id: 'prototype_warp', when: pressTry,
+      icon: '📐', title: '保管中に部得品が変形！',
+      text: '重ね置きした一番下の部得品が反って、検具に収まらない。もう一度打って取り直し、今度は専用の台に載せよう。',
+      choices: [
+        { label: '臨時のプレス枠で再取得', cost: 68 },
+        { label: '次のトライで再取得・再検査', cost: 22, bugs: 2 }
+      ]
+    }
+  ];
+
+  function getShopIncident(id) {
+    return shopIncidents.find(item => item.id === id);
+  }
+
+  function resolveShopChoice(G, p, choice, rng = Math.random) {
+    const { cost = 0, bugs = 0, setback = 0, energy = 0, trustLoss = 0 } = choice;
+    G.money -= cost;
+    p.reworkCost = (p.reworkCost || 0) + cost;
+    p.bugs += bugs;
+    p.progress = Math.max(0, p.progress - setback);
+    G.trust = Math.max(0, G.trust - trustLoss);
+    if (energy) G.staff.forEach(st => { st.energy = Math.max(0, st.energy - energy); });
+    if (choice.coat && rng() < 0.30) return getShopIncident('coat_drift');
+    return null;
+  }
+
   function pickContextualEvent(G, rng = Math.random) {
     const mainProjs = (G.projects || []).filter(p => p.type === 'main' && p.priority !== 'hold');
     const machiningProjs = mainProjs.filter(p => p.phase === 'machining');
@@ -1669,6 +1773,11 @@
     if (G.staff.length >= 3) pool.push({ id: 'poach' });
     if (G.history.length >= 1) pool.push({ id: 'claim_call' });
 
+    for (const item of shopIncidents) {
+      if (!item.when) continue; // Follow-up cards only open from the preceding choice.
+      const target = mainProjs.find(item.when);
+      if (target) pool.push({ id: item.id, projId: target.id });
+    }
     const chosen = pool[Math.floor(rng() * pool.length)];
     if (chosen.id === 'tool_break') {
       const p = G.projects.find(x => x.id === chosen.projId);
@@ -2000,7 +2109,7 @@
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource,
     resolveWeeklyAssignments, trainStaff, checkUnlocks, checkMissions,
-    finishProject, evaluateYearAwards, pickContextualEvent, stepWeek, calcClearScore
+    finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, pickContextualEvent, stepWeek, calcClearScore
   };
 
   if (typeof module !== 'undefined' && module.exports) {

@@ -1579,10 +1579,38 @@
     render();
   }
 
+  function openShopIncident(item, p) {
+    const choices = item.choices.map((choice, i) => {
+      const effects = [
+        choice.cost && '-' + choice.cost + '万',
+        choice.bugs && '不具合+' + choice.bugs,
+        choice.setback && '進捗-' + choice.setback + '%',
+        choice.energy && '全員の気力-' + choice.energy,
+        choice.trustLoss && '信頼-' + choice.trustLoss
+      ].filter(Boolean).join('・');
+      return {
+        label: choice.label + '（' + effects + '）', cls: i ? 'gray' : 'orange',
+        onClick: () => {
+          const next = sim.resolveShopChoice(G, p, choice);
+          if (next) return openShopIncident(next, p);
+          showToast((choice.coat ? '割れが止まり、寸法も合格！' : choice.label) + ' ' + effects);
+        }
+      };
+    });
+    openEventCard(item.icon, item.title, '<b>' + p.title + '</b><br>' + item.text,
+      choices, '現場からの連絡・費用は案件の手戻り原価に計上', true);
+  }
+
   function handleRandomFactoryEvent(ev) {
     if (!ev) return;
     const s = G.staff[Math.floor(Math.random() * G.staff.length)];
     const p = ev.projId ? G.projects.find(x => x.id === ev.projId) : G.projects.find(x => x.type === 'main');
+
+    const incident = sim.getShopIncident(ev.id);
+    if (incident) {
+      if (p) openShopIncident(incident, p);
+      return;
+    }
 
     // Non-blocking instant minor positive events!
     if (ev.id === 'steel_scrap') {
