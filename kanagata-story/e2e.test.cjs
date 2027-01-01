@@ -472,6 +472,27 @@ async function runE2E() {
     assert.ok(awardTitle.includes('アワード授賞式'), `expected award ceremony modal right after audit, got: ${awardTitle}`);
     console.log('PASS E2E 8: ピクセル設備タップ・二重表記解消・375px重なり解消・12月納品→授賞式連鎖');
 
+    // 9. Double-tap zoom prevention & camera reset label
+    const zoomGuard = await evalJs(`(() => {
+      const btn = document.getElementById('cam-reset');
+      const touchBtn = getComputedStyle(btn).touchAction;
+      const touchBody = getComputedStyle(document.getElementById('modal-body')).touchAction;
+      const touchCanvas = getComputedStyle(document.getElementById('factory-canvas')).touchAction;
+      const dbl = new MouseEvent('dblclick', { bubbles: true, cancelable: true });
+      btn.dispatchEvent(dbl);
+      return { label: btn.textContent, touchBtn, touchBody, touchCanvas, dblPrevented: dbl.defaultPrevented };
+    })()`);
+    assert.strictEqual(zoomGuard.label, '戻');
+    assert.strictEqual(zoomGuard.touchBtn, 'manipulation');
+    assert.strictEqual(zoomGuard.touchBody, 'pan-y');
+    assert.strictEqual(zoomGuard.touchCanvas, 'none');
+    assert.strictEqual(zoomGuard.dblPrevented, true, 'dblclick must be defaultPrevented to avoid browser double-tap zoom');
+    await evalJs(`document.getElementById('cam-reset').click()`);
+    await sleep(100);
+    const resetToast = await evalJs(`document.getElementById('toast').textContent`);
+    assert.ok(resetToast.includes('標準に戻しました'), `expected reset toast, got: ${resetToast}`);
+    console.log('PASS E2E 9: ダブルタップ誤拡大防止・戻ボタンリセット通知');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

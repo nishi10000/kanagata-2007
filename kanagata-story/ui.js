@@ -1862,9 +1862,11 @@
   });
   document.getElementById('btn-bgm').addEventListener('click', () => { SFX.toggleBgm(); updateHUD(); });
   document.getElementById('btn-mute').addEventListener('click', () => { SFX.muted = !SFX.muted; if (!SFX.muted) SFX.tap(); updateHUD(); });
+  document.addEventListener('dblclick', e => { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', e => { e.preventDefault(); }, { passive: false });
   document.getElementById('cam-in').addEventListener('click', () => { SFX.tap(); renderer.zoomBy(0.25); });
   document.getElementById('cam-out').addEventListener('click', () => { SFX.tap(); renderer.zoomBy(-0.25); });
-  document.getElementById('cam-reset').addEventListener('click', () => { SFX.tap(); renderer.resetCamera(); });
+  document.getElementById('cam-reset').addEventListener('click', () => { SFX.tap(); renderer.resetCamera(); showToast('🔍 表示倍率を標準に戻しました'); });
 
   document.getElementById('btn-prio').addEventListener('click', () => {
     const p = G.projects.find(x => x.id === G.activeProjId);
