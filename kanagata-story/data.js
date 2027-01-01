@@ -96,6 +96,7 @@
     { id: 'night_unmanned', name: '夜間無人マシニング運転(FMS)', rp: 30, cost: 280, reqFactoryLv: 1, desc: '加工工程の週次進捗スピード+18%' },
     { id: 'stamping_iatf', name: '量産プレス品質保証(IATF)', rp: 35, cost: 320, reqFactoryLv: 1, desc: '社内量産プレス受託の週単価+25%＆同時受託枠+1' },
     { id: 'method_hot_rd', name: 'ホットスタンプ急冷金型技術', rp: 38, cost: 360, reqFactoryLv: 2, desc: '方式「ホットスタンプ型」解禁＆熱処理割れ確率半減' },
+    { id: 'outer_surface_rd', name: 'Aクラス外板サーフェス技術', rp: 28, cost: 260, reqFactoryLv: 1, desc: '外板の面ひずみ発生-25%＆大型設備保有でドアアウター受注を解禁' },
     { id: 'giga_die_rd', name: '一体成形ギガキャスト金型技術', rp: 55, cost: 600, reqFactoryLv: 2, desc: '方式「大型ダイカスト型」＆超大型設備「ギガキャスト成形機」解禁' }
   ];
 
@@ -117,7 +118,7 @@
     { id: 'ev_boom', name: 'EV急拡大!', desc: 'バッテリーケース/フロアパン売価1.4倍', parts: ['battery', 'floor'], payMult: 1.4, costMult: 1.0 },
     { id: 'safety_reg', name: '衝突安全規制!', desc: 'Bピラー/バンパー売価1.35倍', parts: ['bpillar', 'bumper', 'sill'], payMult: 1.35, costMult: 1.0 },
     { id: 'steel_up', name: '鋼材価格高騰!', desc: '全案件の材料費+15%', parts: [], payMult: 1.0, costMult: 1.15 },
-    { id: 'kei_hit', name: '軽自動車ブーム!', desc: 'ブラケット/ドア売価1.3倍', parts: ['bracket', 'door', 'hood'], payMult: 1.3, costMult: 1.0 }
+    { id: 'kei_hit', name: '軽自動車ブーム!', desc: 'ブラケット/ヒンジ/ドア売価1.3倍', parts: ['bracket', 'hinge_stay', 'inner_panel', 'door', 'hood'], payMult: 1.3, costMult: 1.0 }
   ];
 
   const OEMS = [
@@ -147,28 +148,44 @@
     { id: 'giga', name: '大型ダイカスト型', cost: 1350, unlock: false }
   ];
 
+  // 5-tier mold difficulty: ★1 small -> ★2 inner -> ★3 frame -> ★4 outer (A-class!) -> ★5 mega
   const PARTS = [
-    { id: 'bracket', name: 'ブラケット', unlock: true, pref: ['speed', 'cost'], hint: '量産ショット速度と低コスト化が鍵' },
-    { id: 'heatshield', name: '遮熱板', unlock: true, pref: ['yield', 'cost'], hint: '薄板の材料歩留まりと原価低減が重要' },
-    { id: 'door', name: 'ドアアウター', unlock: true, pref: ['tol', 'light'], hint: '外観の面公差精度と薄肉軽量化が命' },
-    { id: 'hood', name: 'ボンネット', unlock: true, pref: ['tol', 'light'], hint: 'チリ隙間の公差精度と軽量化を両立' },
-    { id: 'fender', name: 'フェンダー', unlock: false, pref: ['tol', 'setup'], hint: 'R面の公差精度と段取り替え性が効く' },
-    { id: 'seat', name: 'シートフレーム', unlock: false, pref: ['speed', 'dura'], hint: '高サイクル量産と型寿命の両立が鍵' },
-    { id: 'floor', name: 'フロアパン', unlock: false, pref: ['yield', 'dura'], hint: '大判ブランク歩留まりと耐久性が重要' },
-    { id: 'bpillar', name: 'Bピラー', unlock: false, pref: ['safety', 'light'], hint: '衝突安全性と軽量化の両立が最優先' },
-    { id: 'cross', name: 'クロスメンバー', unlock: false, pref: ['safety', 'dura'], hint: '骨格の衝突安全性と高硬度耐久が鍵' },
-    { id: 'sill', name: 'サイドシル', unlock: false, pref: ['safety', 'tol'], hint: '側面衝突強度と組付公差精度が重要' },
-    { id: 'bumper', name: 'バンパービーム', unlock: false, pref: ['safety', 'speed'], hint: '耐衝撃性と量産ショット速度が必須' },
-    { id: 'battery', name: 'EVバッテリーケース', unlock: false, pref: ['light', 'safety'], hint: '電費向けの軽量化と電池保護の安全性' }
+    // ★1 入門（小物・ステー：創業時から受注可能）
+    { id: 'bracket', name: 'ブラケット', stars: 1, category: 'small', catLabel: '小物・ステー', unlock: true, payMult: 0.95, costMult: 0.85, workMult: 0.88, deadlineAdd: 0, qualReqMult: 0.88, pref: ['speed', 'cost'], hint: '量産ショット速度と低コスト化が鍵', reqText: '初期から受注可能' },
+    { id: 'heatshield', name: '遮熱板', stars: 1, category: 'small', catLabel: '小物・ステー', unlock: true, payMult: 1.00, costMult: 0.90, workMult: 0.92, deadlineAdd: 0, qualReqMult: 0.92, pref: ['yield', 'cost'], hint: '薄板の材料歩留まりと原価低減が重要', reqText: '初期から受注可能' },
+    { id: 'hinge_stay', name: 'ヒンジ・ペダルステー', stars: 1, category: 'small', catLabel: '小物・ステー', unlock: true, payMult: 1.08, costMult: 0.95, workMult: 0.96, deadlineAdd: 0, qualReqMult: 0.95, pref: ['dura', 'tol'], hint: '厚板抜きと穴ピッチ公差・耐久性が重要', reqText: '初期から受注可能' },
+    // ★2 初級（中型インナ・機能部品）
+    { id: 'inner_panel', name: 'ドアインナパネル', stars: 2, category: 'inner', catLabel: '中型インナ', unlock: false, payMult: 1.22, costMult: 1.10, workMult: 1.04, deadlineAdd: 1, qualReqMult: 1.02, pref: ['yield', 'setup'], hint: '複雑絞り形状の歩留まりと段取り性が鍵', reqText: '要:自社プレス機＋納品実績1件以上' },
+    { id: 'seat', name: 'シートフレーム', stars: 2, category: 'inner', catLabel: '中型インナ', unlock: false, payMult: 1.28, costMult: 1.15, workMult: 1.06, deadlineAdd: 1, qualReqMult: 1.05, pref: ['speed', 'dura'], hint: '高サイクル量産と型寿命の両立が鍵', reqText: '要:自社プレス機＋(高速切削研修 or 納品2件)' },
+    // ★3 中級（大物床板・衝突骨格：6×6工場以上必須）
+    { id: 'floor', name: 'フロアパン', stars: 3, category: 'frame', catLabel: '大物・骨格', unlock: false, payMult: 1.48, costMult: 1.30, workMult: 1.14, deadlineAdd: 2, qualReqMult: 1.12, pref: ['yield', 'dura'], hint: '大判ブランク歩留まりと耐久性が重要', reqText: '要:6×6工場＋(手磨き合宿 or タンデム/トランスファー)' },
+    { id: 'sill', name: 'サイドシル', stars: 3, category: 'frame', catLabel: '大物・骨格', unlock: false, payMult: 1.55, costMult: 1.32, workMult: 1.15, deadlineAdd: 2, qualReqMult: 1.15, pref: ['safety', 'tol'], hint: '側面衝突強度と組付公差精度が重要', reqText: '要:6×6工場＋信頼度30以上' },
+    { id: 'bpillar', name: 'Bピラー', stars: 3, category: 'frame', catLabel: '大物・骨格', unlock: false, payMult: 1.65, costMult: 1.38, workMult: 1.18, deadlineAdd: 2, qualReqMult: 1.18, pref: ['safety', 'light'], hint: '衝突安全性と軽量化の両立が最優先', reqText: '要:6×6工場＋(CAE解析セミナー or 3D-CAE設置)' },
+    { id: 'cross', name: 'クロスメンバー', stars: 3, category: 'frame', catLabel: '大物・骨格', unlock: false, payMult: 1.68, costMult: 1.40, workMult: 1.18, deadlineAdd: 2, qualReqMult: 1.18, pref: ['safety', 'dura'], hint: '骨格の衝突安全性と高硬度耐久が鍵', reqText: '要:6×6工場＋(大手工場視察 or 2×2以上大型機)' },
+    { id: 'bumper', name: 'バンパービーム', stars: 3, category: 'frame', catLabel: '大物・骨格', unlock: false, payMult: 1.75, costMult: 1.42, workMult: 1.20, deadlineAdd: 2, qualReqMult: 1.20, pref: ['safety', 'speed'], hint: '耐衝撃性と量産ショット速度が必須', reqText: '要:6×6工場＋信頼度50以上' },
+    // ★4 上級（Aクラス外板アウター：金型メーカーの花形！）
+    { id: 'fender', name: 'フロントフェンダー', stars: 4, category: 'outer', catLabel: 'Aクラス外板', unlock: false, payMult: 1.88, costMult: 1.50, workMult: 1.22, deadlineAdd: 3, qualReqMult: 1.22, pref: ['tol', 'setup'], hint: '深いR面の面精度と段取り替え性が効く', reqText: '要:6×6工場＋優秀認定1回＋大型高精度機(5軸/門型/サーボ/スポッティング)' },
+    { id: 'door', name: 'ドアアウター', stars: 4, category: 'outer', catLabel: 'Aクラス外板', unlock: false, payMult: 2.05, costMult: 1.60, workMult: 1.26, deadlineAdd: 3, qualReqMult: 1.26, pref: ['tol', 'light'], hint: '外観Aクラス面ひずみゼロと薄肉軽量化が命', reqText: '要:6×6工場＋(優秀認定2回 or 外板R&D)＋5軸/門型MC＋大型プレス/型合わせ機' },
+    { id: 'hood', name: 'ボンネットアウター', stars: 4, category: 'outer', catLabel: 'Aクラス外板', unlock: false, payMult: 2.18, costMult: 1.68, workMult: 1.30, deadlineAdd: 3, qualReqMult: 1.30, pref: ['tol', 'light'], hint: '最大級外板！チリ隙間公差と鏡面面出しの極致', reqText: '要:ドアアウター解禁済＋(スポッティング/タンデム or 仕上38+/1級技能士)' },
+    // ★5 最難関（次世代超大型一体）
+    { id: 'battery', name: 'EVバッテリーケース', stars: 5, category: 'mega', catLabel: '超大型一体', unlock: false, payMult: 2.50, costMult: 1.85, workMult: 1.36, deadlineAdd: 4, qualReqMult: 1.36, pref: ['light', 'safety'], hint: '電費向け超大型一体成形と電池保護の最高峰', reqText: '要:8×8工場＋(欧州金型留学 or ギガキャストR&D)＋2×2以上大型機' }
   ];
 
+  const PART_BUG_POOLS = {
+    small: ['バリ発生', 'ピッチ送りズレ', '抜きダレ', 'かじり'],
+    inner: ['シワ', 'バリ発生', '穴位置ズレ', 'かじり'],
+    frame: ['スプリングバック', '割れ', 'ねじれ弾性回復', 'かじり'],
+    outer: ['面ひずみ(ヒケ)', 'サーフェスうねり', 'シワ', 'チリ隙間不良'],
+    mega: ['大型熱歪み', '充填・湯回り不良', 'スプリングバック', '面ひずみ(ヒケ)']
+  };
+
   const COMBO_TABLE = {
-    'single:bracket': 'A', 'single:heatshield': 'A', 'single:fender': 'A', 'single:battery': 'E',
-    'prog:bracket': 'S', 'prog:heatshield': 'S', 'prog:seat': 'S', 'prog:door': 'E', 'prog:floor': 'E', 'prog:battery': 'E',
-    'tandem:door': 'S', 'tandem:hood': 'S', 'tandem:fender': 'S', 'tandem:floor': 'A', 'tandem:bracket': 'E', 'tandem:heatshield': 'E',
-    'transfer:bpillar': 'S', 'transfer:cross': 'S', 'transfer:floor': 'S', 'transfer:sill': 'A', 'transfer:heatshield': 'E',
+    'single:bracket': 'A', 'single:heatshield': 'A', 'single:hinge_stay': 'A', 'single:inner_panel': 'A', 'single:fender': 'A', 'single:battery': 'E',
+    'prog:bracket': 'S', 'prog:heatshield': 'S', 'prog:hinge_stay': 'S', 'prog:inner_panel': 'A', 'prog:seat': 'S', 'prog:door': 'E', 'prog:floor': 'E', 'prog:battery': 'E',
+    'tandem:inner_panel': 'S', 'tandem:door': 'S', 'tandem:hood': 'S', 'tandem:fender': 'S', 'tandem:floor': 'A', 'tandem:bracket': 'E', 'tandem:heatshield': 'E', 'tandem:hinge_stay': 'E',
+    'transfer:inner_panel': 'A', 'transfer:bpillar': 'S', 'transfer:cross': 'S', 'transfer:floor': 'S', 'transfer:sill': 'A', 'transfer:heatshield': 'E',
     'hot:bpillar': 'S', 'hot:bumper': 'S', 'hot:sill': 'S', 'hot:cross': 'A', 'hot:heatshield': 'E', 'hot:door': 'E',
-    'giga:battery': 'S', 'giga:floor': 'S', 'giga:cross': 'A', 'giga:bracket': 'E', 'giga:fender': 'E'
+    'giga:battery': 'S', 'giga:floor': 'S', 'giga:cross': 'A', 'giga:bracket': 'E', 'giga:fender': 'E', 'giga:hinge_stay': 'E', 'giga:inner_panel': 'E'
   };
 
   const POLICIES = [
@@ -233,12 +250,12 @@
   ];
 
   const TRAININGS = [
-    { id: 'book', name: '専門書で学ぶ', cost: 40, rp: 4, stat: 'des', gain: 6, unlockPart: 'fender' },
-    { id: 'cut', name: '高速切削研修', cost: 60, rp: 5, stat: 'mac', gain: 6, unlockPart: 'seat' },
-    { id: 'hand', name: '手磨き合宿', cost: 60, rp: 5, stat: 'fin', gain: 6, unlockPart: 'floor' },
-    { id: 'cae_sem', name: 'CAE解析セミナー', cost: 110, rp: 8, stat: 'adj', gain: 8, unlockPart: 'bpillar' },
-    { id: 'tour', name: '大手工場視察', cost: 180, rp: 12, stat: 'all', gain: 5, unlockPart: 'cross' },
-    { id: 'abroad', name: '欧州金型留学', cost: 350, rp: 18, stat: 'all', gain: 10, unlockPart: 'battery' }
+    { id: 'book', name: '専門書で学ぶ', cost: 40, rp: 4, stat: 'des', gain: 6, note: '設計基礎力を強化' },
+    { id: 'cut', name: '高速切削研修', cost: 60, rp: 5, stat: 'mac', gain: 6, note: '★2シートフレーム解禁条件' },
+    { id: 'hand', name: '手磨き合宿', cost: 60, rp: 5, stat: 'fin', gain: 6, note: '★3フロアパン解禁条件' },
+    { id: 'cae_sem', name: 'CAE解析セミナー', cost: 110, rp: 8, stat: 'adj', gain: 8, note: '★3Bピラー解禁条件' },
+    { id: 'tour', name: '大手工場視察', cost: 180, rp: 12, stat: 'all', gain: 5, note: '★3クロスメンバー解禁条件' },
+    { id: 'abroad', name: '欧州金型留学', cost: 350, rp: 18, stat: 'all', gain: 10, note: '★5EVバッテリーケース解禁条件' }
   ];
 
   const FACTORIES = [
@@ -312,7 +329,7 @@
       deadlineDelta: -3,
       payMult: 1.55,
       methodId: 'single',
-      partPool: ['bracket', 'heatshield', 'fender', 'door']
+      partPool: ['bracket', 'heatshield', 'hinge_stay', 'inner_panel', 'fender', 'door']
     },
     {
       id: 'sales_urgent',
@@ -323,7 +340,7 @@
       deadlineDelta: -2,
       payMult: 1.48,
       methodId: 'prog',
-      partPool: ['bracket', 'heatshield', 'seat']
+      partPool: ['bracket', 'heatshield', 'hinge_stay', 'inner_panel', 'seat']
     }
   ];
 
@@ -333,7 +350,7 @@
   KG.data = {
     FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, FACILITY_ADDONS, RD_TECHS,
     CLIENT_RANKS, CERT_LEVELS, TRENDS,
-    OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, COMBO_TABLE, POLICIES,
+    OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, PART_BUG_POOLS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
     SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES

@@ -236,6 +236,15 @@
         if (trig.length) { SFX.fanfare(); renderer.addPopup(`★${trig[0].name}!`, '#d48c00', c, r); showToast(`✨ 相性発動！「${trig[0].name}」`); }
         else renderer.addPopup(`${f.name}完成!`, '#1a56b0', c, r);
       }
+      const unlockMsgs = sim.checkUnlocks(G);
+      if (unlockMsgs.length) {
+        const doorMsg = unlockMsgs.find(m => m.includes('ドアアウター'));
+        if (doorMsg) {
+          triggerCutin('外板参入!!', 'ドアアウター受注解禁！');
+          SFX.fanfare();
+        }
+        unlockMsgs.forEach(m => showToast(m));
+      }
       announceMissions(sim.checkMissions(G));
       buildMode.ghost = null;
       document.getElementById('build-confirm').classList.remove('show');
@@ -631,24 +640,33 @@
     const methodBtns = data.METHODS.filter(m => G.unlockedMethods[m.id]).map(m => `<button class="pick-btn ${m.id === d.methodId ? 'selected' : ''}" data-pick="method" data-id="${m.id}">${m.name} Lv${G.methodLv[m.id] || 1}</button>`).join('');
     const partBtns = data.PARTS.filter(pt => G.unlockedParts[pt.id]).map(pt => {
       const hot = G.activeTrend?.parts.includes(pt.id) ? '🔥' : '';
-      return `<button class="pick-btn ${pt.id === d.partId ? 'selected' : ''}" data-pick="part" data-id="${pt.id}">${hot}${pt.name}</button>`;
+      return `<button class="pick-btn ${pt.id === d.partId ? 'selected' : ''}" data-pick="part" data-id="${pt.id}">${hot}★${pt.stars || 1} ${pt.name}</button>`;
     }).join('');
+    const lockedParts = data.PARTS.filter(pt => !G.unlockedParts[pt.id])
+      .sort((a, b) => (a.stars || 1) - (b.stars || 1))
+      .slice(0, 4);
+    const lockedPartsHtml = lockedParts.length
+      ? `<div class="sec-title" style="margin-top:6px;">🔒 次ステップの未解放金型（成長目標）</div><div class="card-list">` +
+        lockedParts.map(pt => `<div class="item-card locked" style="padding:4px 7px;"><div class="item-info"><div class="item-name">★${pt.stars || 1} ${pt.name} <span class="tag tag-b">${pt.catLabel || ''}</span> <span class="tag tag-s">単価×${(pt.payMult || 1).toFixed(2)}</span></div><div class="item-sub">${pt.reqText || ''}</div></div></div>`).join('') +
+        `</div>`
+      : '';
     const polBtns = data.POLICIES.map(pl => `<button class="pick-btn ${pl.id === d.policyId ? 'selected' : ''}" data-pick="policy" data-id="${pl.id}">${pl.name}</button>`).join('');
     const trtBtns = data.TREATMENTS.map(t => `<button class="pick-btn ${t.id === (d.treatmentId || 'none') ? 'selected' : ''}" data-pick="treat" data-id="${t.id}">${t.name}${t.cost ? `(+${t.cost}万)` : ''}</button>`).join('');
 
     const cashAfter = G.money - quote.materialCost + quote.upfrontPay;
     const canAfford = cashAfter >= sim.getFactory(G).creditLimit;
+    const fitBadge = quote.equipFit ? `<span class="tag ${quote.equipFit.cls}">${quote.equipFit.label}</span>` : '';
 
     openModal('新規金型案件の企画・見積り',
       `<div class="quote-box ${quote.estProfitStd < 0 ? 'bad' : ''}">
-         <b>📊 事前QCD見積り</b>（標準品質で完遂した場合）<span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${quote.seriesOrder ? ' <span class="tag tag-s">🔗シリーズ受注+10%</span>' : ''}<br>
+         <b>📊 事前QCD見積り</b> <span class="tag tag-s">難易度 ★${part.stars || 1} ${part.catLabel || ''}</span> ${fitBadge}<br>
+         <span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${quote.seriesOrder ? ' <span class="tag tag-s">🔗シリーズ受注+10%</span>' : ''} ${quote.trendPay > 1 ? `<span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}<br>
          基準受注額:<b>${quote.baseContractPay}万</b>（着手金+<b>${quote.upfrontPay}万</b>即時入金）｜契約納期:<b>${quote.deadlineWeeks}週</b><br>
          初回材料費:<b>-${quote.materialCost}万</b>${quote.trtCostDiscounted ? '<small>(熱処理炉-40%)</small>' : ''}｜予想粗利:<b>${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</b>
-         ${quote.trendPay > 1 ? ` <span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}
        </div>
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
        <div class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
-       <div class="sec-title">3. 対象部品 ${knownTag}</div><div class="pill-grid">${partBtns}</div><div class="item-sub" style="margin:3px 0 6px;">💡 現場ヒント: ${part.hint}</div>
+       <div class="sec-title">3. 対象部品 ${knownTag}</div><div class="pill-grid">${partBtns}</div><div class="item-sub" style="margin:3px 0 6px;">💡 現場ヒント: ${part.hint}</div>${lockedPartsHtml}
        <div class="sec-title">4. 製作方針</div><div class="pill-grid">${polBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${pol.desc}</div>
        <div class="sec-title">5. 熱処理・表面処理</div><div class="pill-grid">${trtBtns}</div><div class="item-sub" style="margin-top:3px;">${trt.desc}</div>`,
       `<button class="btn orange full" id="btn-to-dir" ${canAfford ? '' : 'disabled'}>次へ：設計方向性（初回収支 ${quote.upfrontPay - quote.materialCost >= 0 ? '+' : ''}${quote.upfrontPay - quote.materialCost}万）</button>`,
@@ -797,7 +815,7 @@
       content = `<div class="sec-title">1. 教育・受験する社員を指名</div><div class="pill-grid" style="margin-bottom:6px;">${staffPills}</div>
         ${target ? `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${target.name}</b>（設:${target.des} 加:${target.mac} 仕:${target.fin} 調:${target.adj}）${sim.getCertLevel(target.certLv || 0).badge ? ` <span class="tag tag-cert">${sim.getCertLevel(target.certLv || 0).badge}</span>` : ''}</div>` : ''}
         <div class="sec-title">2. 研修メニュー</div><div class="card-list">` +
-        data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') +
+        data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}${t.note ? ` ｜ ${t.note}` : ''}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') +
         `</div><div class="sec-title" style="margin-top:8px;">3. 国家技能検定への挑戦（1級で第2特性習得！）</div>${examHtml}`;
     } else if (staffTab === 'job') {
       content = `<div class="card-list">` + G.staff.map(s => {
@@ -968,7 +986,8 @@
       const res = sim.researchTech(G, b.dataset.rd);
       if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
       SFX.fanfare();
-      triggerCutin('研究開発完了!', res.tech.name);
+      if (res.msgs.some(m => m.includes('ドアアウター'))) triggerCutin('外板参入!!', 'ドアアウター受注解禁！');
+      else triggerCutin('研究開発完了!', res.tech.name);
       if (res.msgs.length) res.msgs.forEach(m => showToast(m));
       else showToast(`🔬 「${res.tech.name}」を確立！`);
       saveGame(); updateHUD(); openEquipModal();
@@ -990,6 +1009,15 @@
       const next = data.FACTORIES[G.factoryLv + 1]; if (!next || G.money < next.moveCost) return;
       G.money -= next.moveCost; G.factoryLv = next.level; SFX.fanfare();
       sim.checkUnlocks(G).forEach(u => showToast(u));
+      const unlockMsgs = sim.checkUnlocks(G);
+      if (unlockMsgs.length) {
+        const doorMsg = unlockMsgs.find(m => m.includes('ドアアウター'));
+        if (doorMsg) {
+          triggerCutin('外板参入!!', 'ドアアウター受注解禁！');
+          SFX.fanfare();
+        }
+        unlockMsgs.forEach(m => showToast(m));
+      }
       announceMissions(sim.checkMissions(G));
       triggerCutin('工場拡張!!', `${next.name}（${next.grid}×${next.grid}）`);
       renderer.resizeCanvas(); renderer.resetCamera();
@@ -1141,7 +1169,8 @@
     } else {
       const salTot = G.staff.reduce((s, st) => s + (st.sal || 20), 0);
       const fixTot = salTot + sim.getFactory(G).upkeep + (G.bailoutDebt > 0 ? Math.min(25, G.bailoutDebt) : 0);
-      content = `<div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">🏭 ${escHtml(G.companyName || '浜風金型工業')}</div><div class="item-sub">${sim.getFactory(G).name}（${sim.getFactory(G).grid}×${sim.getFactory(G).grid}）</div></div><button class="btn" id="btn-rename-factory">名前変更</button></div>
+      const techGrade = sim.getCompanyTechGrade(G);
+      content = `<div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">🏭 ${escHtml(G.companyName || '浜風金型工業')} <span class="tag tag-s">${techGrade.title}</span></div><div class="item-sub">${sim.getFactory(G).name}（${sim.getFactory(G).grid}×${sim.getFactory(G).grid}）</div></div><button class="btn" id="btn-rename-factory">名前変更</button></div>
         <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">経営スコア: ${sim.calcClearScore(G).toLocaleString()} pt</div><div class="item-sub">優秀認定:${G.hallOfFameCount}回 / 受賞:${G.awards.length}回 / 累計粗利:${(G.stats?.totalProfit || 0).toLocaleString()}万</div></div></div>
         <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">月固定費 ${fixTot}万（与信下限 ${sim.getFactory(G).creditLimit}万）</div><div class="item-sub">給与${salTot}万＋維持費${sim.getFactory(G).upkeep}万${G.bailoutDebt > 0 ? '＋返済残' + G.bailoutDebt + '万' : ''}</div></div></div>
         <div class="card-list">

@@ -10,7 +10,7 @@
   const {
     FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, FACILITY_ADDONS, RD_TECHS,
     CLIENT_RANKS, CERT_LEVELS, TRENDS,
-    OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, COMBO_TABLE, POLICIES,
+    OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, PART_BUG_POOLS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
     SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES
@@ -72,6 +72,61 @@
     return !!(recentSame || activeSame);
   }
 
+  function getCompanyTechGrade(G) {
+    let maxStars = 1;
+    PARTS.forEach(pt => {
+      if (G.unlockedParts && G.unlockedParts[pt.id]) {
+        maxStars = Math.max(maxStars, pt.stars || 1);
+      }
+    });
+    const table = {
+      1: { level: 1, title: 'Lv.1 小物プレス型工房', stars: 1 },
+      2: { level: 2, title: 'Lv.2 内板・機能部品金型メーカー', stars: 2 },
+      3: { level: 3, title: 'Lv.3 骨格・構造部品金型メーカー', stars: 3 },
+      4: { level: 4, title: 'Lv.4 Aクラス外板認定マイスター', stars: 4 },
+      5: { level: 5, title: 'Lv.5 次世代超大型金型マザー工場', stars: 5 }
+    };
+    return table[maxStars] || table[1];
+  }
+
+  function evaluatePartEquipFit(G, partId) {
+    const part = getPart(partId);
+    const hasType = (ids) => (G.placed || []).some(p => ids.includes(p.type));
+    const cat = part.category || 'small';
+    if (cat === 'small') {
+      return { level: 'optimal', spdMult: 1.0, bugMult: 1.0, qualMult: 1.0, label: '◎小型ライン最適', cls: 'tag-a' };
+    }
+    if (cat === 'inner') {
+      const hasPress = hasType(['press', 'servo', 'tandem_press', 'spotting_press']);
+      return hasPress
+        ? { level: 'optimal', spdMult: 1.04, bugMult: 0.96, qualMult: 1.0, label: '◎内板プレス適合', cls: 'tag-a' }
+        : { level: 'ok', spdMult: 0.90, bugMult: 1.12, qualMult: 0.96, label: '△自社プレス推奨', cls: 'tag-b' };
+    }
+    if (cat === 'frame') {
+      const frameTypes = ['cae_soft', 'wire', 'mc5', 'gantry_mc', 'spotting_press', 'servo', 'tandem_press', 'heat_furnace', 'smart_line'];
+      const distinct = new Set((G.placed || []).map(p => p.type).filter(t => frameTypes.includes(t))).size;
+      if (distinct >= 2) return { level: 'master', spdMult: 1.06, bugMult: 0.90, qualMult: 1.05, label: '◎大物・骨格体制', cls: 'tag-s' };
+      if (distinct === 1) return { level: 'ok', spdMult: 1.0, bugMult: 1.0, qualMult: 1.0, label: '○骨格対応可', cls: 'tag-a' };
+      return { level: 'strained', spdMult: 0.82, bugMult: 1.25, qualMult: 0.92, label: '⚠大物設備不足(減速)', cls: 'tag-e' };
+    }
+    if (cat === 'outer') {
+      const p1 = hasType(['mc5', 'gantry_mc', 'smart_line']);
+      const p2 = hasType(['spotting_press', 'servo', 'tandem_press']);
+      const p3 = hasType(['cmm', 'cae_soft']) || !!(G.researched && G.researched.outer_surface_rd);
+      const cnt = (p1 ? 1 : 0) + (p2 ? 1 : 0) + (p3 ? 1 : 0);
+      if (cnt === 3) return { level: 'master', spdMult: 1.10, bugMult: 0.78, qualMult: 1.08, label: '👑外板フルライン完備!', cls: 'tag-s' };
+      if (cnt === 2) return { level: 'optimal', spdMult: 1.0, bugMult: 0.95, qualMult: 1.0, label: '◎外板対応ライン', cls: 'tag-a' };
+      return { level: 'strained', spdMult: 0.76, bugMult: 1.38, qualMult: 0.88, label: '⚠外板用大型機不足(面歪み増)', cls: 'tag-e' };
+    }
+    const m1 = hasType(['gantry_mc', 'smart_line']);
+    const m2 = hasType(['servo', 'tandem_press', 'giga_cast']);
+    const m3 = hasType(['cmm', 'cae_soft']);
+    const mCnt = (m1 ? 1 : 0) + (m2 ? 1 : 0) + (m3 ? 1 : 0);
+    if (mCnt === 3) return { level: 'master', spdMult: 1.12, bugMult: 0.80, qualMult: 1.08, label: '👑超大型マザー体制!', cls: 'tag-s' };
+    if (mCnt === 2) return { level: 'optimal', spdMult: 1.0, bugMult: 0.95, qualMult: 1.0, label: '◎大型対応', cls: 'tag-a' };
+    return { level: 'strained', spdMult: 0.72, bugMult: 1.40, qualMult: 0.86, label: '⚠超大型設備不足', cls: 'tag-e' };
+  }
+
   function comboMeta(rank) {
     if (rank === 'S') return { label: '傑作!!', mult: 1.4, cls: 'tag-s' };
     if (rank === 'A') return { label: '上々!', mult: 1.18, cls: 'tag-a' };
@@ -97,7 +152,7 @@
     const methodLv = {}; METHODS.forEach(m => { methodLv[m.id] = carry?.methodLv?.[m.id] || 1; });
 
     return {
-      schemaVersion: 7,
+      schemaVersion: 8,
       companyName: '浜風金型工業',
       tutStep: 0, tutDone: false, bailoutDebt: 0, lastBailoutYr: 0,
       introShown: false,
@@ -113,6 +168,7 @@
       discoveredSpecs: carry?.discoveredSpecs || {},
       discoveredDirParts: carry?.discoveredDirParts || {},
       claimedMissions: carry?.claimedMissions || {},
+      completedTrainings: {},
       researched: carry?.researched ? { ...carry.researched } : {},
       clientRep: { g1: 0, g2: 0, g3: 0, g4: 0, g5: 0, g6: 0, ...(carry?.clientRep || {}) },
       lastOemId: null,
@@ -240,12 +296,15 @@
   function migrateSave(parsed) {
     const base = createInitialState();
     if (!parsed || typeof parsed !== 'object') return base;
+    const prevSchema = parsed.schemaVersion || 0;
     const G = { ...base, ...parsed };
-    G.schemaVersion = 7;
+    G.schemaVersion = 8;
     G.stats = { maxConcurrent: 0, rushCleared: 0, totalProfit: 0, ...(parsed.stats || {}) };
     G.discoveredDirParts = { ...(parsed.discoveredDirParts || {}) };
     G.claimedMissions = { ...(parsed.claimedMissions || {}) };
+    G.completedTrainings = { ...(parsed.completedTrainings || {}) };
     G.researched = { ...(parsed.researched || {}) };
+    G.unlockedParts = { ...base.unlockedParts, ...(parsed.unlockedParts || {}), hinge_stay: true };
     G.clientRep = { g1: 0, g2: 0, g3: 0, g4: 0, g5: 0, g6: 0, ...(parsed.clientRep || {}) };
     G.lastOemId = parsed.lastOemId || null;
     G.lastPartId = parsed.lastPartId || null;
@@ -361,6 +420,15 @@
       oemId: h.oemId || 'g1',
       isRush: !!h.isRush
     }));
+
+    // Migration to v8 difficulty system: small 4x4 shops start at ★1 small parts (unless actively working on outer panels)
+    if (prevSchema < 8 && G.factoryLv === 0) {
+      const activeOuter = new Set(G.projects.filter(p => p.type === 'main').map(p => p.partId));
+      ['door', 'hood', 'fender'].forEach(pid => {
+        if (!activeOuter.has(pid)) G.unlockedParts[pid] = false;
+      });
+    }
+    checkUnlocks(G);
 
     return G;
   }
@@ -673,7 +741,11 @@
     } else if (techId === 'giga_die_rd') {
       G.unlockedMethods.giga = true;
       msgs.push('方式「大型ダイカスト型」＆「ギガキャスト大型成形機」解禁！');
+    } else if (techId === 'outer_surface_rd') {
+      msgs.push('Aクラス外板サーフェス技術確立！外板の面ひずみ発生-25%');
     }
+    const unlocks = checkUnlocks(G);
+    unlocks.forEach(u => msgs.push(u));
     return { ok: true, tech: t, msgs };
   }
 
@@ -772,7 +844,7 @@
     part.pref.forEach(k => { dirMatch += (p.dirs[k] || 0); });
     const dirBonus = Math.min(1.35, 1 + dirMatch * 0.035);
     const raw = (p.stats.prec + p.stats.prod + p.stats.dura + p.stats.form) * dirBonus;
-    const expected = 115 * oem.mult;
+    const expected = 115 * oem.mult * (part.qualReqMult || 1.0);
     let baseScore = Math.round((raw / expected) * 28);
     if (p.comboRank === 'S') baseScore += 4;
     if (p.comboRank === 'A') baseScore += 2;
@@ -795,10 +867,11 @@
     const trt = getTreatment(p.treatmentId || 'none');
 
     // Estimate weekly speed based on current state
+    const equipFit = evaluatePartEquipFit(G, p.partId);
     const mcBoost = ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25;
     const hasChief = G.staff.some(s => s.job === 'chief');
     const eff = p.priority === 'hold' ? 0.5 : (p.machEff || 1.0);
-    let estSpd = (3.4 + Math.max(1, staffPool.length) * 1.45 + mcBoost) * pol.spd * Math.max(0.45, eff);
+    let estSpd = (3.4 + Math.max(1, staffPool.length) * 1.45 + mcBoost) * pol.spd * Math.max(0.45, eff) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * equipFit.spdMult / (part.workMult || 1.0);
     if (hasChief) estSpd *= 1.1;
     if ((p.isRush || p.deadlineWeeks - p.elapsedWeeks <= 2) && staffPool.some(s => s.trait === 'firefighter')) estSpd *= 1.22;
     estSpd = Math.max(2.5, estSpd);
@@ -821,7 +894,7 @@
     let dirMatch = 0;
     part.pref.forEach(k => { dirMatch += (p.dirs?.[k] || 0); });
     const dirBonus = Math.min(1.35, 1 + dirMatch * 0.035);
-    const expected = 115 * oem.mult;
+    const expected = 115 * oem.mult * (part.qualReqMult || 1.0);
     let baseScore = Math.round(((projSum * dirBonus) / expected) * 28);
     if (p.comboRank === 'S') baseScore += 4;
     if (p.comboRank === 'A') baseScore += 2;
@@ -886,22 +959,24 @@
   function previewNewProjectQuote(G, draft) {
     const oem = getOem(draft.oemId);
     const method = getMethod(draft.methodId);
+    const part = getPart(draft.partId);
     const pol = getPolicy(draft.policyId);
     const trt = getTreatment(draft.treatmentId || 'none');
     const layout = computeLayoutBonuses(G);
     const rk = getClientRankInfo(G, draft.oemId);
     const seriesOrder = isSeriesOrderEligible(G, draft.oemId, draft.partId);
+    const equipFit = evaluatePartEquipFit(G, draft.partId);
     const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const trendPay = (G.activeTrend && G.activeTrend.parts.includes(draft.partId)) ? G.activeTrend.payMult : 1.0;
-    const materialCost = Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trtCost;
-    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (pol.deadlineDelta || 0));
+    const materialCost = Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost;
+    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
-    const baseContractPay = Math.round(oem.basePay * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
+    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     const estRevenueStd = Math.round(baseContractPay * trendPay * (draft.isLowball ? 0.72 : 1.0));
     const estProfitStd = estRevenueStd - materialCost - Math.round(deadlineWeeks * 12);
-    return { materialCost, deadlineWeeks, baseContractPay, upfrontPay, estRevenueStd, estProfitStd, trendPay, clientRank: rk, seriesOrder, trtCostDiscounted: layout.hasHeatFurnace && trt.cost > 0 };
+    return { materialCost, deadlineWeeks, baseContractPay, upfrontPay, estRevenueStd, estProfitStd, trendPay, clientRank: rk, seriesOrder, equipFit, trtCostDiscounted: layout.hasHeatFurnace && trt.cost > 0 };
   }
 
   /* ==================== PROJECT CREATION & MILESTONE QUEUE ==================== */
@@ -916,10 +991,10 @@
     const seriesOrder = !isRush && isSeriesOrderEligible(G, d.oemId, d.partId);
     const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
-    const materialCost = opts.materialCost ?? (Math.round(method.cost * oem.mult * pol.costMult * trendCost) + trtCost);
-    const deadlineWeeks = opts.deadlineWeeks ?? Math.max(6, oem.deadlineWeeks + (pol.deadlineDelta || 0) + (isRush ? -3 : 0));
+    const materialCost = opts.materialCost ?? (Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost);
+    const deadlineWeeks = opts.deadlineWeeks ?? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) + (isRush ? -3 : 0));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * pol.payMult * rk.payMult * seriesMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
     const initProg = (G.researched?.cad_std ? 6 : 0) + (seriesOrder ? 5 : 0);
 
@@ -1225,17 +1300,24 @@
     }
     target.jobLv[target.job] = Math.min(5, (target.jobLv[target.job] || 1) + 1);
     target.fire = 2.0; target.bubble = '成長した!'; target.bubbleT = 2.0;
-    let unlockedPart = null;
-    if (t.unlockPart && !G.unlockedParts[t.unlockPart]) {
-      G.unlockedParts[t.unlockPart] = true;
-      unlockedPart = t.unlockPart;
-    }
+    G.completedTrainings = G.completedTrainings || {};
+    G.completedTrainings[t.id] = true;
+    const prevUnlocked = { ...G.unlockedParts };
     const unlocks = checkUnlocks(G);
+    const unlockedPart = Object.keys(G.unlockedParts).find(pid => G.unlockedParts[pid] && !prevUnlocked[pid]) || null;
     return { ok: true, target, training: t, unlockedPart, unlocks };
   }
 
   function checkUnlocks(G) {
     const messages = [];
+    const hasType = (ids) => (G.placed || []).some(p => ids.includes(p.type));
+    const hasBig2x2 = hasType(['spotting_press', 'gantry_mc', 'servo', 'smart_line', 'tandem_press', 'giga_cast']);
+    const hasOwnPress = hasType(['press', 'servo', 'tandem_press', 'spotting_press', 'giga_cast']);
+    const hasHiMc = hasType(['mc5', 'gantry_mc', 'smart_line']);
+    const hasBigPress = hasType(['servo', 'tandem_press', 'spotting_press']);
+    const tr = G.completedTrainings || {};
+    const histLen = (G.history || []).length;
+
     const hasMc3 = G.staff.some(s => (s.jobLv.mc || 0) >= 3);
     const hasCad3 = G.staff.some(s => (s.jobLv.cad || 0) >= 3);
     const hasCae = G.staff.some(s => s.job === 'cae' || (s.jobLv.cae || 0) >= 1);
@@ -1243,8 +1325,44 @@
     if (hasCad3 && !G.unlockedMethods.transfer) { G.unlockedMethods.transfer = true; messages.push('🎉 新方式「トランスファー型」をひらめいた！'); }
     if (hasCae && !G.unlockedMethods.hot) { G.unlockedMethods.hot = true; messages.push('🎉 新方式「ホットスタンプ型」をひらめいた！'); }
     if (G.factoryLv >= 3 && !G.unlockedMethods.giga) { G.unlockedMethods.giga = true; messages.push('🎉 新方式「大型ダイカスト型」が解放！'); }
-    if (G.trust >= 35 && !G.unlockedParts.sill) { G.unlockedParts.sill = true; messages.push('🎉 新部品「サイドシル」受注可能！'); }
-    if (G.trust >= 55 && !G.unlockedParts.bumper) { G.unlockedParts.bumper = true; messages.push('🎉 新部品「バンパービーム」受注可能！'); }
+
+    const unlockPart = (id, msg) => {
+      if (!G.unlockedParts[id]) { G.unlockedParts[id] = true; messages.push(msg); }
+    };
+    if (hasOwnPress && histLen >= 1) {
+      unlockPart('inner_panel', '🎉 ★2 中型インナ「ドアインナパネル」受注可能！');
+    }
+    if (hasOwnPress && (tr.cut || histLen >= 2)) {
+      unlockPart('seat', '🎉 ★2 中型インナ「シートフレーム」受注可能！');
+    }
+    if (G.factoryLv >= 1 && (tr.hand || G.unlockedMethods.tandem || G.unlockedMethods.transfer)) {
+      unlockPart('floor', '🎉 ★3 大物・骨格「フロアパン」受注可能！');
+    }
+    if (G.factoryLv >= 1 && G.trust >= 30) {
+      unlockPart('sill', '🎉 ★3 大物・骨格「サイドシル」受注可能！');
+    }
+    if (G.factoryLv >= 1 && (tr.cae_sem || hasType(['cae_soft']))) {
+      unlockPart('bpillar', '🎉 ★3 大物・骨格「Bピラー」受注可能！');
+    }
+    if (G.factoryLv >= 1 && (tr.tour || hasBig2x2)) {
+      unlockPart('cross', '🎉 ★3 大物・骨格「クロスメンバー」受注可能！');
+    }
+    if (G.factoryLv >= 1 && G.trust >= 50) {
+      unlockPart('bumper', '🎉 ★3 大物・骨格「バンパービーム」受注可能！');
+    }
+    if (G.factoryLv >= 1 && G.hallOfFameCount >= 1 && (hasHiMc || hasBigPress)) {
+      unlockPart('fender', '✨ ★4 Aクラス外板「フロントフェンダー」参入！');
+    }
+    if (G.factoryLv >= 1 && (G.hallOfFameCount >= 2 || G.researched?.outer_surface_rd) && hasHiMc && hasBigPress) {
+      unlockPart('door', '🏆 【悲願達成】Aクラス外板「ドアアウター」の受注資格を獲得！');
+    }
+    const hasFinMaster = G.staff.some(s => (s.fin || 0) >= 38 || (s.certLv || 0) >= 2);
+    if (G.unlockedParts.door && (hasType(['spotting_press', 'tandem_press']) || hasFinMaster)) {
+      unlockPart('hood', '👑 ★4 Aクラス外板「ボンネットアウター」受注可能！');
+    }
+    if (G.factoryLv >= 2 && (tr.abroad || G.researched?.giga_die_rd) && hasBig2x2) {
+      unlockPart('battery', '🚀 ★5 超大型一体「EVバッテリーケース」受注可能！');
+    }
     return messages;
   }
 
@@ -1598,8 +1716,10 @@
       const isUrgent = p.isRush || (p.deadlineWeeks - p.elapsedWeeks <= 2);
 
       if (p.phase !== 'tryout') {
+        const part = getPart(p.partId);
+        const equipFit = evaluatePartEquipFit(G, p.partId);
         const nightMult = (p.phase === 'machining' && G.researched?.night_unmanned) ? 1.18 : 1.0;
-        const baseSpd = (3.4 + assigned.length * 1.45 + ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25) * pol.spd * (p.machEff || 1.0) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * nightMult;
+        const baseSpd = (3.4 + assigned.length * 1.45 + ((layout.counts.mc || 0) + (layout.counts.mc5 || 0) + (layout.counts.gantry_mc || 0) * 2) * 0.25) * pol.spd * (p.machEff || 1.0) * layout.aisleSpdMult * (1 + layout.addonSpdBonus) * nightMult * equipFit.spdMult / (part.workMult || 1.0);
         let spd = baseSpd;
         if (hasChief) spd *= 1.1;
         if (isUrgent && assigned.some(s => staffHasTrait(s, 'firefighter'))) spd *= 1.22;
@@ -1666,7 +1786,7 @@
 
           const trt = getTreatment(p.treatmentId);
           const trtGainMult = targetKey === 'dura' ? trt.duraMult : (targetKey === 'form' ? trt.formMult : 1.0);
-          const gain = Math.max(1, Math.round((baseVal / 9.2) * cMeta.mult * layout.synMult * pol.qual * leadMult * energyMult * jobMult * certMult * traitMult * ojtMult * rnd * trtGainMult));
+          const gain = Math.max(1, Math.round((baseVal / 9.2) * cMeta.mult * layout.synMult * pol.qual * leadMult * energyMult * jobMult * certMult * traitMult * ojtMult * equipFit.qualMult * rnd * trtGainMult));
           p.stats[targetKey] += gain;
           const ecoMult = traits.reduce((m, tr) => m * (tr.energyCostMult || 1.0), 1.0);
           const eCost = Math.max(1, Math.round(3 * ecoMult));
@@ -1688,10 +1808,16 @@
         const totalAdj = assigned.reduce((sum, s) => sum + s.adj + (s.job === 'cae' ? 35 : 0), 0) + layout.adjBonus * 3;
         const traitBugMult = assigned.some(s => staffHasTrait(s, 'stethoscope')) ? 0.75 : 1.0;
         const trt = getTreatment(p.treatmentId);
-        const bugProb = (oem.bugRate * trt.bugMult * traitBugMult * layout.addonBugMult) / (1 + totalAdj / 110);
+        let outerBugMult = 1.0;
+        if (part.category === 'outer') {
+          if (G.researched?.outer_surface_rd) outerBugMult *= 0.75;
+          if (assigned.some(s => (s.fin || 0) >= 40) || layout.counts.spotting_press) outerBugMult *= 0.85;
+        }
+        const bugProb = (oem.bugRate * trt.bugMult * traitBugMult * layout.addonBugMult * equipFit.bugMult * outerBugMult) / (1 + totalAdj / 110);
         if (rng() < bugProb) {
           p.bugs++;
-          const bName = BUG_NAMES[Math.floor(rng() * BUG_NAMES.length)];
+          const bugPool = (PART_BUG_POOLS && PART_BUG_POOLS[part.category]) || BUG_NAMES;
+          const bName = bugPool[Math.floor(rng() * bugPool.length)];
           res.popups.push({ text: `👾${bName}!`, color: '#e02828', c: 2.8, r: 2.2 });
           res.triggers.push(`⚠ ${p.title}：${bName}発生（残${p.bugs}件）`);
         }
@@ -1771,7 +1897,7 @@
     SAVE_KEY,
     getFacility, getFactory, getFloorType, getAddon, getRdTech, getJob, getTrait, getCertLevel,
     getStaffTraits, staffHasTrait, getEffectiveSize, getClientRankInfo, isSeriesOrderEligible,
-    getOem, getMethod, getPart, getPolicy, getTreatment,
+    getOem, getMethod, getPart, getPolicy, getTreatment, getCompanyTechGrade, evaluatePartEquipFit,
     getComboRank, comboMeta, getMaxProjects, canAcceptProject,
     createInitialState, normalizeProject, migrateSave,
     getFootprint, getPlacedAt, canPlaceAt, minItemDist, itemHasAdjacentFloor, itemOnFloor,

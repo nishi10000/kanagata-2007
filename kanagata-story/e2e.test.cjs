@@ -108,6 +108,10 @@ async function runE2E() {
     // 2. Order 2 projects, verify 0% QCD projection is NOT Q 4点, cutin does not overlap assign modal, and quick staff assign works
     await evalJs(`document.getElementById('dock-new').click()`);
     await sleep(150);
+    // Verify ★1 difficulty system: door outer is locked goal, not immediately selectable
+    const newModalTxt = await evalJs(`document.getElementById('modal-body').textContent`);
+    assert.ok(newModalTxt.includes('★1 ブラケット') && newModalTxt.includes('次ステップの未解放金型'), 'new project modal must display ★1 parts and locked progression goals');
+    assert.ok(newModalTxt.includes('ドアインナパネル') && !newModalTxt.includes('★4 ドアアウター'), 'initial locked goals must show ★2 inner panel and door outer must not be selectable');
     await evalJs(`document.getElementById('btn-to-dir').click()`);
     await sleep(120);
     // Check footer buttons are on the same horizontal row

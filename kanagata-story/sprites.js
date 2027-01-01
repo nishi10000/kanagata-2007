@@ -495,7 +495,7 @@
       abBox(0.74, 0.56, 0.94, 0.84, 2, 13, P_PRESS_RED);
       setAnchor(0.5, 0.45, 28);
     } else if (sprKey === 'wire') {
-      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
+      shadow(0.04, 0.05, mw - 0.04, mh - 0.05, 0.24);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 4, P_CAST);
       box(0.08, 0.08, 1.15, 0.42, 4, 30, P_IVORY);
       box(0.14, 0.14, 0.48, 0.42, 18, 28, P_YELLOW);
@@ -511,7 +511,7 @@
       else faceRight(pAb.b0, pAb.b1, pAb.a1, 10, 18, '#0284c7', '#0f172a');
       setTower(1.80, 0.24, 25, 'green');
     } else if (sprKey === 'cae') {
-      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
+      shadow(0.04, 0.05, mw - 0.04, mh - 0.05, 0.24);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 3, P_DARK);
       [0.08, 0.56, 1.04].forEach((u, i) => {
         box(u, 0.10, u + 0.44, 0.58, 3, 33, P_DARK);
@@ -534,10 +534,10 @@
       }
       setTower(0.20, 0.18, 33, 'green');
     } else if (sprKey === 'mc5') {
-      shadow(0.03, 0.05, effW - 0.03, effH - 0.05, 0.26);
+      shadow(0.03, 0.05, mw - 0.03, mh - 0.05, 0.26);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 5, P_CAST);
       if (rot === 0) hazardLeft(0.08, 1.48, 0.94, 1, 4, 8);
-      else hazardRight(0.08, 1.48, 0.94, 1, 4, 8);
+      else hazardRight(0.08, 1.48, 0.96, 1, 4, 8);
       box(0.06, 0.08, 1.46, 0.88, 5, 34, P_IVORY);
       box(0.06, 0.08, 1.46, 0.88, 27, 34, P_IND_BLUE);
       box(0.14, 0.14, 1.38, 0.80, 34, 39, P_STEEL);
@@ -558,7 +558,7 @@
       box(1.62, 0.24, 1.96, 0.74, 0, 11, P_YELLOW);
       setTower(1.32, 0.16, 39, 'green');
     } else if (sprKey === 'cmm') {
-      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.24);
+      shadow(0.04, 0.05, mw - 0.04, mh - 0.05, 0.24);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 2, P_IVORY);
       box(0.08, 0.12, 1.38, 0.88, 2, 13, P_CAST);
       box(0.08, 0.12, 1.38, 0.88, 13, 17, P_GRANITE);
@@ -573,7 +573,7 @@
       box(1.56, 0.26, 1.86, 0.66, 13, 24, P_DARK);
       setTower(0.66, 0.16, 38, 'green');
     } else if (sprKey === 'heat_furnace') {
-      shadow(0.04, 0.05, effW - 0.04, effH - 0.05, 0.26);
+      shadow(0.04, 0.05, mw - 0.04, mh - 0.05, 0.26);
       abBox(0.04, 0.06, effW - 0.04, effH - 0.06, 0, 4, P_CAST);
       box(0.08, 0.14, 1.38, 0.86, 4, 10, P_DARK);
       box(0.06, 0.16, 1.40, 0.84, 10, 30, P_STEEL);
@@ -703,7 +703,7 @@
     } else if (sprKey === 'tandem_press') {
       // 3x2 Unified Industrial Tandem Press Line (Ivory + Deep Teal — 3 coherent portals!)
       const slideDrop = frame === 1 ? 6 : 0;
-      shadow(0.03, 0.04, effW - 0.03, effH - 0.04, 0.32);
+      shadow(0.03, 0.04, mw - 0.03, mh - 0.04, 0.32);
       abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 5, P_CAST);
       if (rot === 0) hazardLeft(0.08, 2.92, 1.96, 1, 4, 16);
       else hazardRight(0.08, 2.92, 1.96, 1, 4, 16);
@@ -740,7 +740,7 @@
       setTower(2.80, 0.28, 54, frame === 1 ? 'red' : 'green');
     } else if (sprKey === 'giga_cast') {
       // 3x2 Giga-Casting Mega Die-Casting Machine (Z-buffer renders tie-bars cleanly through platens!)
-      shadow(0.03, 0.04, effW - 0.03, effH - 0.04, 0.32);
+      shadow(0.03, 0.04, mw - 0.03, mh - 0.04, 0.32);
       abBox(0.04, 0.04, effW - 0.04, effH - 0.04, 0, 5, P_DARK);
       if (rot === 0) hazardLeft(0.08, 2.92, 1.96, 1, 4, 16);
       else hazardRight(0.08, 2.92, 1.96, 1, 4, 16);

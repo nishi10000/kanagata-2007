@@ -161,7 +161,7 @@ test('旧v5形式セーブデータ(単一G.project進行中)の完全マイグ�
     history: [{ year: 1, month: 10, title: '単発×ブラケット', total: 29, bugsLeft: 0 }]
   };
   const migrated = sim.migrateSave(legacyV5);
-  assert.strictEqual(migrated.schemaVersion, 7);
+  assert.strictEqual(migrated.schemaVersion, 8);
   assert.strictEqual(migrated.projects.length, 1);
   assert.strictEqual(migrated.project, undefined);
   assert.strictEqual(migrated.projects[0].title, '順送型×ブラケット');
@@ -251,7 +251,7 @@ test('マルチタイル(2×1/2×2/3×2)回転配置判定と旧セーブ大型�
     ]
   };
   const mig = sim.migrateSave(legacyBig);
-  assert.strictEqual(mig.schemaVersion, 7);
+  assert.strictEqual(mig.schemaVersion, 8);
   const seenCells = new Set();
   mig.placed.forEach(p => {
     sim.getFootprint(p.c, p.r, p.type, p.rot || 0).forEach(fc => {
@@ -386,4 +386,46 @@ test('国家技能検定(2級→1級第2特性習得)と親方×若手OJT成長'
   const beforeDes = rookie.des;
   sim.stepWeek(G, { rng: () => 0.05 });
   assert.ok(rookie.des > beforeDes, 'OJT rookie should gain stat when paired with certified mentor');
+});
+
+test('金型難易度(★1〜★5)：創業時は★1小物のみ・40万研修で外板非解禁・大型機＋R&Dでドアアウター解禁', () => {
+  const G = sim.createInitialState();
+  // Initial state: only ★1 parts unlocked
+  assert.strictEqual(G.unlockedParts.bracket, true);
+  assert.strictEqual(G.unlockedParts.heatshield, true);
+  assert.strictEqual(G.unlockedParts.hinge_stay, true);
+  assert.strictEqual(G.unlockedParts.door, false, 'door outer must be locked initially');
+  assert.strictEqual(G.unlockedParts.hood, false, 'hood outer must be locked initially');
+  assert.strictEqual(G.unlockedParts.fender, false, 'fender outer must be locked initially');
+  assert.strictEqual(sim.getCompanyTechGrade(G).level, 1);
+
+  // Cheap 40万 'book' training must NOT unlock fender
+  G.money = 500; G.rp = 50;
+  const trRes = sim.trainStaff(G, G.staff[0].id, 'book');
+  assert.strictEqual(trRes.ok, true);
+  assert.strictEqual(G.unlockedParts.fender, false, 'book training alone must not unlock ★4 fender');
+
+  // Legacy 4x4 save with door unlocked (no active door project) locks outer panels on migration
+  const legacy4x4 = { schemaVersion: 7, factoryLv: 0, money: 500, unlockedParts: { bracket: true, heatshield: true, door: true, hood: true } };
+  const mig4x4 = sim.migrateSave(legacy4x4);
+  assert.strictEqual(mig4x4.unlockedParts.door, false);
+  assert.strictEqual(mig4x4.unlockedParts.hood, false);
+  assert.strictEqual(mig4x4.unlockedParts.hinge_stay, true);
+
+  // Quote scaling: ★4 door costs & pays far more than ★1 bracket
+  const qSmall = sim.previewNewProjectQuote(G, { oemId: 'g1', methodId: 'prog', partId: 'bracket', policyId: 'normal', treatmentId: 'none', dirs: G.draft.dirs });
+  const qOuter = sim.previewNewProjectQuote(G, { oemId: 'g1', methodId: 'prog', partId: 'door', policyId: 'normal', treatmentId: 'none', dirs: G.draft.dirs });
+  assert.ok(qOuter.baseContractPay > qSmall.baseContractPay * 1.8, '★4 door must pay much more than ★1 bracket');
+  assert.ok(qOuter.materialCost > qSmall.materialCost * 1.5, '★4 door must have higher die material cost');
+  assert.strictEqual(sim.evaluatePartEquipFit(G, 'door').level, 'strained');
+
+  // Upgrading to 6x6 + mc5 + servo + outer_surface_rd unlocks door outer & reaches Lv.4 tech grade!
+  G.factoryLv = 1; G.money = 10000; G.rp = 200;
+  G.placed.push({ id: 50, type: 'mc5', c: 0, r: 4, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  G.placed.push({ id: 51, type: 'servo', c: 2, r: 4, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  const rdRes = sim.researchTech(G, 'outer_surface_rd');
+  assert.strictEqual(rdRes.ok, true);
+  assert.strictEqual(G.unlockedParts.door, true, 'door outer should unlock with 6x6 + mc5 + servo + outer_surface_rd');
+  assert.strictEqual(sim.getCompanyTechGrade(G).level, 4);
+  assert.strictEqual(sim.evaluatePartEquipFit(G, 'door').level, 'master');
 });
