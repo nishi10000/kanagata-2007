@@ -156,6 +156,15 @@ async function runE2E() {
     // Order project #2 (single x door = B rank unverified)
     await evalJs(`document.getElementById('dock-new').click()`);
     await sleep(120);
+    const quoteAfter1 = await evalJs(`(() => {
+      const t = document.getElementById('modal-title').textContent;
+      const mb = document.getElementById('modal-body');
+      return { title: t, h: mb.getBoundingClientRect().height, scrollTop: mb.scrollTop, textLen: mb.textContent.trim().length };
+    })()`);
+    assert.strictEqual(quoteAfter1.title, '新規金型案件の企画・見積り', `unexpected modal title after order #1: ${quoteAfter1.title}`);
+    assert.ok(quoteAfter1.h >= 200, `quote modal body collapsed after order #1: height=${quoteAfter1.h}`);
+    assert.strictEqual(quoteAfter1.scrollTop, 0, `quote modal must open at scrollTop=0, got ${quoteAfter1.scrollTop}`);
+    assert.ok(quoteAfter1.textLen > 100, `quote modal content appears blank after order #1: len=${quoteAfter1.textLen}`);
     await evalJs(`document.querySelector('[data-pick=part][data-id=heatshield]').click()`);
     await sleep(80);
     await evalJs(`document.getElementById('btn-to-dir').click()`);
@@ -650,21 +659,50 @@ async function runE2E() {
     await evalJs(`document.getElementById('modal-close').click()`);
     await sleep(100);
 
-    // New project modal KPI grid & collapsible goal fold
+    // Verify quote modal resets scrollTop after scrolling another modal (#dock-equip) and preserves scroll on option pick
+    await evalJs(`document.getElementById('dock-equip').click()`);
+    await sleep(140);
+    await evalJs(`(() => { const mb = document.getElementById('modal-body'); mb.scrollTop = mb.scrollHeight; })()`);
+    await sleep(60);
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
     await evalJs(`document.getElementById('dock-new').click()`);
     await sleep(160);
     const npCheck = await evalJs(`(() => {
+      const title = document.getElementById('modal-title').textContent;
       const kpis = document.querySelectorAll('.quote-kpi-grid .quote-kpi').length;
       const fold = document.querySelector('details.goal-fold');
       const mb = document.getElementById('modal-body');
       const foot = document.getElementById('modal-foot').getBoundingClientRect();
-      return { kpis, hasFold: !!fold, foldOpen: fold ? fold.open : false, overflowX: mb.scrollWidth > mb.clientWidth + 1, footVisible: foot.bottom <= window.innerHeight + 2 };
+      return {
+        title,
+        h: mb.getBoundingClientRect().height,
+        scrollTop: mb.scrollTop,
+        textLen: mb.textContent.trim().length,
+        kpis,
+        hasFold: !!fold,
+        foldOpen: fold ? fold.open : false,
+        overflowX: mb.scrollWidth > mb.clientWidth + 1,
+        footVisible: foot.bottom <= window.innerHeight + 2
+      };
     })()`);
+    assert.strictEqual(npCheck.title, '新規金型案件の企画・見積り');
+    assert.ok(npCheck.h >= 200, `new project modal body height too small: ${npCheck.h}`);
+    assert.strictEqual(npCheck.scrollTop, 0, `new project modal must reset scrollTop after equip modal scroll, got ${npCheck.scrollTop}`);
+    assert.ok(npCheck.textLen > 100, `new project modal body appears blank: len=${npCheck.textLen}`);
     assert.strictEqual(npCheck.kpis, 4, `expected 4 quote KPI cells, got ${npCheck.kpis}`);
     assert.strictEqual(npCheck.hasFold, true, 'expected collapsible goal-fold for locked parts');
     assert.strictEqual(npCheck.overflowX, false, 'new project modal must not overflow horizontally');
     assert.strictEqual(npCheck.footVisible, true, 'new project modal footer must stay within viewport');
     await saveShot('newproj_ux_375.png');
+    const scrollPreserve = await evalJs(`(() => {
+      const mb = document.getElementById('modal-body');
+      mb.scrollTop = 180;
+      const before = mb.scrollTop;
+      document.querySelector('[data-pick=policy][data-id=quality]').click();
+      return { before, after: mb.scrollTop };
+    })()`);
+    assert.ok(scrollPreserve.before > 0 && Math.abs(scrollPreserve.after - scrollPreserve.before) <= 20, `expected scroll preservation on option pick, got ${JSON.stringify(scrollPreserve)}`);
     await evalJs(`document.getElementById('modal-close').click()`);
     await sleep(100);
 

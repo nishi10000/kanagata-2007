@@ -170,7 +170,7 @@
     ));
     document.getElementById('stage-wrap')?.classList.add('build-active');
     document.getElementById('build-banner').classList.add('show');
-    closeModal();
+    closeModal(false);
     updateHUD();
   }
 
@@ -528,12 +528,13 @@
     mFoot.classList.remove('stack');
     modalOpen = true;
     mTitle.textContent = title;
-    mBody.innerHTML = bodyHtml;
     mFoot.innerHTML = footHtml;
     mFoot.style.display = footHtml ? 'flex' : 'none';
     mClose.style.display = closable ? 'inline-block' : 'none';
     document.getElementById('modal-sec-note').textContent = secNote;
     backdrop.classList.add('open');
+    mBody.innerHTML = bodyHtml;
+    mBody.scrollTop = 0;
     updateTutorialHint();
   }
 
@@ -541,7 +542,13 @@
     modalOpen = false;
     backdrop.classList.remove('open');
     updateHUD();
-    if (flushQueue) setTimeout(flushMilestoneQueue, 120);
+    if (flushQueue) {
+      if (G.activeAudit || G.activeIncident || G.pendingAudits?.length || G.milestoneQueue?.length) {
+        flushMilestoneQueue();
+      } else {
+        setTimeout(flushMilestoneQueue, 60);
+      }
+    }
   }
   mClose.addEventListener('click', () => { SFX.tap(); closeModal(); });
   backdrop.addEventListener('click', e => { if (e.target === backdrop && mClose.style.display !== 'none') { SFX.tap(); closeModal(); } });
@@ -770,7 +777,29 @@
     if (!sim.canAcceptProject(G, false)) {
       showToast('受注枠がいっぱいです（拡張で枠増設）'); return;
     }
-    const d = G.draft, oem = sim.getOem(d.oemId), pol = sim.getPolicy(d.policyId), trt = sim.getTreatment(d.treatmentId || 'none');
+    const d = G.draft || (G.draft = {
+      oemId: 'g1', methodId: 'single', partId: 'bracket', policyId: 'normal', treatmentId: 'none',
+      dirs: { tol: 2, yield: 2, speed: 2, dura: 2, light: 0, cost: 2, setup: 0, safety: 0 }
+    });
+    if (!data.OEMS.some(o => o.id === d.oemId && G.unlockedOems[o.id])) {
+      d.oemId = (data.OEMS.find(o => G.unlockedOems[o.id]) || data.OEMS[0]).id;
+    }
+    if (!data.METHODS.some(m => m.id === d.methodId && G.unlockedMethods[m.id])) {
+      d.methodId = (data.METHODS.find(m => G.unlockedMethods[m.id]) || data.METHODS[0]).id;
+    }
+    if (!data.PARTS.some(pt => pt.id === d.partId && G.unlockedParts[pt.id])) {
+      d.partId = (data.PARTS.find(pt => G.unlockedParts[pt.id]) || data.PARTS[0]).id;
+    }
+    if (!data.POLICIES.some(pl => pl.id === d.policyId)) {
+      d.policyId = data.POLICIES[0].id;
+    }
+    if (!data.TREATMENTS.some(t => t.id === d.treatmentId)) {
+      d.treatmentId = data.TREATMENTS[0].id;
+    }
+    if (!d.dirs || typeof d.dirs !== 'object') {
+      d.dirs = { tol: 2, yield: 2, speed: 2, dura: 2, light: 0, cost: 2, setup: 0, safety: 0 };
+    }
+    const oem = sim.getOem(d.oemId), pol = sim.getPolicy(d.policyId), trt = sim.getTreatment(d.treatmentId || 'none');
     const part = sim.getPart(d.partId);
     const quote = sim.previewNewProjectQuote(G, d);
     const known = G.discoveredCombos[`${d.methodId}:${d.partId}`];
@@ -817,13 +846,14 @@
       true, canAfford ? '下に製作方針・表面処理の設定があります ↓' : '与信限度額を超えています。条件を見直してください');
 
     mBody.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => {
-      SFX.tap(); const k = btn.dataset.pick;
+      SFX.tap(); const scroll = mBody.scrollTop; const k = btn.dataset.pick;
       if (k === 'oem') d.oemId = btn.dataset.id;
       if (k === 'method') d.methodId = btn.dataset.id;
       if (k === 'part') d.partId = btn.dataset.id;
       if (k === 'policy') d.policyId = btn.dataset.id;
       if (k === 'treat') d.treatmentId = btn.dataset.id;
       openNewProjectModal();
+      mBody.scrollTop = scroll;
     }));
     document.getElementById('btn-to-dir')?.addEventListener('click', () => { SFX.tap(); openDirectionModal(); });
   }
@@ -2255,8 +2285,14 @@
 
   // The stage also changes size when the first order opens or the project panel folds.
   if (window.ResizeObserver) {
-    new ResizeObserver(() => renderer.resizeCanvas()).observe(document.getElementById('stage-wrap'));
-  } else window.addEventListener('resize', () => renderer.resizeCanvas());
+    new ResizeObserver(() => {
+      renderer.resizeCanvas();
+      renderer.renderFactory(0);
+    }).observe(document.getElementById('stage-wrap'));
+  } else window.addEventListener('resize', () => {
+    renderer.resizeCanvas();
+    renderer.renderFactory(0);
+  });
   window.addEventListener('load', () => {
     hasSave = loadGame();
     initStaticPixelIcons();
