@@ -624,6 +624,93 @@ async function runE2E() {
 
     console.log('PASS E2E 10: フルブリード描画・周辺工業団地・全5種パラメーターゲージ(375pxオーバーフローなし)');
 
+    // 11. 4-direction cars & visual card UX modals (spot / new project / procure / staff train)
+    await evalJs(`document.getElementById('cam-reset').click()`);
+    await sleep(300);
+    await saveShot('road_cars_4x4.png');
+
+    // Spot modal visual cards & zero overflow
+    await evalJs(`document.getElementById('dock-spot').click()`);
+    await sleep(160);
+    const spotCheck = await evalJs(`(() => {
+      const cards = document.querySelectorAll('.spot-card').length;
+      const effBars = document.querySelectorAll('.spot-eff-fill').length;
+      const mb = document.getElementById('modal-body');
+      return { cards, effBars, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.strictEqual(spotCheck.cards, 4, `expected 4 spot cards, got ${spotCheck.cards}`);
+    assert.strictEqual(spotCheck.effBars, 4, `expected 4 spot efficiency bars, got ${spotCheck.effBars}`);
+    assert.strictEqual(spotCheck.overflowX, false, 'spot modal must not overflow horizontally');
+    await saveShot('spot_ux_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // New project modal KPI grid & collapsible goal fold
+    await evalJs(`document.getElementById('dock-new').click()`);
+    await sleep(160);
+    const npCheck = await evalJs(`(() => {
+      const kpis = document.querySelectorAll('.quote-kpi-grid .quote-kpi').length;
+      const fold = document.querySelector('details.goal-fold');
+      const mb = document.getElementById('modal-body');
+      const foot = document.getElementById('modal-foot').getBoundingClientRect();
+      return { kpis, hasFold: !!fold, foldOpen: fold ? fold.open : false, overflowX: mb.scrollWidth > mb.clientWidth + 1, footVisible: foot.bottom <= window.innerHeight + 2 };
+    })()`);
+    assert.strictEqual(npCheck.kpis, 4, `expected 4 quote KPI cells, got ${npCheck.kpis}`);
+    assert.strictEqual(npCheck.hasFold, true, 'expected collapsible goal-fold for locked parts');
+    assert.strictEqual(npCheck.overflowX, false, 'new project modal must not overflow horizontally');
+    assert.strictEqual(npCheck.footVisible, true, 'new project modal footer must stay within viewport');
+    await saveShot('newproj_ux_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // Procure modal stat pills
+    await evalJs(`document.getElementById('btn-procure').click()`);
+    await sleep(160);
+    const procCheck = await evalJs(`(() => {
+      const pills = document.querySelectorAll('.stat-pill').length;
+      const mb = document.getElementById('modal-body');
+      return { pills, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.ok(procCheck.pills >= 4, `expected colored stat pills in procure modal, got ${procCheck.pills}`);
+    assert.strictEqual(procCheck.overflowX, false, 'procure modal must not overflow horizontally');
+    await saveShot('procure_ux_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // Staff train tab visual chips
+    await evalJs(`document.getElementById('dock-staff').click()`);
+    await sleep(140);
+    await evalJs(`document.querySelector('[data-st=train]').click()`);
+    await sleep(160);
+    const trainCheck = await evalJs(`(() => {
+      const pills = document.querySelectorAll('.stat-pill').length;
+      const chips = document.querySelectorAll('.kpi-chip').length;
+      const mb = document.getElementById('modal-body');
+      return { pills, chips, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.ok(trainCheck.pills >= 4 && trainCheck.chips >= 8, `expected visual pills/chips in train tab, got ${JSON.stringify(trainCheck)}`);
+    assert.strictEqual(trainCheck.overflowX, false, 'staff train tab must not overflow horizontally');
+    await saveShot('train_ux_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // Equip expand tab Before -> After comparison
+    await evalJs(`document.getElementById('dock-equip').click()`);
+    await sleep(140);
+    await evalJs(`document.querySelector('[data-et=move]').click()`);
+    await sleep(160);
+    const expCheck = await evalJs(`(() => {
+      const rows = document.querySelectorAll('.expand-cmp .expand-row').length;
+      const mb = document.getElementById('modal-body');
+      return { rows, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.strictEqual(expCheck.rows, 4, `expected 4 Before->After rows in expand tab, got ${expCheck.rows}`);
+    assert.strictEqual(expCheck.overflowX, false, 'expand tab must not overflow horizontally');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    console.log('PASS E2E 11: 4方向車両描画・スポット/新規見積り/部品/教育/拡張のビジュアルカードUX');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

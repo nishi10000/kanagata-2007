@@ -280,32 +280,107 @@
       c.fillStyle = '#b4f88e'; c.fillRect(x - 5 + sway, y - 36, 6, 3);
     }
 
-    function drawIsoLamp(c, x, y) {
+    function drawIsoLamp(c, x, y, armDir = -1) {
       c.fillStyle = '#334155'; c.fillRect(x - 1, y - 28, 3, 28);
-      c.fillStyle = '#475569'; c.fillRect(x - 1, y - 28, 9, 3);
-      c.fillStyle = 'rgba(254,240,138,0.25)'; c.fillRect(x + 1, y - 25, 11, 8);
-      c.fillStyle = '#fef08a'; c.fillRect(x + 4, y - 25, 5, 3);
+      if (armDir >= 0) {
+        c.fillStyle = '#475569'; c.fillRect(x - 1, y - 28, 9, 3);
+        c.fillStyle = 'rgba(254,240,138,0.22)'; c.fillRect(x + 2, y - 25, 10, 7);
+        c.fillStyle = '#fef08a'; c.fillRect(x + 4, y - 25, 5, 3);
+      } else {
+        c.fillStyle = '#475569'; c.fillRect(x - 7, y - 28, 9, 3);
+        c.fillStyle = 'rgba(254,240,138,0.22)'; c.fillRect(x - 10, y - 25, 10, 7);
+        c.fillStyle = '#fef08a'; c.fillRect(x - 8, y - 25, 5, 3);
+      }
     }
 
-    function drawIsoCar(c, cc, rr, bodyCol, roofCol) {
+    function drawIsoCar(c, cc, rr, bodyCol, roofCol, dir = 'se') {
+      // 4-direction isometric car: se(+c), nw(-c), sw(+r), ne(-r)
+      const isC = (dir === 'se' || dir === 'nw');
+      const fwd = (dir === 'se' || dir === 'sw') ? 1 : -1;
+      const toW = (longPos, latPos) => isC
+        ? isoToPx(cc + longPos * fwd, rr + latPos)
+        : isoToPx(cc + latPos, rr + longPos * fwd);
+
+      const L = 0.46, Wd = 0.21;
+      const bodyH = 6, roofH = 12;
+
+      // Ground shadow
       fillIsoPoly(c, [
-        isoToPx(cc - 0.55, rr - 0.22), isoToPx(cc + 0.55, rr - 0.22),
-        isoToPx(cc + 0.55, rr + 0.22), isoToPx(cc - 0.55, rr + 0.22)
-      ], 'rgba(15,23,42,0.32)');
-      const bTop = [
-        isoToPx(cc - 0.5, rr - 0.2), isoToPx(cc + 0.5, rr - 0.2),
-        isoToPx(cc + 0.5, rr + 0.2), isoToPx(cc - 0.5, rr + 0.2)
-      ].map(p => ({ x: p.x, y: p.y - 11 }));
-      const bSide = [isoToPx(cc - 0.5, rr + 0.2), isoToPx(cc + 0.5, rr + 0.2)];
-      const bFront = [isoToPx(cc + 0.5, rr - 0.2), isoToPx(cc + 0.5, rr + 0.2)];
-      fillIsoPoly(c, [bTop[3], bTop[2], bSide[1], bSide[0]], bodyCol, '#1e293b');
-      fillIsoPoly(c, [bTop[1], bTop[2], bFront[1], bFront[0]], bodyCol, '#1e293b');
-      fillIsoPoly(c, bTop, roofCol, '#1e293b');
-      const wA = isoToPx(cc + 0.25, rr - 0.14), wB = isoToPx(cc + 0.25, rr + 0.14);
-      c.fillStyle = '#bae6fd';
-      c.fillRect(Math.round((wA.x + wB.x) / 2) - 4, Math.round((wA.y + wB.y) / 2) - 10, 8, 4);
-      [isoToPx(cc - 0.28, rr + 0.2), isoToPx(cc + 0.28, rr + 0.2)].forEach(wp => {
-        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 2, Math.round(wp.y) - 2, 5, 5);
+        toW(-L - 0.04, -Wd - 0.03), toW(L + 0.05, -Wd - 0.03),
+        toW(L + 0.05, Wd + 0.03), toW(-L - 0.04, Wd + 0.03)
+      ], 'rgba(15,23,42,0.34)');
+
+      // Lower body prism corners (p_bBackL, p_bBackR, p_bFrontR, p_bFrontL)
+      const b0 = toW(-L, -Wd), b1 = toW(-L, Wd), b2 = toW(L, Wd), b3 = toW(L, -Wd);
+      const lift = (p, h) => ({ x: p.x, y: p.y - h });
+      const u0 = lift(b0, bodyH), u1 = lift(b1, bodyH), u2 = lift(b2, bodyH), u3 = lift(b3, bodyH);
+
+      // Visible lower side & end faces (camera looks toward -c, -r, so +r and +c faces are visible)
+      if (isC) {
+        // Long axis is c: +r face is always visible
+        const sideL = toW(-L, Wd), sideR = toW(L, Wd);
+        fillIsoPoly(c, [lift(sideL, bodyH), lift(sideR, bodyH), sideR, sideL], bodyCol, '#1e293b');
+        // +c end face is always visible (front when se, rear when nw)
+        const eA = isoToPx(cc + L, rr - Wd), eB = isoToPx(cc + L, rr + Wd);
+        fillIsoPoly(c, [lift(eA, bodyH), lift(eB, bodyH), eB, eA], bodyCol, '#1e293b');
+        // Headlights (se) or taillights (nw) on visible +c end
+        const lampCol = dir === 'se' ? '#fde047' : '#ef4444';
+        const l1 = isoToPx(cc + L, rr - Wd + 0.05), l2 = isoToPx(cc + L, rr + Wd - 0.09);
+        c.fillStyle = lampCol;
+        c.fillRect(Math.round(l1.x) - 1, Math.round(l1.y) - 4, 3, 2);
+        c.fillRect(Math.round(l2.x) - 1, Math.round(l2.y) - 4, 3, 2);
+      } else {
+        // Long axis is r: +c face is always visible
+        const sideA = toW(-L, Wd), sideB = toW(L, Wd);
+        fillIsoPoly(c, [lift(sideA, bodyH), lift(sideB, bodyH), sideB, sideA], bodyCol, '#1e293b');
+        // +r end face is always visible (front when sw, rear when ne)
+        const eA = isoToPx(cc - Wd, rr + L), eB = isoToPx(cc + Wd, rr + L);
+        fillIsoPoly(c, [lift(eA, bodyH), lift(eB, bodyH), eB, eA], bodyCol, '#1e293b');
+        const lampCol = dir === 'sw' ? '#fde047' : '#ef4444';
+        const l1 = isoToPx(cc - Wd + 0.05, rr + L), l2 = isoToPx(cc + Wd - 0.09, rr + L);
+        c.fillStyle = lampCol;
+        c.fillRect(Math.round(l1.x) - 1, Math.round(l1.y) - 4, 3, 2);
+        c.fillRect(Math.round(l2.x) - 1, Math.round(l2.y) - 4, 3, 2);
+      }
+      // Lower body top (hood & trunk deck)
+      fillIsoPoly(c, [u0, u1, u2, u3], bodyCol, '#1e293b');
+
+      // Cabin shifted slightly toward rear so hood sits unmistakably in front
+      const cBack = -L + 0.09, cFront = L - 0.24, cWd = Wd - 0.03;
+      const cb0 = toW(cBack, -cWd), cb1 = toW(cBack, cWd), cb2 = toW(cFront, cWd), cb3 = toW(cFront, -cWd);
+      const r0 = lift(toW(cBack + 0.04, -cWd + 0.02), roofH);
+      const r1 = lift(toW(cBack + 0.04, cWd - 0.02), roofH);
+      const r2 = lift(toW(cFront - 0.07, cWd - 0.02), roofH);
+      const r3 = lift(toW(cFront - 0.07, -cWd + 0.02), roofH);
+
+      const glassCol = '#bae6fd';
+      if (isC) {
+        // Side glass (+r side)
+        fillIsoPoly(c, [r1, r2, lift(cb2, bodyH), lift(cb1, bodyH)], glassCol, '#1e293b');
+        // Visible end glass: windshield for 'se', rear window for 'nw'
+        if (dir === 'se') {
+          fillIsoPoly(c, [r3, r2, lift(cb2, bodyH), lift(cb3, bodyH)], glassCol, '#1e293b');
+        } else {
+          fillIsoPoly(c, [r0, r1, lift(cb1, bodyH), lift(cb0, bodyH)], glassCol, '#1e293b');
+        }
+      } else {
+        // Side glass (+c side)
+        fillIsoPoly(c, [r1, r2, lift(cb2, bodyH), lift(cb1, bodyH)], glassCol, '#1e293b');
+        // Visible end glass: windshield for 'sw', rear window for 'ne'
+        if (dir === 'sw') {
+          fillIsoPoly(c, [r3, r2, lift(cb2, bodyH), lift(cb3, bodyH)], glassCol, '#1e293b');
+        } else {
+          fillIsoPoly(c, [r0, r1, lift(cb1, bodyH), lift(cb0, bodyH)], glassCol, '#1e293b');
+        }
+      }
+      // Roof
+      fillIsoPoly(c, [r0, r1, r2, r3], roofCol, '#1e293b');
+
+      // 2 camera-side tires only
+      const w1 = toW(-0.26, Wd), w2 = toW(0.24, Wd);
+      [w1, w2].forEach(wp => {
+        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 2, Math.round(wp.y) - 2, 5, 4);
+        c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) - 1, 2, 2);
       });
     }
 
@@ -400,11 +475,19 @@
           c.beginPath(); c.moveTo(a.x, a.y - h); c.lineTo(b.x, b.y - h); c.stroke();
         }
       }
-      // Small rooftop AC/vent box
+      // Small isometric rooftop AC/vent box
       if (opts.roofUnit) {
-        const u = isoToPx((c0 + c1) * 0.5, (r0 + r1) * 0.5);
-        c.fillStyle = '#64748b'; c.fillRect(u.x - 5, u.y - h - 5, 10, 5);
-        c.fillStyle = '#cbd5e1'; c.fillRect(u.x - 4, u.y - h - 6, 8, 3);
+        const mc = (c0 + c1) * 0.5, mr = (r0 + r1) * 0.5;
+        const uc0 = mc - 0.22, uc1 = mc + 0.22, ur0 = mr - 0.18, ur1 = mr + 0.18;
+        const uh = 5;
+        const lift = p => ({ x: p.x, y: p.y - h });
+        const b00 = lift(isoToPx(uc0, ur0)), b10 = lift(isoToPx(uc1, ur0));
+        const b11 = lift(isoToPx(uc1, ur1)), b01 = lift(isoToPx(uc0, ur1));
+        const t00 = { x: b00.x, y: b00.y - uh }, t10 = { x: b10.x, y: b10.y - uh };
+        const t11 = { x: b11.x, y: b11.y - uh }, t01 = { x: b01.x, y: b01.y - uh };
+        fillIsoPoly(c, [t01, t11, b11, b01], '#94a3b8', '#334155');
+        fillIsoPoly(c, [t10, t11, b11, b10], '#64748b', '#334155');
+        fillIsoPoly(c, [t00, t10, t11, t01], '#cbd5e1', '#334155');
       }
     }
 
@@ -582,7 +665,7 @@
       ];
       for (let i = 0; i < parkedNum; i++) {
         const cr = parkR0 + 0.1 + (i + 0.5) * bayStep;
-        drawIsoCar(c, -2.14, cr, parkedPalettes[i][0], parkedPalettes[i][1]);
+        drawIsoCar(c, -2.14, cr, parkedPalettes[i][0], parkedPalettes[i][1], 'se');
       }
       // Hedge along top edge of parking lot & blue-white factory signboard
       drawIsoHedge(c, -2.8, parkR0 - 0.12, -0.85, parkR0 - 0.12);
@@ -658,13 +741,15 @@
         if (pt.x > -16 && pt.x < BW + 16 && pt.y > horizonY + 8 && pt.y < BH + 16) drawIsoTree(c, pt.x, pt.y, i * 1.7);
       });
 
-      // Moving cars on BOTH roads (drawn behind foreground across-road buildings/trees!)
-      const car1 = -6.5 + ((animTime * 1.1) % (grid + 14));
-      const car2 = grid + 6.5 - (((animTime * 0.85) + 4) % (grid + 14));
-      drawIsoCar(c, car1, rCrossRoad + 0.36, '#ef4444', '#fca5a5');
-      drawIsoCar(c, car2, rCrossRoad - 0.36, '#f59e0b', '#fde68a');
-      const vCar = -5.0 + (((animTime * 0.92) + 2.5) % (grid + 12));
-      drawIsoCar(c, cMainRoad + 0.48, vCar, '#3b82f6', '#93c5fd');
+      // Moving cars on BOTH roads with synchronized phase offsets so they never collide at intersection
+      const span = grid + 14;
+      const u = (animTime * 0.075) % 1;
+      const car1C = -6.5 + u * span;
+      const car2C = (grid + 7.5) - ((u + 0.82) % 1) * span;
+      const vCarR = -6.5 + ((u + 0.5) % 1) * span;
+      drawIsoCar(c, car1C, rCrossRoad + 0.36, '#ef4444', '#fca5a5', 'se');
+      drawIsoCar(c, car2C, rCrossRoad - 0.36, '#f59e0b', '#fde68a', 'nw');
+      drawIsoCar(c, cMainRoad + 0.48, vCarR, '#3b82f6', '#93c5fd', 'sw');
 
       c.restore();
       return horizonY;
@@ -695,10 +780,10 @@
         shutterRight: true, ribs: 4
       });
 
-      // Foreground streetlamps & across-road trees (never overlapped by cars/trucks!)
-      [[cMainRoad + 1.18, 0.3], [cMainRoad + 1.18, 3.6], [cMainRoad - 1.15, 3.6], [-0.4, rCrossRoad + 1.14]].forEach(([lc, lr]) => {
+      // Foreground streetlamps (opposite sidewalks only, arms angled toward the road)
+      [[cMainRoad + 1.18, 0.3, -1], [cMainRoad + 1.18, 3.6, -1], [-0.4, rCrossRoad + 1.14, 1], [2.6, rCrossRoad + 1.14, 1]].forEach(([lc, lr, arm]) => {
         const pt = isoToPx(lc, lr);
-        if (pt.x > -10 && pt.x < BW + 10 && pt.y > horizonY + 8 && pt.y < BH + 10) drawIsoLamp(c, pt.x, pt.y);
+        if (pt.x > -10 && pt.x < BW + 10 && pt.y > horizonY + 8 && pt.y < BH + 10) drawIsoLamp(c, pt.x, pt.y, arm);
       });
       const fgTrees = [
         [cMainRoad + 1.42, -1.45], [cMainRoad + 1.42, 2.15], [cMainRoad + 1.42, 5.45],
@@ -716,14 +801,22 @@
       const pBack0 = isoToPx(-0.4, -0.4);
       const pBack1 = isoToPx(-0.4, grid - 0.6);
       const pFront0 = isoToPx(grid - 0.6, -0.4);
+      const pFront1 = isoToPx(grid - 0.6, grid - 0.6);
       const h = grid >= 8 ? 92 : 76;
       c.fillStyle = '#334155';
       c.fillRect(pBack0.x - 2, pBack0.y - h, 4, h);
       c.fillRect(pBack1.x - 2, pBack1.y - h, 4, h);
       c.fillRect(pFront0.x - 2, pFront0.y - h, 4, h);
+      // Slim front-right support pillar & side runway beam so girder never floats
+      c.fillStyle = 'rgba(51,65,85,0.75)';
+      c.fillRect(pFront1.x - 1, pFront1.y - h, 2, h);
 
       c.strokeStyle = '#eab308'; c.lineWidth = 3;
       c.beginPath(); c.moveTo(pBack0.x, pBack0.y - h); c.lineTo(pBack1.x, pBack1.y - h); c.stroke();
+      c.strokeStyle = 'rgba(51,65,85,0.75)'; c.lineWidth = 2;
+      c.beginPath(); c.moveTo(pFront0.x, pFront0.y - h); c.lineTo(pFront1.x, pFront1.y - h); c.stroke();
+      c.strokeStyle = 'rgba(234,179,8,0.85)'; c.lineWidth = 1;
+      c.beginPath(); c.moveTo(pFront0.x, pFront0.y - h); c.lineTo(pFront1.x, pFront1.y - h); c.stroke();
 
       const craneR = -0.1 + cranePos * (grid - 0.9);
       const gA = isoToPx(-0.35, craneR);
@@ -819,14 +912,15 @@
       c.fillStyle = '#facc15'; c.fillRect(Math.round(cFront[1].x) - 6, Math.round(cFront[1].y) - 3, 4, 3);
       fillIsoPoly(c, cTop, '#f8fafc', '#1e293b');
 
-      [isoToPx(cRoad + 0.32, rPos - 0.45), isoToPx(cRoad + 0.32, rPos + 0.45), isoToPx(cRoad - 0.32, rPos + 0.55)].forEach(wp => {
-        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 3, Math.round(wp.y) + 2, 7, 7);
-        c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) + 4, 3, 3);
+      [isoToPx(cRoad + 0.32, rPos - 0.42), isoToPx(cRoad + 0.32, rPos + 0.46)].forEach(wp => {
+        c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 3, Math.round(wp.y) + 2, 7, 6);
+        c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) + 4, 3, 2);
       });
       if (truckState === 'leaving' || truckState === 'arriving') {
         const puff = Math.floor(animTime * 6) % 3;
+        const ex = isoToPx(cRoad - 0.1, rPos - 0.78);
         c.fillStyle = 'rgba(241,245,249,0.75)';
-        c.fillRect(tx - 16 - puff * 4, ty - 7 - puff * 5, 5, 5);
+        c.fillRect(Math.round(ex.x) + puff * 3, Math.round(ex.y) - 4 - puff * 4, 5, 5);
       }
     }
 

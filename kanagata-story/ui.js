@@ -707,9 +707,9 @@
       .sort((a, b) => (a.stars || 1) - (b.stars || 1))
       .slice(0, 4);
     const lockedPartsHtml = lockedParts.length
-      ? `<div class="sec-title" style="margin-top:6px;">🔒 次ステップの未解放金型（成長目標）</div><div class="card-list">` +
+      ? `<details class="goal-fold"><summary>🔒 次ステップの未解放金型（成長目標 ${lockedParts.length}件）</summary><div class="card-list">` +
         lockedParts.map(pt => `<div class="item-card locked" style="padding:4px 7px;"><div class="item-info"><div class="item-name">★${pt.stars || 1} ${pt.name} <span class="tag tag-b">${pt.catLabel || ''}</span> <span class="tag tag-s">単価×${(pt.payMult || 1).toFixed(2)}</span></div><div class="item-sub">${pt.reqText || ''}</div></div></div>`).join('') +
-        `</div>`
+        `</div></details>`
       : '';
     const polBtns = data.POLICIES.map(pl => `<button class="pick-btn ${pl.id === d.policyId ? 'selected' : ''}" data-pick="policy" data-id="${pl.id}">${pl.name}</button>`).join('');
     const trtBtns = data.TREATMENTS.map(t => `<button class="pick-btn ${t.id === (d.treatmentId || 'none') ? 'selected' : ''}" data-pick="treat" data-id="${t.id}">${t.name}${t.cost ? `(+${t.cost}万)` : ''}</button>`).join('');
@@ -717,13 +717,17 @@
     const cashAfter = G.money - quote.materialCost + quote.upfrontPay;
     const canAfford = cashAfter >= sim.getFactory(G).creditLimit;
     const fitBadge = quote.equipFit ? `<span class="tag ${quote.equipFit.cls}">${quote.equipFit.label}</span>` : '';
+    const profCls = quote.estProfitStd < 0 ? 'bad' : 'good';
 
     openModal('新規金型案件の企画・見積り',
       `<div class="quote-box ${quote.estProfitStd < 0 ? 'bad' : ''}">
-         <b>📊 事前QCD見積り</b> <span class="tag tag-s">難易度 ★${part.stars || 1} ${part.catLabel || ''}</span> ${fitBadge}<br>
-         <span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${quote.seriesOrder ? ' <span class="tag tag-s">🔗シリーズ受注+10%</span>' : ''} ${quote.trendPay > 1 ? `<span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}<br>
-         基準受注額:<b>${quote.baseContractPay}万</b>（着手金+<b>${quote.upfrontPay}万</b>即時入金）｜契約納期:<b>${quote.deadlineWeeks}週</b><br>
-         初回材料費:<b>-${quote.materialCost}万</b>${quote.trtCostDiscounted ? '<small>(熱処理炉-40%)</small>' : ''}｜予想粗利:<b>${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</b>
+         <div class="quote-head"><b>📊 事前見積り</b><span class="tag tag-s">★${part.stars || 1} ${part.catLabel || ''}</span><span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${fitBadge}${quote.seriesOrder ? '<span class="tag tag-s">🔗シリーズ+10%</span>' : ''}${quote.trendPay > 1 ? `<span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}</div>
+         <div class="quote-kpi-grid">
+           <div class="quote-kpi"><div class="quote-kpi-lbl">受注額</div><div class="quote-kpi-val">${quote.baseContractPay}万</div><small>着手 +${quote.upfrontPay}万</small></div>
+           <div class="quote-kpi"><div class="quote-kpi-lbl">初回材料費</div><div class="quote-kpi-val">-${quote.materialCost}万</div>${quote.trtCostDiscounted ? '<small>熱処理炉 -40%</small>' : '<small>即時引落</small>'}</div>
+           <div class="quote-kpi"><div class="quote-kpi-lbl">契約納期</div><div class="quote-kpi-val">${quote.deadlineWeeks}週</div><small>残枠 ${G.projects.length}/${sim.getMaxProjects(G)}</small></div>
+           <div class="quote-kpi ${profCls}"><div class="quote-kpi-lbl">予想粗利</div><div class="quote-kpi-val">${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</div><small>標準品質想定</small></div>
+         </div>
        </div>
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
        <div class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
@@ -780,8 +784,28 @@
   }
 
   function openSpotModal() {
-    const list = data.SPOT_JOBS.map(j => `<div class="item-card"><div class="item-info"><div class="item-name">${j.name}</div><div class="item-sub">${j.desc}<br>期間:<b>${j.weeks}週</b> / 報酬:<b>+${j.pay}万</b> / 研究:<b>+${j.rp}P</b></div></div><button class="btn green" data-spot="${j.id}">受注</button></div>`).join('');
-    openModal('スポット仕事（補修・治具）', `<div class="item-sub" style="margin-bottom:6px;">メイン金型と並行して受注できます（ただし人員が割かれます）。</div><div class="card-list">${list}</div>`);
+    const icoMap = { repair: '🔧', jig: '📐', spare: '⚙', kaizen: '🧪' };
+    const statusBar = `<div class="spot-status-bar"><span>現在の受注枠 <b>${G.projects.length}/${sim.getMaxProjects(G)}</b></span><span class="kpi-chip time">設備不要・人員のみで即収入</span></div>`;
+    const list = data.SPOT_JOBS.map(j => {
+      const ico = icoMap[j.id] || '🔧';
+      const perW = Math.round(j.pay / j.weeks);
+      const effPct = Math.min(100, Math.round((perW / 80) * 100));
+      return `<div class="spot-card">
+        <div class="spot-ico">${ico}</div>
+        <div class="item-info">
+          <div class="spot-head">${j.name}</div>
+          <div class="spot-desc">${j.desc}</div>
+          <div class="kpi-row">
+            <span class="kpi-chip time">⏱ ${j.weeks}週</span>
+            <span class="kpi-chip pay">💰 +${j.pay}万</span>
+            <span class="kpi-chip rp">🔬 +${j.rp}P</span>
+          </div>
+          <div class="spot-eff-row"><span>週単価 ${perW}万/週</span><div class="spot-eff-trk"><div class="spot-eff-fill" style="width:${effPct}%"></div></div></div>
+        </div>
+        <button class="btn green" data-spot="${j.id}">受注</button>
+      </div>`;
+    }).join('');
+    openModal('スポット仕事（補修・治具）', statusBar + `<div class="card-list">${list}</div>`);
     mBody.querySelectorAll('[data-spot]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap();
       const res = sim.startSpotProject(G, btn.dataset.spot);
@@ -804,18 +828,30 @@
       content = '<div class="item-sub" style="padding:10px 0;">現在進行中のメイン金型案件がありません。</div>';
     } else if (procureTab === 'parts') {
       const partDisc = G.researched?.misumi_contract ? 0.75 : 1.0;
-      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（追加費用は原価Cに計上）${partDisc < 1 ? ' <span class="tag tag-a">年間契約-25%</span>' : ''}</div><div class="card-list">` +
+      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>${partDisc < 1 ? ' <span class="tag tag-a">年間契約-25%</span>' : ''}</div><div class="card-list">` +
         data.STD_PARTS.map(spItem => {
           const effCost = Math.round(spItem.cost * partDisc);
           const bought = p.orderedParts && p.orderedParts[spItem.id];
-          const statTxt = [spItem.prec ? `精+${spItem.prec}` : '', spItem.prod ? `生+${spItem.prod}` : '', spItem.dura ? `寿+${spItem.dura}` : '', spItem.form ? `成+${spItem.form}` : ''].filter(Boolean).join(' ');
+          const statPills = [
+            spItem.prec ? `<span class="stat-pill prec">精 +${spItem.prec}</span>` : '',
+            spItem.prod ? `<span class="stat-pill prod">生 +${spItem.prod}</span>` : '',
+            spItem.dura ? `<span class="stat-pill dura">寿 +${spItem.dura}</span>` : '',
+            spItem.form ? `<span class="stat-pill form">成 +${spItem.form}</span>` : ''
+          ].filter(Boolean).join('');
           const dis = G.money - effCost < sim.getFactory(G).creditLimit;
-          return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="item-sub">${spItem.desc}<br>効果:<b>${statTxt}</b></div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${effCost}万</button>`}</div>`;
+          return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="spot-desc">${spItem.desc}</div><div class="kpi-row">${statPills}</div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${effCost}万</button>`}</div>`;
         }).join('') + `</div>`;
     } else {
       const canOut = p.phase !== 'tryout';
-      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（40%/80%/100%を跨いでも検図・担当指名は漏れなく発火します）</div><div class="card-list">` +
-        data.OUTSOURCE_OPTS.map(op => `<div class="item-card"><div class="item-info"><div class="item-name">${op.name}</div><div class="item-sub">${op.desc}</div></div><button class="btn green" data-out="${op.id}" ${!canOut || G.money - op.cost < sim.getFactory(G).creditLimit ? 'disabled' : ''}>${op.cost}万</button></div>`).join('') + `</div>`;
+      const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
+      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（40/80/100%節目イベントは自動発火）</div><div class="card-list">` +
+        data.OUTSOURCE_OPTS.map(op => {
+          const effBugPct = Math.round((hasCmm ? op.bugChance * 0.5 : op.bugChance) * 100);
+          const riskChip = op.bugChance > 0
+            ? `<span class="kpi-chip warn">⚠ ズレ率 ${effBugPct}%</span>`
+            : `<span class="kpi-chip ok">✨ 寸法ズレなし</span>`;
+          return `<div class="item-card"><div class="item-info"><div class="item-name">${op.name}</div><div class="kpi-row"><span class="kpi-chip pay">⏩ 進捗 +${op.prog}%</span>${op.prec ? `<span class="stat-pill prec">精 +${op.prec}</span>` : ''}${op.prod ? `<span class="stat-pill prod">生 +${op.prod}</span>` : ''}${riskChip}</div></div><button class="btn green" data-out="${op.id}" ${!canOut || G.money - op.cost < sim.getFactory(G).creditLimit ? 'disabled' : ''}>${op.cost}万</button></div>`;
+        }).join('') + `</div>`;
     }
     openModal('部品発注・外注加工', tabs + content, '', true, 'ミスミィ当日出荷！納期が危ない時は外注を活用しよう');
     mBody.querySelectorAll('[data-pt]').forEach(b => b.addEventListener('click', () => { SFX.tap(); procureTab = b.dataset.pt; openProcureModal(); }));
@@ -875,16 +911,34 @@
       const examHtml = exam
         ? (exam.max
           ? `<div class="item-card selected"><div class="item-info"><div class="item-name">👑 特級マイスター取得済み！</div><div class="item-sub">最高の技能士称号。作業品質出力+12%＆OJT指導可能</div></div></div>`
-          : `<div class="item-card"><div class="item-info"><div class="item-name">${exam.next.badge} ${exam.next.name} 試験 <span class="tag ${exam.eligible ? 'tag-a' : 'tag-e'}">合格率 ${exam.passRate}%</span></div>
-              <div class="item-sub">${exam.next.desc}<br>受験料:${exam.next.cost}万 / 研究:${exam.next.rp}P ｜ 推奨合計能力:${exam.next.reqStatSum}(現在:${exam.statSum})</div></div>
-              <button class="btn teal" id="btn-cert-exam" ${G.money < exam.next.cost || G.rp < exam.next.rp ? 'disabled' : ''}>受験</button></div>`)
+          : (() => {
+            const needMoney = G.money < exam.next.cost;
+            const needRp = G.rp < exam.next.rp;
+            const reqPct = Math.min(100, Math.round((exam.statSum / Math.max(1, exam.next.reqStatSum)) * 100));
+            return `<div class="item-card"><div class="item-info"><div class="item-name">${exam.next.badge} ${exam.next.name} 試験 <span class="tag ${exam.eligible ? 'tag-a' : 'tag-e'}">合格率 ${exam.passRate}%</span></div>
+              <div class="spot-desc">${exam.next.desc}</div>
+              <div class="kpi-row"><span class="kpi-chip ${needMoney ? 'lack' : 'cost'}">💰 ${exam.next.cost}万</span><span class="kpi-chip ${needRp ? 'lack' : 'rp'}">🔬 ${exam.next.rp}P</span><span class="kpi-chip time">合計能力 ${exam.statSum}/${exam.next.reqStatSum}</span></div>
+              <div class="meter-wrap"><div class="meter-fill ${exam.eligible ? '' : 'warn'}" style="width:${reqPct}%"></div></div></div>
+              <button class="btn teal" id="btn-cert-exam" ${needMoney || needRp ? 'disabled' : ''}>受験</button></div>`;
+          })())
         : '';
+      const trainUnlockPart = { cut: 'seat', hand: 'floor', cae_sem: 'bpillar', tour: 'cross', abroad: 'battery' };
       content = `<div class="sec-title">1. 教育・受験する社員を指名</div><div class="pill-grid" style="margin-bottom:6px;">${staffPills}</div>
         ${target ? `<div class="item-card selected" style="margin-bottom:6px;">${makeStaffActorWin(target, target.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${target.name}${sim.getCertLevel(target.certLv || 0).badge ? ` <span class="tag tag-cert">${sim.getCertLevel(target.certLv || 0).badge}</span>` : ''}</div>${makeStaffStatBarsHtml(target, null, true)}</div></div>` : ''}
         <div class="sec-title">2. 研修メニュー</div><div class="card-list">` +
-        data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}${t.note ? ` ｜ ${t.note}` : ''}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') +
+        data.TRAININGS.map(t => {
+          const needMoney = G.money < t.cost, needRp = G.rp < t.rp;
+          const upPid = trainUnlockPart[t.id];
+          const unlockChip = upPid
+            ? (G.unlockedParts?.[upPid]
+              ? `<span class="kpi-chip ok">✅ 解禁済</span>`
+              : `<span class="kpi-chip warn">🔓 ${sim.getPart(upPid).name}</span>`)
+            : '';
+          return `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="kpi-row"><span class="stat-pill ${t.stat}">${statJp[t.stat]} +${t.gain}</span><span class="kpi-chip ${needMoney ? 'lack' : 'cost'}">💰 ${t.cost}万</span><span class="kpi-chip ${needRp ? 'lack' : 'rp'}">🔬 ${t.rp}P</span>${unlockChip}</div></div><button class="btn orange" data-train="${t.id}" ${needMoney || needRp ? 'disabled' : ''}>実施</button></div>`;
+        }).join('') +
         `</div><div class="sec-title" style="margin-top:8px;">3. 国家技能検定への挑戦（1級で第2特性習得！）</div>${examHtml}`;
     } else if (staffTab === 'job') {
+      const jobRoleTag = { cad: '設計', mc: '加工', polish: '仕上', tryout: '調整', cae: '解析', dir: '生技', chief: '統括', micron: '万能' };
       content = `<div class="card-list">` + G.staff.map(s => {
         const btns = data.JOBS.filter(j => j.id !== s.job).map(j => {
           let ok = true; const reqs = [];
@@ -895,8 +949,9 @@
               reqs.push(`${sim.getJob(rk).name}Lv${rv}`);
             }
           }
-          const reqTxt = reqs.length ? `<span class="job-req-note">要:${reqs.join('+')}</span>` : '';
-          return `<div class="job-cell"><button class="pick-btn ${ok ? '' : 'locked'}" data-chjob="${s.id}:${j.id}" ${ok ? '' : 'disabled'}>${j.name}</button>${ok ? '' : reqTxt}</div>`;
+          const myLv = s.jobLv[j.id] || 0;
+          const metaTxt = ok ? `<div class="job-meta"><span>${jobRoleTag[j.id] || ''}</span>${myLv ? `<span>Lv${myLv}</span>` : ''}</div>` : `<span class="job-req-note">要:${reqs.join('+')}</span>`;
+          return `<div class="job-cell"><button class="pick-btn ${ok ? '' : 'locked'}" data-chjob="${s.id}:${j.id}" ${ok ? '' : 'disabled'}>${j.name}</button>${metaTxt}</div>`;
         }).join('');
         return `<div class="item-card" style="flex-direction:column;align-items:stretch;"><div class="item-name">${s.name}（現：${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}）</div><div class="job-grid">${btns}</div></div>`;
       }).join('') + `</div>`;
@@ -997,17 +1052,25 @@
           const szTag = `<span class="tag tag-sz">${f.w || 1}×${f.h || 1}${rot ? '🔄' : ''}</span>`;
           const rdLocked = f.reqRd && !G.researched?.[f.reqRd];
           const rdName = rdLocked ? (sim.getRdTech(f.reqRd)?.name || f.reqRd) : '';
-          return `<div class="item-card ${rdLocked ? 'locked' : ''}"><div class="item-info"><div class="item-name">${f.name} ${szTag}<span class="tag tag-b">×${layout.counts[f.id] || 0}</span></div><div class="item-sub">${rdLocked ? `🔒 要R&D「${rdName}」<br>` : ''}${f.desc}</div></div>
+          const capMatch = /^((?:設計|加工|仕上|トライ)容量\+[0-9.]+)\s*\/\s*/.exec(f.desc || '');
+          const capCls = { design: 'des', machining: 'mac', finishing: 'fin', tryout: 'adj' }[f.phase] || 'all';
+          const capPill = capMatch ? `<span class="stat-pill ${capCls}">${capMatch[1]}</span>` : '';
+          const restDesc = capMatch ? (f.desc || '').slice(capMatch[0].length) : (f.desc || '');
+          return `<div class="item-card ${rdLocked ? 'locked' : ''}"><div class="item-info"><div class="item-name">${f.name} ${szTag}<span class="tag tag-b">×${layout.counts[f.id] || 0}</span></div>${rdLocked ? `<div class="kpi-row"><span class="kpi-chip lack">🔒 要R&D「${rdName}」</span></div>` : ''}<div class="kpi-row">${capPill}<span class="spot-desc" style="margin:0;">${restDesc}</span></div></div>
           <button class="btn orange" data-place="${f.id}" ${rdLocked || G.money < f.cost || G.money < 0 ? 'disabled' : ''}>${f.cost}万</button></div>`;
         }).join('') + `</div>`;
     } else if (equipTab === 'rd') {
       const doneCnt = Object.keys(G.researched || {}).length;
-      content = `<div class="quote-box"><b>🔬 社内技術開発ツリー（${doneCnt}/${data.RD_TECHS.length}）</b><br>所持研究データ：<b>${Math.floor(G.rp)}P</b> ｜ 資金：<b>${Math.floor(G.money)}万</b><br><small>※研究Pを使って改造パーツ・新工法・超大型設備を恒久解放！</small></div><div class="card-list">` +
+      content = `<div class="quote-box"><b>🔬 社内技術開発ツリー（${doneCnt}/${data.RD_TECHS.length}）</b><div class="kpi-row"><span class="kpi-chip rp">🔬 研究P ${Math.floor(G.rp)}P</span><span class="kpi-chip pay">💰 資金 ${Math.floor(G.money)}万</span></div></div><div class="card-list">` +
         data.RD_TECHS.map(t => {
           const done = !!G.researched?.[t.id];
           const facOk = G.factoryLv >= t.reqFactoryLv;
-          const canBuy = !done && facOk && G.rp >= t.rp && G.money >= t.cost;
-          return `<div class="item-card ${done ? 'selected' : (!facOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${done ? '✅' : '🔬'} ${t.name} ${done ? '<span class="tag tag-a">開発済</span>' : ''}</div><div class="item-sub">${t.desc}<br>${facOk ? `必要：研究<b>${t.rp}P</b> / 資金<b>${t.cost}万</b>` : `要：${data.FACTORIES[t.reqFactoryLv].name}(${data.FACTORIES[t.reqFactoryLv].grid}×${data.FACTORIES[t.reqFactoryLv].grid})`}</div></div>${done ? '' : `<button class="btn teal" data-rd="${t.id}" ${canBuy ? '' : 'disabled'}>開発</button>`}</div>`;
+          const needRp = G.rp < t.rp, needMoney = G.money < t.cost;
+          const canBuy = !done && facOk && !needRp && !needMoney;
+          const reqChips = facOk
+            ? `<span class="kpi-chip ${needRp ? 'lack' : 'rp'}">🔬 ${t.rp}P</span><span class="kpi-chip ${needMoney ? 'lack' : 'cost'}">💰 ${t.cost}万</span>`
+            : `<span class="kpi-chip lack">🔒 要：${data.FACTORIES[t.reqFactoryLv].name}(${data.FACTORIES[t.reqFactoryLv].grid}×${data.FACTORIES[t.reqFactoryLv].grid})</span>`;
+          return `<div class="item-card ${done ? 'selected' : (!facOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${done ? '✅' : '🔬'} ${t.name} ${done ? '<span class="tag tag-a">開発済</span>' : ''}</div><div class="spot-desc">${t.desc}</div>${done ? '' : `<div class="kpi-row">${reqChips}</div>`}</div>${done ? '' : `<button class="btn teal" data-rd="${t.id}" ${canBuy ? '' : 'disabled'}>開発</button>`}</div>`;
         }).join('') + `</div>`;
     } else if (equipTab === 'stamp') {
       const maxSlots = sim.getMaxStampingSlots(G);
@@ -1043,8 +1106,20 @@
         if (next.level === 2) reqOk = G.awards.length >= 1 || G.hallOfFameCount >= 3;
         if (next.level === 3) reqOk = G.awards.length >= 2 || G.hallOfFameCount >= 6;
       }
-      content = `<div class="item-card selected" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">現在：${cur.name}（${cur.grid}×${cur.grid}）</div><div class="item-sub">同時受注枠:<b>${cur.maxProjects}枠</b> / 最大社員:${cur.maxStaff}人 / 月間維持費:${cur.upkeep}万</div></div></div>
-        ${next ? `<div class="item-card"><div class="item-info"><div class="item-name">拡張先：${next.name}（<b>${next.grid}×${next.grid}</b>）</div><div class="item-sub">同時受注枠:<b>${next.maxProjects}枠</b> / 最大社員:<b>${next.maxStaff}人</b><br>条件:${next.req}（${reqOk ? '達成' : '未達成'}）</div></div><button class="btn green" id="btn-move-fac" ${!reqOk || G.money < next.moveCost ? 'disabled' : ''}>${next.moveCost.toLocaleString()}万</button></div>` : '<div class="item-sub">最大の10×10マザー工場です！</div>'}`;
+      content = next
+        ? `<div class="expand-cmp">
+             <div class="expand-title"><span>${cur.name} → <b>${next.name}</b></span><span class="kpi-chip ${reqOk ? 'ok' : 'warn'}">${reqOk ? '✅ 条件達成' : `🔒 ${next.req}`}</span></div>
+             <div class="expand-row"><span>敷地サイズ</span><span>${cur.grid}×${cur.grid} → <b class="up">${next.grid}×${next.grid}</b></span></div>
+             <div class="expand-row"><span>同時受注枠</span><span>${cur.maxProjects}枠 → <b class="up">${next.maxProjects}枠</b></span></div>
+             <div class="expand-row"><span>最大社員数</span><span>${cur.maxStaff}人 → <b class="up">${next.maxStaff}人</b></span></div>
+             <div class="expand-row"><span>月間維持費</span><span>${cur.upkeep}万 → <b>${next.upkeep}万</b></span></div>
+           </div>
+           <button class="btn green full" id="btn-move-fac" ${!reqOk || G.money < next.moveCost ? 'disabled' : ''}>🏭 工場拡張を実行（${next.moveCost.toLocaleString()}万円）</button>`
+        : `<div class="expand-cmp"><div class="expand-title"><span>現在：<b>${cur.name}（${cur.grid}×${cur.grid}）</b></span><span class="kpi-chip ok">👑 最大規模</span></div>
+             <div class="expand-row"><span>同時受注枠</span><b>${cur.maxProjects}枠</b></div>
+             <div class="expand-row"><span>最大社員数</span><b>${cur.maxStaff}人</b></div>
+             <div class="expand-row"><span>月間維持費</span><b>${cur.upkeep}万</b></div>
+           </div>`;
     }
     openModal('設備・研究・量産・拡張', tabs + content, '', true, '設備配置・移動中は自動で時間停止します！');
     mBody.querySelectorAll('[data-et]').forEach(b => b.addEventListener('click', () => { SFX.tap(); equipTab = b.dataset.et; openEquipModal(); }));
@@ -1318,17 +1393,23 @@
     const footHtml = stampingOffer
       ? `<button class="btn teal full" id="btn-audit-stamp" disabled>🏭 自社プレスで量産受託も開始！（+${stampingOffer.perWeek}万×${stampingOffer.weeks}週 / 容量-${stampingOffer.capUsed}）</button><button class="btn orange full" id="btn-audit-ok" disabled>🚚 金型のみ納品して完了</button>`
       : `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`;
+    const totalCost = (rec.materialCost || 0) + (rec.extraCost || 0) + (rec.reworkCost || 0) + (rec.laborCostAcc || 0);
+    const delayChip = rec.delayed
+      ? `<span class="kpi-chip cost">遅延 ${rec.delayWeeks}週</span>`
+      : (rec.earlyBonus ? `<span class="kpi-chip ok">早期 +8%</span>` : `<span class="kpi-chip ok">納期通り</span>`);
     openModal('OEM品質監査＆QCD精算',
       `<div style="text-align:center;font-size:14px;font-weight:700;">${rec.isRush ? '🔥' : ''}${rec.title}</div><div class="audit-grid">${grid}</div>
        <div class="big-total" id="aud-total">採点中…</div>
        <div class="quote-box" id="aud-pay" style="opacity:0.25;">
-         <b>📊 最終QCD収支</b><br>
-         売上総額:<b>${rec.revenue.toLocaleString()}万</b>（着手金${rec.upfrontPay}万／今回精算<b>${settlement >= 0 ? '+' : ''}${settlement}万</b>）${isTrend ? ' 🔥トレンドUP' : ''}<br>
-         原価合計:材料${rec.materialCost}万＋外注等${rec.extraCost}万＋手戻り${rec.reworkCost}万＋労務${rec.laborCostAcc}万<br>
-         <b>最終粗利：${rec.profit >= 0 ? '+' : ''}${rec.profit.toLocaleString()}万</b>｜納期:${rec.delayed ? `<span style="color:#dc2626">遅延${rec.delayWeeks}週</span>` : (rec.earlyBonus ? '<span style="color:#16a34a">早期ボーナス+8%</span>' : '納期通り')}｜信頼:${trustDelta >= 0 ? '+' : ''}${trustDelta}<br>
-         ${perWeek > 0 ? `量産保全収入：毎週+${perWeek}万（8週・良品特典）` : '※品質26点以上＆不具合1以下で量産保全収入が発生'}
-         ${hofCapNote ? `<br><span style="color:#b45309;font-weight:700;">${hofCapNote}</span>` : ''}
-         ${rankUpMsg ? `<br>${rankUpMsg}` : ''}${firstDiscover ? '<br>📘 新コンボを図鑑登録！' : ''}${lvUpMsg ? `<br>⬆ ${lvUpMsg}` : ''}
+         <div class="audit-kpi-grid">
+           <div class="audit-kpi"><div class="audit-kpi-lbl">売上総額</div><div class="audit-kpi-val">${rec.revenue.toLocaleString()}万</div></div>
+           <div class="audit-kpi"><div class="audit-kpi-lbl">原価合計</div><div class="audit-kpi-val">-${totalCost.toLocaleString()}万</div></div>
+           <div class="audit-kpi ${rec.profit >= 0 ? 'good' : 'bad'}"><div class="audit-kpi-lbl">最終粗利</div><div class="audit-kpi-val">${rec.profit >= 0 ? '+' : ''}${rec.profit.toLocaleString()}万</div></div>
+         </div>
+         <div class="kpi-row">${delayChip}<span class="kpi-chip rp">信頼 ${trustDelta >= 0 ? '+' : ''}${trustDelta}</span><span class="kpi-chip time">今回精算 ${settlement >= 0 ? '+' : ''}${settlement}万</span>${isTrend ? '<span class="kpi-chip warn">🔥トレンド</span>' : ''}</div>
+         <div class="item-sub" style="margin-top:3px;font-size:10.5px;">内訳：材${rec.materialCost}＋外注${rec.extraCost}＋手戻${rec.reworkCost}＋労務${rec.laborCostAcc}｜${perWeek > 0 ? `量産保全 +${perWeek}万/週×8` : '26点+・不具1以下で量産保全'}</div>
+         ${hofCapNote ? `<div class="kpi-row"><span class="kpi-chip warn">${hofCapNote}</span></div>` : ''}
+         ${rankUpMsg ? `<div class="item-sub">${rankUpMsg}</div>` : ''}${firstDiscover ? '<div class="kpi-row"><span class="kpi-chip ok">📘 新コンボを図鑑登録！</span></div>' : ''}${lvUpMsg ? `<div class="kpi-row"><span class="kpi-chip ok">⬆ ${lvUpMsg}</span></div>` : ''}
        </div>`,
       footHtml, false, '32点以上で優秀サプライヤー認定！');
     if (stampingOffer) mFoot.classList.add('stack');

@@ -1908,7 +1908,8 @@
           const bugPool = (PART_BUG_POOLS && PART_BUG_POOLS[part.category]) || BUG_NAMES;
           const bName = bugPool[Math.floor(rng() * bugPool.length)];
           res.popups.push({ text: `👾${bName}!`, color: '#e02828', c: 2.8, r: 2.2 });
-          res.triggers.push(`⚠ ${p.title}：${bName}発生（残${p.bugs}件）`);
+          const bugLabel = bName.endsWith('発生') ? bName : `${bName}発生`;
+          res.triggers.push(`⚠ ${p.title}：${bugLabel}（残${p.bugs}件）`);
         }
 
         if (!p.challengeDone && p.progress >= 55 && p.progress <= 78 && rng() < 0.16) {
