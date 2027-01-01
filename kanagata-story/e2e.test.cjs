@@ -703,6 +703,34 @@ async function runE2E() {
       return { before, after: mb.scrollTop };
     })()`);
     assert.ok(scrollPreserve.before > 0 && Math.abs(scrollPreserve.after - scrollPreserve.before) <= 20, `expected scroll preservation on option pick, got ${JSON.stringify(scrollPreserve)}`);
+    // Compare the lower quote options, move a point, undo and return to the same section.
+    const comparison = await evalJs(`(() => {
+      const get = selector => document.querySelector(selector);
+      const mb = get('#modal-body');
+      get('[data-jump="quote-treatment"]').click();
+      const before = get('.quote-live').textContent;
+      get('[data-pick="treat"]:not(.selected)').click();
+      const summary = get('.quote-live');
+      const changed = summary.textContent !== before;
+      const visible = summary.getBoundingClientRect().bottom <= innerHeight;
+      const scroll = mb.scrollTop;
+      const footerProfit = get('.quote-live b').textContent;
+      get('#btn-to-dir').click();
+      const matches = get('#modal-sec-note').textContent.includes('予想粗利 ' + footerProfit);
+      const values = () => Array.from(mb.querySelectorAll('.dir-val'), x => x.textContent).join(',');
+      const original = values();
+      const blocked = get('[data-v="1"]').disabled && get('#dir-reset').disabled;
+      get('[data-v="-1"]:enabled').click();
+      get('[data-d="setup"][data-v="1"]').click();
+      const moved = original !== values();
+      get('#dir-reset').click();
+      const restored = original === values();
+      get('#btn-dir-back').click();
+      return {changed, visible, matches, blocked, moved, restored, scrolled:scroll>0,
+        returned:Math.abs(mb.scrollTop-scroll)<2, fits:mb.scrollWidth<=mb.clientWidth+1};
+    })()`);
+    for (const [key, ok] of Object.entries(comparison)) assert.ok(ok, 'quote UX: ' + key);
+    await saveShot('quote-comparison.png');
     await evalJs(`document.getElementById('modal-close').click()`);
     await sleep(100);
 

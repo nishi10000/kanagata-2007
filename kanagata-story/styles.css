@@ -524,3 +524,39 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 #save-alert { position:absolute; top:3px; left:50%; transform:translateX(-50%); z-index:105; white-space:nowrap; background:#fff3df; color:#91280c; font-weight:bold; padding:7px; border:2px solid #aa380b; }
 #proj-bar.idle .proj-tabs-row, #proj-bar.idle .qcd-details, #proj-bar.idle .progress-track, #proj-bar.idle .k-bug { display:none; }
 #proj-bar.idle .proj-row2 { padding:5px 2px; }
+
+/* Keep estimates visible while comparing production and treatment options. */
+.quote-links, .dir-tools {
+  position: sticky; top: -9px; z-index: 2;
+  display: flex; align-items: center; justify-content: space-between; gap: 3px;
+  margin: -9px -9px 7px; padding: 5px; background: #e4effc;
+  border-bottom: 2px solid #7396c2; font-weight: bold;
+}
+.quote-links button, .dir-tools button {
+  min-height: 34px; padding: 2px 5px; border: 2px solid #5279ac;
+  background: linear-gradient(white,#d4e6ff); color: #153669;
+  font-size: 12px; font-weight: bold; cursor: pointer;
+}
+.quote-links button { flex: 1; white-space: nowrap; }
+.quote-links button:active, .dir-tools button:active { background:#ffdf80; }
+.dir-tools { margin-top: 0; padding-left: 9px; font-size: 12px; }
+.dir-tools b { font-size:16px; color:#144eaa; }
+.dir-tools button:disabled, .dir-btn:disabled {
+  border-color:#b0c4df; background:#e4edf7; color:#8298b5; cursor:default;
+}
+#modal-sec-note:has(.quote-live) { width:100%; }
+#modal-sec-note:has(.quote-live) + canvas { display:none; }
+.quote-live {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr));
+  text-align:center; background:#153966; color:#e2edfc;
+  padding:4px 0; font-size:11px; line-height:1.45; font-variant-numeric:tabular-nums;
+}
+.quote-live span + span { border-left:1px solid #7795bf; }
+.quote-live b { display:block; font-size:13px; color:white; }
+.quote-live span:first-child b { color:#9ff8c9; }
+.quote-live span b.loss, .quote-live span:first-child b.loss { color:#ffbfb0; }
+#btn-to-dir:disabled { opacity:1; color:#892215; background:#ffede8; border-color:#b44135; }
+@media (max-width:350px) {
+  .quote-links button { font-size:11px; padding:1px; }
+  .dir-tools { font-size:11px; }
+}

@@ -784,7 +784,11 @@
     });
   }
 
-  function openNewProjectModal() {
+  function quoteView() {
+    return { scroll: mBody.scrollTop, expanded: !!mBody.querySelector('.goal-fold')?.open };
+  }
+
+  function openNewProjectModal(view = {}) {
     if (!sim.canAcceptProject(G, false)) {
       showToast('受注枠がいっぱいです（拡張で枠増設）'); return;
     }
@@ -834,66 +838,98 @@
     const trtBtns = data.TREATMENTS.map(t => `<button class="pick-btn ${t.id === (d.treatmentId || 'none') ? 'selected' : ''}" data-pick="treat" data-id="${t.id}">${t.name}${t.cost ? `(+${t.cost}万)` : ''}</button>`).join('');
 
     const cashAfter = G.money - quote.materialCost + quote.upfrontPay;
-    const canAfford = cashAfter >= sim.getFactory(G).creditLimit;
+    const shortfall = Math.max(0, sim.getFactory(G).creditLimit - cashAfter);
+    const canAfford = shortfall === 0;
+    const forecast = sim.startMainProject(G, d, { previewOnly: true, ignoreFunds: true }).forecast;
+    const margin = quote.deadlineWeeks - forecast.estRemWeeks;
+    const timing = margin < 0 ? '遅れ予想 ' + -margin + '週' : '余裕 ' + margin + '週';
     const fitBadge = quote.equipFit ? `<span class="tag ${quote.equipFit.cls}">${quote.equipFit.label}</span>` : '';
     const profCls = quote.estProfitStd < 0 ? 'bad' : 'good';
 
     openModal('新規金型案件の企画・見積り',
-      `<div class="quote-box ${quote.estProfitStd < 0 ? 'bad' : ''}">
+      `<nav class="quote-links" aria-label="見積りの項目">
+         <button data-jump="quote-start">見積り</button><button data-jump="quote-type">型・部品</button>
+         <button data-jump="quote-policy">製作方針</button><button data-jump="quote-treatment">表面処理</button>
+       </nav>
+       <div id="quote-start" class="quote-box ${quote.estProfitStd < 0 ? 'bad' : ''}">
          <div class="quote-head"><b>📊 事前見積り</b><span class="tag tag-s">★${part.stars || 1} ${part.catLabel || ''}</span><span class="tag ${quote.clientRank.cls}">顧客Rank ${quote.clientRank.rank}</span>${fitBadge}${quote.seriesOrder ? '<span class="tag tag-s">🔗シリーズ+10%</span>' : ''}${quote.trendPay > 1 ? `<span class="tag tag-s">トレンド×${quote.trendPay}</span>` : ''}</div>
          <div class="quote-kpi-grid">
            <div class="quote-kpi"><div class="quote-kpi-lbl">受注額</div><div class="quote-kpi-val">${quote.baseContractPay}万</div><small>着手 +${quote.upfrontPay}万</small></div>
            <div class="quote-kpi"><div class="quote-kpi-lbl">初回材料費</div><div class="quote-kpi-val">-${quote.materialCost}万</div>${quote.trtCostDiscounted ? '<small>熱処理炉 -40%</small>' : '<small>即時引落</small>'}</div>
-           <div class="quote-kpi"><div class="quote-kpi-lbl">契約納期</div><div class="quote-kpi-val">${quote.deadlineWeeks}週</div><small>残枠 ${G.projects.length}/${sim.getMaxProjects(G)}</small></div>
+           <div class="quote-kpi"><div class="quote-kpi-lbl">契約納期</div><div class="quote-kpi-val">${quote.deadlineWeeks}週</div><small>空き ${sim.getMaxProjects(G) - G.projects.length}枠</small></div>
            <div class="quote-kpi ${profCls}"><div class="quote-kpi-lbl">標準粗利</div><div class="quote-kpi-val">${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</div><small>標準品質想定</small></div>
          </div>
        </div>
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
-       <div class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
+       <div id="quote-type" class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
        <div class="sec-title">3. 対象部品 ${knownTag}</div><div class="pill-grid">${partBtns}</div><div class="item-sub" style="margin:3px 0 6px;">💡 現場ヒント: ${part.hint}</div>${lockedPartsHtml}
-       <div class="sec-title">4. 製作方針</div><div class="pill-grid">${polBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${pol.desc}</div>
-       <div class="sec-title">5. 熱処理・表面処理</div><div class="pill-grid">${trtBtns}</div><div class="item-sub" style="margin-top:3px;">${trt.desc}</div>`,
-      `<button class="btn orange full" id="btn-to-dir" ${canAfford ? '' : 'disabled'}>次へ：設計方向性（初回収支 ${quote.upfrontPay - quote.materialCost >= 0 ? '+' : ''}${quote.upfrontPay - quote.materialCost}万）</button>`,
-      true, canAfford ? '下に製作方針・表面処理の設定があります ↓' : '与信限度額を超えています。条件を見直してください');
+       <div id="quote-policy" class="sec-title">4. 製作方針</div><div class="pill-grid">${polBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${pol.desc}</div>
+       <div id="quote-treatment" class="sec-title">5. 熱処理・表面処理</div><div class="pill-grid">${trtBtns}</div><div class="item-sub" style="margin-top:3px;">${trt.desc}</div>`,
+      `<button class="btn orange full" id="btn-to-dir" ${canAfford ? '' : 'disabled'}>${canAfford
+        ? '設計へ進む（初回収支 ' + signed(quote.upfrontPay - quote.materialCost) + '）'
+        : '与信枠を' + shortfall + '万円超過'}</button>`,
+      true, '');
+    document.getElementById('modal-sec-note').innerHTML = `<div class="quote-live" aria-live="polite">
+      <span>予想粗利<b class="${forecast.estProfit < 0 ? 'loss' : ''}">${signed(forecast.estProfit)}</b></span>
+      <span>受注後資金<b class="${cashAfter < 0 ? 'loss' : ''}">${cashAfter}万</b></span>
+      <span>納期 ${quote.deadlineWeeks}週<b class="${margin < 0 ? 'loss' : ''}">${timing}</b></span></div>`;
+    const fold = mBody.querySelector('.goal-fold');
+    if (fold) fold.open = !!view.expanded;
+    const links = mBody.querySelector('.quote-links');
+    links.querySelectorAll('button').forEach(btn => btn.onclick = () => {
+      SFX.tap();
+      const target = document.getElementById(btn.dataset.jump);
+      mBody.scrollTop += target.getBoundingClientRect().top - links.getBoundingClientRect().bottom - 6;
+    });
+    mBody.scrollTop = view.scroll || 0;
 
     mBody.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => {
-      SFX.tap(); const scroll = mBody.scrollTop; const k = btn.dataset.pick;
+      SFX.tap(); const k = btn.dataset.pick;
       if (k === 'oem') d.oemId = btn.dataset.id;
       if (k === 'method') d.methodId = btn.dataset.id;
       if (k === 'part') d.partId = btn.dataset.id;
       if (k === 'policy') d.policyId = btn.dataset.id;
       if (k === 'treat') d.treatmentId = btn.dataset.id;
-      openNewProjectModal();
-      mBody.scrollTop = scroll;
+      openNewProjectModal(quoteView());
     }));
-    document.getElementById('btn-to-dir')?.addEventListener('click', () => { SFX.tap(); openDirectionModal(); });
+    document.getElementById('btn-to-dir')?.addEventListener('click', () => { SFX.tap(); openDirectionModal(quoteView(), { ...d.dirs }); });
   }
 
-  function openDirectionModal() {
+  function openDirectionModal(view, original) {
     const d = G.draft, part = sim.getPart(d.partId);
     const knownDir = !!(G.discoveredDirParts && G.discoveredDirParts[d.partId]);
     const used = Object.values(d.dirs).reduce((a, b) => a + b, 0), rem = G.dirPoints - used;
     const rows = data.DIRECTIONS.map(dir => {
       const isPref = knownDir && part.pref.includes(dir.id);
       const val = d.dirs[dir.id] || 0;
-      const segs = Array.from({ length: 6 }, (_, i) =>
+      const segs = Array.from({ length: Math.max(6, val) }, (_, i) =>
         `<span class="dir-seg ${i < val ? 'on' : ''} ${isPref && i < val ? 'pref' : ''}"></span>`
       ).join('');
-      return `<div class="dir-row"><div class="dir-name-col"><span>${dir.name} ${isPref ? '<span class="tag tag-s">◎適正</span>' : ''}</span><div class="dir-gauge">${segs}</div></div><div class="dir-ctrl"><button class="dir-btn" data-d="${dir.id}" data-v="-1">−</button><span class="dir-val">${val}</span><button class="dir-btn" data-d="${dir.id}" data-v="1">＋</button></div></div>`;
+      return `<div class="dir-row"><div class="dir-name-col"><span>${dir.name} ${isPref ? '<span class="tag tag-s">◎適正</span>' : ''}</span><div class="dir-gauge">${segs}</div></div><div class="dir-ctrl"><button class="dir-btn" aria-label="${dir.name}を減らす" ${val <= 0 ? 'disabled' : ''} data-d="${dir.id}" data-v="-1">−</button><span class="dir-val">${val}</span><button class="dir-btn" aria-label="${dir.name}を増やす" ${rem <= 0 ? 'disabled' : ''} data-d="${dir.id}" data-v="1">＋</button></div></div>`;
     }).join('');
     const forecast = sim.startMainProject(G, d, {previewOnly: true}).forecast;
     const std = sim.previewNewProjectQuote(G, d).estProfitStd;
     openModal('設計方向性の決定',
       `<div class="item-sub" style="margin-bottom:6px;">💡 ${part.hint}${knownDir ? '（◎はこの部品の既知適正です）' : ''}</div>
-       <div class="sec-title">方向性ポイント配分 <span>残り <b>${rem}</b> / ${G.dirPoints} pt</span></div>${rows}`,
+       <div class="dir-tools"><span>残り <b>${rem}</b> / ${G.dirPoints} pt　${rem ? '＋で配分' : '−で振り替え'}</span>
+         <button id="dir-reset" ${data.DIRECTIONS.every(dir => d.dirs[dir.id] === original[dir.id]) ? 'disabled' : ''}>配分を戻す</button>
+       </div>${rows}`,
       `<button class="btn gray" id="btn-dir-back" style="flex:1;">戻る</button><button class="btn orange" id="btn-dir-go" style="flex:2;">受注して開始！</button>`, true,
       forecast ? `標準 ${signed(std)} → 予想粗利 ${signed(forecast.estProfit)}（品質・納期等）` : '受注条件を確認してください');
+    const refresh = () => {
+      const scroll = mBody.scrollTop;
+      openDirectionModal(view, original);
+      mBody.scrollTop = scroll;
+    };
+    document.getElementById('dir-reset').onclick = () => {
+      SFX.tap(); d.dirs = { ...original }; refresh();
+    };
     mBody.querySelectorAll('.dir-btn').forEach(btn => btn.addEventListener('click', () => {
       const id = btn.dataset.d, delta = parseInt(btn.dataset.v, 10), cur = d.dirs[id] || 0;
       if ((delta > 0 && rem <= 0) || (delta < 0 && cur <= 0)) return;
-      SFX.tap(); const scroll = mBody.scrollTop; d.dirs[id] = cur + delta; openDirectionModal(); mBody.scrollTop = scroll;
+      SFX.tap(); d.dirs[id] = cur + delta; refresh();
     }));
-    document.getElementById('btn-dir-back').addEventListener('click', () => { SFX.tap(); openNewProjectModal(); });
+    document.getElementById('btn-dir-back').addEventListener('click', () => { SFX.tap(); openNewProjectModal(view); });
     document.getElementById('btn-dir-go').addEventListener('click', () => {
       SFX.tap();
       const res = sim.startMainProject(G, d);
