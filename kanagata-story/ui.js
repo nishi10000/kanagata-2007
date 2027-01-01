@@ -188,6 +188,8 @@
     if (buildMode) {
       if (buildMode.mode === 'floor') {
         const fl = sim.getFloorType(buildMode.type);
+        const curFloor = G.floorPaint[`${tile.c},${tile.r}`] || 'normal';
+        if (curFloor === fl.id) { showToast('すでに同じ床です'); return; }
         if (G.money < fl.cost) { SFX.bug(); showToast('資金不足'); return; }
         G.money -= fl.cost;
         G.floorPaint[`${tile.c},${tile.r}`] = fl.id;
@@ -284,6 +286,8 @@
           SFX.fanfare();
         }
       });
+      sim.checkUnlocks(G).forEach(m => showToast(m));
+      announceMissions(sim.checkMissions(G));
       showToast('📦 設備を移動しました！');
       saveGame(); exitBuildMode();
     }
@@ -543,7 +547,7 @@
     backdrop.classList.remove('open');
     updateHUD();
     if (flushQueue) {
-      if (G.activeAudit || G.activeIncident || G.pendingAudits?.length || G.milestoneQueue?.length) {
+      if (G.activeAudit || G.activeAward || G.activeEnding || G.activeIncident || G.pendingAudits?.length || G.milestoneQueue?.length) {
         flushMilestoneQueue();
       } else {
         setTimeout(flushMilestoneQueue, 60);
@@ -619,6 +623,12 @@
       if (G.activeAudit) {
         openAuditModal(G.activeAudit);
         return;
+      } else if (G.activeAward) {
+        openAwardModal(G.activeAward);
+        return;
+      } else if (G.activeEnding) {
+        openEndingSummaryModal();
+        return;
       } else if (G.activeIncident) {
         const { id, projId } = G.activeIncident;
         const p = G.projects.find(x => x.id === projId);
@@ -664,7 +674,8 @@
     const list = G.staff.map(s => {
       const isPrev = s.id === G.lastAssignedId;
       const tr = sim.getTrait(s.trait);
-      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${tr.desc}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
+      const subTr = s.subTrait ? sim.getTrait(s.subTrait) : null;
+      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
     }).join('');
     openModal(title, `<div class="card-list">${list}</div>`, '', false);
     mBody.querySelectorAll('[data-assign]').forEach(btn => btn.addEventListener('click', () => {
@@ -1103,6 +1114,8 @@
         const extra = res.gainedSubTrait ? ` / 第2特性「${res.gainedSubTrait.name}」習得！` : '';
         triggerCutin('合格!!', `${res.staff.name} ${res.next.name}`);
         showToast(`🏅 ${res.staff.name}が${res.next.name}に合格！${extra}`);
+        sim.checkUnlocks(G).forEach(u => showToast(u));
+        announceMissions(sim.checkMissions(G));
       } else {
         SFX.bug();
         showToast(`💦 惜しくも不合格…能力を伸ばして再挑戦！`);
@@ -1361,7 +1374,16 @@
       enterBuildMode({ mode: 'move', placeId: item.id, rot: item.rot || 0 }, `「${f.name}」の移動先をタップ`);
     });
     document.getElementById('btn-tile-del').addEventListener('click', () => {
-      G.placed = G.placed.filter(p => p.id !== item.id); G.money += refund; SFX.coin(); showToast(`撤去 (+${refund}万)`); saveGame(); closeModal();
+      G.placed = G.placed.filter(p => p.id !== item.id);
+      G.money += refund;
+      const maxSlots = sim.getMaxStampingSlots(G);
+      if ((G.stampingRuns || []).length > maxSlots) {
+        G.stampingRuns = G.stampingRuns.slice(0, maxSlots);
+        showToast(`撤去 (+${refund}万) ※枠減少により量産受託を解除`);
+      } else {
+        showToast(`撤去 (+${refund}万)`);
+      }
+      SFX.coin(); saveGame(); closeModal();
     });
   }
 
@@ -1577,8 +1599,10 @@
     });
   }
 
-  function openAwardModal() {
-    const res = sim.evaluateYearAwards(G);
+  function openAwardModal(savedRes = null) {
+    const res = savedRes || sim.evaluateYearAwards(G);
+    G.activeAward = res;
+    saveGame();
     const listHtml = res.rows.map((r, i) => `
       <div class="aw-row ${r.gp ? 'gp-slot' : ''}" id="aw-r-${i}">
         <div><div style="font-size:11px;color:#334155;">${r.label}（${r.reqText}）</div><div id="aw-w-${i}" style="font-weight:700;">集計中…</div></div>
@@ -1620,11 +1644,13 @@
       }, 320 * (i + 1));
     });
     if (isEnding) {
-      G.cleared15 = true;
-      document.getElementById('aw-summary').addEventListener('click', () => { SFX.tap(); openEndingSummaryModal(); });
+      document.getElementById('aw-summary').addEventListener('click', () => {
+        SFX.tap(); delete G.activeAward; G.cleared15 = true; G.activeEnding = true;
+        announceMissions(res.doneMissions); saveGame(); openEndingSummaryModal();
+      });
     } else {
       document.getElementById('aw-ok').addEventListener('click', () => {
-        SFX.tap(); if (SFX.bgmOn) SFX.setBgmMode('normal');
+        SFX.tap(); delete G.activeAward; if (SFX.bgmOn) SFX.setBgmMode('normal');
         announceMissions(res.doneMissions); saveGame(); closeModal();
       });
     }
@@ -1645,9 +1671,10 @@
       `<button class="btn green full" id="end-cont">このまま続ける</button><button class="btn orange full" id="end-ng">引き継ぎ周回する</button>`,
       false, '素晴らしい金型人生でした！');
     mFoot.classList.add('stack');
-    document.getElementById('end-cont').addEventListener('click', () => { SFX.tap(); if (SFX.bgmOn) SFX.setBgmMode('normal'); saveGame(); closeModal(); });
+    document.getElementById('end-cont').addEventListener('click', () => { SFX.tap(); delete G.activeEnding; if (SFX.bgmOn) SFX.setBgmMode('normal'); saveGame(); closeModal(); });
     document.getElementById('end-ng').addEventListener('click', () => {
       SFX.fanfare();
+      delete G.activeEnding;
 
       G = sim.createInitialState({ unlockedMethods: G.unlockedMethods, unlockedParts: G.unlockedParts, methodLv: G.methodLv, dirPoints: G.dirPoints, discoveredCombos: G.discoveredCombos, discoveredSpecs: G.discoveredSpecs,
         discoveredDirParts: G.discoveredDirParts, researched: G.researched, clientRep: G.clientRep,
@@ -1663,9 +1690,9 @@
         <div class="item-card"><div class="item-info"><div class="item-name">小ブース出展</div><div class="item-sub">信頼度+8 / 研究+6P</div></div><button class="btn orange" id="expo-s" ${G.money < 150 ? 'disabled' : ''}>150万</button></div>
         <div class="item-card"><div class="item-info"><div class="item-name">大型実演ブース</div><div class="item-sub">信頼度+20 / 研究+14P</div></div><button class="btn orange" id="expo-l" ${G.money < 450 ? 'disabled' : ''}>450万</button></div>
       </div>`, `<button class="btn gray full" id="expo-no">今年は見送る</button>`, false);
-    document.getElementById('expo-s').addEventListener('click', () => { G.money -= 150; G.trust += 8; G.rp += 6; SFX.fanfare(); sim.checkUnlocks(G); closeModal(); });
-    document.getElementById('expo-l').addEventListener('click', () => { G.money -= 450; G.trust += 20; G.rp += 14; SFX.fanfare(); sim.checkUnlocks(G); closeModal(); });
-    document.getElementById('expo-no').addEventListener('click', () => { SFX.tap(); closeModal(); });
+    document.getElementById('expo-s').addEventListener('click', () => { G.money -= 150; G.trust += 8; G.rp += 6; SFX.fanfare(); sim.checkUnlocks(G).forEach(u => showToast(u)); saveGame(); closeModal(); });
+    document.getElementById('expo-l').addEventListener('click', () => { G.money -= 450; G.trust += 20; G.rp += 14; SFX.fanfare(); sim.checkUnlocks(G).forEach(u => showToast(u)); saveGame(); closeModal(); });
+    document.getElementById('expo-no').addEventListener('click', () => { SFX.tap(); saveGame(); closeModal(); });
   }
 
   function openTechSymposiumModal() {
@@ -1684,17 +1711,18 @@
     let boostRp = 0;
     const render = () => {
       const rate = Math.min(80, 45 + boostRp * 5);
+      const maxAddRp = Math.max(0, Math.min(2, Math.floor(G.rp) - boostRp, Math.ceil((80 - rate) / 5)));
       openModal(`技術挑戦（${p.title}）`,
         `<div class="item-card" style="margin-bottom:7px;">${makeStaffActorWin(s, 'fire', '', '🔥')}<div class="item-info"><div class="item-name">${s.name}からの技術提案！</div><div class="item-sub">「スプリングバック0.1mm見込み補正に挑戦しませんか？」</div></div></div>
-         <div class="item-card"><div class="item-info"><div class="item-name">成功率：<b>${rate}%</b>（研究投入:${boostRp}P）</div><div class="item-sub">失敗すると不具合 +5 件</div></div><button class="btn" id="btn-ch-rp" ${G.rp <= boostRp || rate >= 80 ? 'disabled' : ''}>研究+2P</button></div>`,
+         <div class="item-card"><div class="item-info"><div class="item-name">成功率：<b>${rate}%</b>（研究投入:${boostRp}P）</div><div class="item-sub">失敗すると不具合 +5 件</div></div><button class="btn" id="btn-ch-rp" ${maxAddRp <= 0 ? 'disabled' : ''}>研究+${maxAddRp || 2}P</button></div>`,
         `<button class="btn gray" id="btn-ch-skip" style="flex:1;">見送る</button><button class="btn orange" id="btn-ch-go" style="flex:2;">挑戦する！(${rate}%)</button>`, false);
-      document.getElementById('btn-ch-rp')?.addEventListener('click', () => { SFX.tap(); boostRp = Math.min(G.rp, boostRp + 2); render(); });
-      document.getElementById('btn-ch-skip').addEventListener('click', () => { SFX.tap(); closeModal(); });
+      document.getElementById('btn-ch-rp')?.addEventListener('click', () => { SFX.tap(); boostRp += maxAddRp; render(); });
+      document.getElementById('btn-ch-skip').addEventListener('click', () => { SFX.tap(); saveGame(); closeModal(); });
       document.getElementById('btn-ch-go').addEventListener('click', () => {
         G.rp -= boostRp;
         if (Math.random() * 100 < rate) { p.stats.prec += 18; p.stats.form += 16; s.fire = 3.5; s.bubble = '大成功!!'; s.bubbleT = 3.0; SFX.fanfare(); showToast('✨ 見込み補正 大成功！'); }
         else { p.bugs += 5; SFX.bug(); showToast('💥 挑戦失敗…不具合+5件'); }
-        closeModal();
+        saveGame(); closeModal();
       });
     };
     render();
@@ -1786,8 +1814,10 @@
       const methodId = G.unlockedMethods[tpl.methodId] ? tpl.methodId : 'single';
       const candParts = tpl.partPool.filter(pid => G.unlockedParts[pid]);
       const partId = candParts[Math.floor(Math.random() * candParts.length)] || 'bracket';
-      const rushDeadline = Math.max(6, oem.deadlineWeeks + tpl.deadlineDelta);
-      const estPay = Math.round(oem.basePay * tpl.payMult);
+      const part = sim.getPart(partId);
+      const rk = sim.getClientRankInfo(G, oem.id);
+      const rushDeadline = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + tpl.deadlineDelta);
+      const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * rk.payMult * tpl.payMult);
       openEventCard('🔥', tpl.headline,
         `${tpl.speakerName}：${tpl.desc}<br><br>案件：<b>${sim.getMethod(methodId).name}×${sim.getPart(partId).name}</b>（${oem.materialLabel}）<br>契約納期:<b>${rushDeadline}週</b>｜基準単価:<b>${estPay}万</b>（既存案件と人・機械を取り合います）`,
         [
@@ -1847,7 +1877,7 @@
         `親会社生技・鬼塚：「<b>${p.title}</b>のR形状と穴位置が変わった。納期は据え置きで頼むぞ！」`,
         [
           { label: `毅然と追加費(+45万)＆納期+2週を交渉（${canNegotiate ? '80%' : '45%'}成功）`, cls: 'green', onClick: () => {
-            if (Math.random() < (canNegotiate ? 0.8 : 0.45)) { G.money += 45; p.baseContractPay += 45; p.deadlineWeeks += 2; SFX.fanfare(); showToast('🤝 交渉成功！+45万＆納期+2週'); }
+            if (Math.random() < (canNegotiate ? 0.8 : 0.45)) { G.money += 45; p.upfrontPay = (p.upfrontPay || 0) + 45; p.baseContractPay += 45; p.deadlineWeeks += 2; SFX.fanfare(); showToast('🤝 交渉成功！+45万＆納期+2週'); }
             else { G.trust = Math.max(0, G.trust - 3); p.progress = Math.max(5, p.progress - 10); showToast('💢 交渉決裂…進捗-10%'); }
           }},
           { label: `特急外注で吸収(-${c1}万 / 手戻り計上・信頼+5)`, cls: 'orange', onClick: () => { G.money -= c1; p.reworkCost = (p.reworkCost || 0) + c1; G.trust += 5; p.stats.prec += 6; showToast('💦 設変を吸収！信頼+5'); } },
@@ -2089,12 +2119,13 @@
     if (!p) return;
     const list = G.staff.map(s => {
       const tr = sim.getTrait(s.trait);
+      const subTr = s.subTrait ? sim.getTrait(s.subTrait) : null;
       const isMine = s.assignedProjId === p.id;
       const isWorkingHere = (p.assignedStaffIds || []).includes(s.id);
       const badge = isMine ? '<span class="tag tag-s">専任中</span>' : (isWorkingHere ? '<span class="tag tag-a">応援中</span>' : '<span class="tag tag-b">別案件/待機</span>');
       return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}
         <div class="item-info"><div class="item-name">${s.name} ${badge}</div>
-        <div class="item-sub">${sim.getJob(s.job).name} / ${tr.name}</div>${makeStaffStatBarsHtml(s, null, true)}</div>
+        <div class="item-sub">${sim.getJob(s.job).name} / ${tr.name}${subTr ? `・${subTr.name}` : ''}</div>${makeStaffStatBarsHtml(s, null, true)}</div>
         <button class="btn ${isMine ? 'gray' : 'orange'}" data-qassign="${s.id}">${isMine ? '解除' : '専任'}</button></div>`;
     }).join('');
     openModal(`人員割当：${p.type === 'spot' ? p.name : p.title}`, `<div class="item-sub" style="margin-bottom:6px;">専任にすると他の案件へ回らずこの案件に集中します。</div><div class="card-list">${list}</div>`, `<button class="btn gray full" id="btn-qa-close">完了</button>`);

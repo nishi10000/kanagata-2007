@@ -652,7 +652,7 @@
 
   function getMaxStampingSlots(G) {
     const hasHeavyPress = G.placed.some(p => ['servo', 'tandem_press', 'giga_cast'].includes(p.type));
-    const hasAnyPress = G.placed.some(p => ['press', 'servo', 'tandem_press', 'giga_cast'].includes(p.type));
+    const hasAnyPress = G.placed.some(p => ['press', 'servo', 'tandem_press', 'giga_cast', 'smart_line'].includes(p.type));
     if (!hasAnyPress) return 0;
     return 1 + (hasHeavyPress ? 1 : 0) + (G.researched?.stamping_iatf ? 1 : 0);
   }
@@ -954,7 +954,7 @@
     const nightMult = (G.researched?.night_unmanned && (p.progress || 0) < 80) ? 1.08 : 1.0;
     let estSpd = baseProgressSpeed(n, layout, pol, Math.max(0.45, eff), nightMult, equipFit, part);
     if (hasChief) estSpd *= 1.1;
-    if ((p.isRush || p.deadlineWeeks - p.elapsedWeeks <= 2) && staffPool.some(s => s.trait === 'firefighter')) estSpd *= 1.22;
+    if ((p.isRush || p.deadlineWeeks - p.elapsedWeeks <= 2) && staffPool.some(s => staffHasTrait(s, 'firefighter'))) estSpd *= 1.22;
     estSpd = Math.max(2.5, estSpd);
 
     const remPct = Math.max(0, 100 - (p.progress || 0));
@@ -1057,7 +1057,8 @@
     const materialCost = Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost;
     const deadlineWeeks = standardDeadline(G, oem, part, pol);
     const seriesMult = seriesOrder ? 1.10 : 1.0;
-    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
+    const payPolicyMult = draft.isRush ? (draft.rushPayMult || 1.55) : pol.payMult;
+    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult);
     const upfrontPay = Math.round(baseContractPay * 0.25);
     // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
     const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
@@ -1085,7 +1086,8 @@
       ? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) - 3)
       : standardDeadline(G, oem, part, pol));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
+    const payPolicyMult = isRush ? (opts.rushPayMult || 1.55) : pol.payMult;
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult);
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
     const initProg = initialProgress(G, seriesOrder);
 
@@ -1148,8 +1150,10 @@
     const methodId = G.unlockedMethods[tpl.methodId] ? tpl.methodId : 'single';
     const candParts = tpl.partPool.filter(pid => G.unlockedParts[pid]);
     const partId = candParts[Math.floor(rng() * candParts.length)] || 'bracket';
-    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + tpl.deadlineDelta);
-    const estPay = Math.round(oem.basePay * tpl.payMult);
+    const part = getPart(partId);
+    const rk = getClientRankInfo(G, oem.id);
+    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + tpl.deadlineDelta);
+    const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * rk.payMult * tpl.payMult);
     const offer = {
       id: Date.now() + Math.floor(rng() * 1000),
       tplId: tpl.id,
@@ -1420,7 +1424,7 @@
     const messages = [];
     const hasType = (ids) => (G.placed || []).some(p => ids.includes(p.type));
     const hasBig2x2 = hasType(['spotting_press', 'gantry_mc', 'servo', 'smart_line', 'tandem_press', 'giga_cast']);
-    const hasOwnPress = hasType(['press', 'servo', 'tandem_press', 'spotting_press', 'giga_cast']);
+    const hasOwnPress = hasType(['press', 'servo', 'tandem_press', 'giga_cast', 'smart_line']);
     const hasHiMc = hasType(['mc5', 'gantry_mc', 'smart_line']);
     const hasBigPress = hasType(['servo', 'tandem_press', 'spotting_press']);
     const tr = G.completedTrainings || {};
@@ -1845,7 +1849,7 @@
     ];
 
     if (canAcceptProject(G, true)) pool.push({ id: 'rush_order' }, { id: 'dumb_sales_lowball' });
-    if (machiningProjs.length > 0) {
+    if (machiningProjs.length > 0 && rng() < layout.toolBreakMult) {
       pool.push({ id: 'tool_break', projId: machiningProjs[0].id }, { id: 'tool_break', projId: machiningProjs[0].id });
     }
     if (heatProjs.length > 0) {
@@ -1914,13 +1918,18 @@
 
     // In-house stamping production runs (occupies press capacity for steady weekly revenue!)
     G.stampingRuns = G.stampingRuns || [];
+    const maxStampSlots = getMaxStampingSlots(G);
+    if (maxStampSlots <= 0 && G.stampingRuns.length > 0) {
+      G.stampingRuns = [];
+      res.triggers.push('⚠ 自社プレス機がなくなったため量産受託を中止しました');
+    }
     for (let i = G.stampingRuns.length - 1; i >= 0; i--) {
       const run = G.stampingRuns[i];
       G.money += run.perWeek;
       run.weeksLeft--;
       res.popups.push({ text: `量産+${run.perWeek}万`, color: '#0f766e', c: 1.5 + rng() * 2, r: 1.8 });
       // Slight press wear during mass production
-      const pressItem = G.placed.find(pl => ['press', 'servo', 'tandem_press', 'giga_cast'].includes(pl.type));
+      const pressItem = G.placed.find(pl => ['press', 'servo', 'tandem_press', 'giga_cast', 'smart_line'].includes(pl.type));
       if (pressItem) {
         const wearBase = G.researched?.tpm_kaizen ? 0.6 : 1.0;
         pressItem.cond = Math.max(10, Math.round((pressItem.cond ?? 100) - 0.8 * wearBase));
@@ -2041,9 +2050,6 @@
           pl.cond = Math.max(10, Math.round(((pl.cond ?? 100) - wear) * 10) / 10);
         });
 
-        // Advance with milestone gate protection
-        advanceProjectProgress(G, p, spd);
-
         // Veteran x Rookie OJT pairing detection
         const staffSum = (st) => (st.des || 0) + (st.mac || 0) + (st.fin || 0) + (st.adj || 0);
         const mentor = assigned.find(st => (st.jobLv?.[st.job] || 1) >= 3 || (st.certLv || 0) >= 1);
@@ -2123,6 +2129,9 @@
           const bugLabel = bName.endsWith('発生') ? bName : `${bName}発生`;
           res.triggers.push(`⚠ ${p.title}：${bugLabel}（残${p.bugs}件）`);
         }
+
+        // Advance progress after current-phase work & bug check so phase transition (and spottingBugCut at 100%) stays clean
+        advanceProjectProgress(G, p, spd);
 
         if (!p.challengeDone && p.progress >= 55 && p.progress <= 78 && rng() < 0.16) {
           p.challengeDone = true;

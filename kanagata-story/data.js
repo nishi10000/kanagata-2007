@@ -309,7 +309,7 @@
   const MISSIONS = [
     { id: 'm1', title: '初納品を黒字・納期内で完遂', reward: '資金+80万', check: (G) => G.history.some(h => h.profit >= 0 && !h.delayed), pay: 80 },
     { id: 'm2', title: '2案件を同時並行で動かす', reward: '研究+8P', check: (G) => (G.projects || []).length >= 2 || G.stats?.maxConcurrent >= 2, rp: 8 },
-    { id: 'm3', title: '自社トライプレス機を導入', reward: '信頼+5', check: (G) => G.placed.some(p => ['press', 'servo', 'tandem_press'].includes(p.type)), trust: 5 },
+    { id: 'm3', title: '自社トライプレス機を導入', reward: '信頼+5', check: (G) => G.placed.some(p => ['press', 'servo', 'tandem_press', 'giga_cast', 'smart_line'].includes(p.type)), trust: 5 },
     { id: 'm4', title: '優秀サプライヤー認定(32点+)を獲得', reward: '資金+150万', check: (G) => G.hallOfFameCount >= 1, pay: 150 },
     { id: 'm5', title: '工場を6×6へ増築', reward: '研究+12P', check: (G) => G.factoryLv >= 1, rp: 12 },
     { id: 'm6', title: '特急割り込み案件を完遂', reward: '信頼+8', check: (G) => G.history.some(h => h.isRush), trust: 8 },

@@ -707,3 +707,118 @@ test('外注の虚偽報告は発注後のみ。待機中は作業停止、納�
   sim.stepWeek(g,{rng:()=>0.9});
   assert.ok(q.progress>p.progress);
 });
+
+test('特急オファーの提示金額・納期が受諾後と一致し、方針倍率が二重掛かりしない', () => {
+  const g = sim.createInitialState();
+  g.unlockedOems.g2 = true;
+  g.unlockedParts.floor = true;
+  g.clientRep = g.clientRep || {};
+  g.clientRep.g2 = 65; // Rank A (payMult 1.16)
+  const offer = sim.generateRushOffer(g, () => 0);
+  assert.ok(offer);
+  const res = sim.acceptRushOffer(g);
+  assert.strictEqual(res.ok, true);
+  assert.strictEqual(res.project.baseContractPay, offer.estPay);
+  assert.strictEqual(res.project.deadlineWeeks, offer.deadlineWeeks);
+  // previewNewProjectQuote でも二重掛けされないこと
+  const q = sim.previewNewProjectQuote(g, {
+    oemId: offer.oemId,
+    methodId: offer.methodId,
+    partId: offer.partId,
+    policyId: 'rush',
+    treatmentId: 'none',
+    isRush: true,
+    rushPayMult: offer.rushPayMult,
+    dirs: g.draft.dirs
+  });
+  assert.strictEqual(q.baseContractPay, offer.estPay);
+});
+
+test('自社プレス機撤去後はstepWeekで量産受託が中止される', () => {
+  const g = sim.createInitialState();
+  g.placed = g.placed.filter(pl => !['press', 'servo', 'tandem_press', 'giga_cast', 'smart_line'].includes(pl.type));
+  g.stampingRuns = [{ id: 1, title: 'テスト量産', oemId: 'g1', weeksLeft: 3, totalWeeks: 8, perWeek: 50, capUsed: 0.7 }];
+  const moneyBefore = g.money;
+  const res = sim.stepWeek(g, { rng: () => 0.9 });
+  assert.strictEqual(g.stampingRuns.length, 0);
+  assert.ok(res.triggers.some(t => t.includes('量産受託を中止')));
+  assert.ok(g.money <= moneyBefore);
+});
+
+test('thru_coolantアタッチメントのtoolBreakMultがpickContextualEventのtool_break候補に反映される', () => {
+  const g = sim.createInitialState();
+  const { project: p } = sim.startMainProject(g);
+  p.phase = 'machining';
+  p.progress = 45;
+  const mc = g.placed.find(pl => pl.type === 'mc');
+  assert.ok(mc);
+
+  // 未装着時は toolBreakMult === 1.0 で高乱数(0.7)でも tool_break が候補に入る
+  assert.strictEqual(sim.computeLayoutBonuses(g).toolBreakMult, 1.0);
+  const picksNoAddon = [];
+  for (let i = 0; i < 60; i++) {
+    let j = 0;
+    const u = i / 60;
+    const ev = sim.pickContextualEvent(g, () => (j++ === 0 ? 0.7 : u));
+    picksNoAddon.push(ev.id);
+  }
+  assert.ok(picksNoAddon.includes('tool_break'));
+
+  // thru_coolant 装着時は toolBreakMult === 0.5 になり、0.7 >= 0.5 なら候補に入らない
+  mc.addons = ['thru_coolant'];
+  assert.strictEqual(sim.computeLayoutBonuses(g).toolBreakMult, 0.5);
+  const picksWithAddon = [];
+  for (let i = 0; i < 60; i++) {
+    let j = 0;
+    const u = i / 60;
+    const ev = sim.pickContextualEvent(g, () => (j++ === 0 ? 0.7 : u));
+    picksWithAddon.push(ev.id);
+  }
+  assert.ok(!picksWithAddon.includes('tool_break'));
+  // rng 0.2 < 0.5 のときは候補に入りうる
+  const picksLow = [];
+  for (let i = 0; i < 60; i++) {
+    let j = 0;
+    const u = i / 60;
+    const ev = sim.pickContextualEvent(g, () => (j++ === 0 ? 0.2 : u));
+    picksLow.push(ev.id);
+  }
+  assert.ok(picksLow.includes('tool_break'));
+});
+
+test('副特性(subTrait)のfirefighterが納期見込み計算に反映される', () => {
+  const g1 = sim.createInitialState();
+  const { project: p1 } = sim.startMainProject(g1, { ...g1.draft }, { isRush: true });
+  g1.staff.forEach(s => { s.trait = 'cad_ace'; s.subTrait = null; });
+  const projWithout = sim.estimateCompletionProjection(g1, p1);
+
+  const g2 = sim.createInitialState();
+  const { project: p2 } = sim.startMainProject(g2, { ...g2.draft }, { isRush: true });
+  g2.staff.forEach(s => { s.trait = 'cad_ace'; s.subTrait = null; });
+  g2.staff[0].subTrait = 'firefighter';
+  const projWith = sim.estimateCompletionProjection(g2, p2);
+
+  assert.ok(projWith.estRemWeeks < projWithout.estRemWeeks);
+});
+
+test('自社プレス機判定がm3ミッション・checkUnlocks・量産枠で一貫している', () => {
+  const g = sim.createInitialState();
+  g.placed = [{ id: 1, type: 'smart_line', c: 0, r: 0, rot: 0, lv: 1, cond: 100 }];
+  g.history = [{ id: 1, profit: 10, delayed: false }];
+  assert.strictEqual(sim.computeMachineCapacities(g).hasOwnPress, true);
+  assert.ok(sim.getMaxStampingSlots(g) >= 1);
+  const mDone = sim.checkMissions(g);
+  assert.ok(mDone.some(m => m.id === 'm3'));
+  sim.checkUnlocks(g);
+  assert.strictEqual(g.unlockedParts.inner_panel, true);
+
+  const gSpot = sim.createInitialState();
+  gSpot.placed = [{ id: 1, type: 'spotting_press', c: 0, r: 0, rot: 0, lv: 1, cond: 100 }];
+  gSpot.history = [{ id: 1, profit: 10, delayed: false }];
+  assert.strictEqual(sim.computeMachineCapacities(gSpot).hasOwnPress, false);
+  assert.strictEqual(sim.getMaxStampingSlots(gSpot), 0);
+  const mSpot = sim.checkMissions(gSpot);
+  assert.ok(!mSpot.some(m => m.id === 'm3'));
+  sim.checkUnlocks(gSpot);
+  assert.strictEqual(Boolean(gSpot.unlockedParts.inner_panel), false);
+});
