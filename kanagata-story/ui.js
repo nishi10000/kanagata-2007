@@ -408,12 +408,20 @@
     document.getElementById('hud-syn').textContent = layout.activeSynergies.length;
     document.getElementById('hud-spec').textContent = layout.activeSpecs.length;
 
+    const clearStatBars = () => {
+      ['prec', 'prod', 'dura', 'form'].forEach(k => {
+        const b = document.getElementById(`bar-${k}`);
+        if (b) b.style.width = '0%';
+        document.getElementById(`ksb-${k}`)?.classList.remove('maxed');
+      });
+    };
     if (!activeP) {
       titleEl.textContent = '待機中（新規案件で受注しよう）';
       bneckEl.style.display = 'none';
       phaseEl.textContent = '待機 0%'; phaseEl.className = 'k-pct';
       fillEl.style.width = '0%'; fillEl.className = 'progress-fill';
       ['st-prec', 'st-prod', 'st-dura', 'st-form', 'st-bug'].forEach(id => document.getElementById(id).textContent = '0');
+      clearStatBars();
       qcdGrid.innerHTML = `<div class="qcd-cell">Q 予測 <b>-</b></div><div class="qcd-cell">C 原価 <b>-</b></div><div class="qcd-cell">D 納期 <b>-</b></div><div class="qcd-cell">利益 <b>-</b></div>`;
       actionsEl.style.display = 'none';
     } else if (activeP.type === 'spot') {
@@ -424,6 +432,7 @@
       phaseEl.textContent = `残${activeP.weeksLeft}週`; phaseEl.className = 'k-pct spot';
       fillEl.style.width = `${pct}%`; fillEl.className = 'progress-fill';
       ['st-prec', 'st-prod', 'st-dura', 'st-form', 'st-bug'].forEach(id => document.getElementById(id).textContent = '-');
+      clearStatBars();
       qcdGrid.innerHTML = `<div class="qcd-cell good">報酬 <b>+${activeP.pay}万</b></div><div class="qcd-cell">研究 <b>+${activeP.rp}P</b></div><div class="qcd-cell">D 残<b>${activeP.weeksLeft}週</b></div><div class="qcd-cell">人数 <b>${(activeP.assignedStaffIds || []).length}人</b></div>`;
       actionsEl.style.display = 'flex';
       prioBtn.textContent = activeP.priority === 'high' ? '🔥最優先' : (activeP.priority === 'hold' ? '⏸保留中' : '▶通常');
@@ -440,10 +449,18 @@
       phaseEl.className = 'k-pct' + (activeP.phase === 'tryout' ? ' tryout' : '');
       fillEl.style.width = activeP.phase === 'tryout' ? '100%' : `${Math.min(100, activeP.progress)}%`;
       fillEl.className = 'progress-fill' + (activeP.phase === 'tryout' ? ' tryout' : '');
-      document.getElementById('st-prec').textContent = Math.floor(activeP.stats.prec);
-      document.getElementById('st-prod').textContent = Math.floor(activeP.stats.prod);
-      document.getElementById('st-dura').textContent = Math.floor(activeP.stats.dura);
-      document.getElementById('st-form').textContent = Math.floor(activeP.stats.form);
+      const oem = sim.getOem(activeP.oemId);
+      const part = sim.getPart(activeP.partId);
+      const scale = oem.mult * Math.max(0.96, part.qualReqMult || 1.0);
+      const targets = { prec: 52 * scale, prod: 36 * scale, dura: 33 * scale, form: 40 * scale };
+      ['prec', 'prod', 'dura', 'form'].forEach(k => {
+        const val = activeP.stats[k] || 0;
+        const tgt = targets[k];
+        document.getElementById(`st-${k}`).textContent = Math.floor(val);
+        const b = document.getElementById(`bar-${k}`);
+        if (b) b.style.width = `${Math.min(100, Math.round((val / tgt) * 82))}%`;
+        document.getElementById(`ksb-${k}`)?.classList.toggle('maxed', val >= tgt);
+      });
       document.getElementById('st-bug').textContent = activeP.bugs;
 
       const dCls = qcd.delayed ? 'bad' : (qcd.weeksLeft <= 2 ? 'warn' : 'good');
@@ -515,6 +532,26 @@
     const cls = mood === 'panic' ? 'bad' : (mood === 'fire' ? 'fire' : '');
     return `<div class="px-win ${sizeCls} ${cls}"><canvas class="px-actor" width="32" height="32" data-kind="staff" data-name="${nm}" data-job="${job}" data-cert="${cert}" data-hat="${hat}" data-col="${col}" data-gl="${gl}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
   }
+  function makeStaffStatBarsHtml(st, highlightKey = null, showEnergy = true) {
+    const cap = 80;
+    const rows = [
+      ['des', '設', st.des || 0],
+      ['mac', '加', st.mac || 0],
+      ['fin', '仕', st.fin || 0],
+      ['adj', '調', st.adj || 0]
+    ].map(([k, lbl, v]) => {
+      const pct = Math.min(100, Math.round((v / cap) * 100));
+      return `<div class="ss-row ${highlightKey === k ? 'hl' : ''}"><span class="ss-lbl">${lbl}</span><div class="ss-trk"><div class="ss-fill ${k}" style="width:${pct}%"></div></div><span class="ss-val">${v}</span></div>`;
+    }).join('');
+    let engHtml = '';
+    if (showEnergy) {
+      const eng = Math.max(0, Math.min(100, Math.round(st.energy ?? 100)));
+      const eCls = eng >= 60 ? '' : (eng >= 35 ? 'warn' : 'bad');
+      engHtml = `<div class="ss-energy"><span class="ss-lbl" style="min-width:24px;">気力</span><div class="ss-trk"><div class="ss-fill eng ${eCls}" style="width:${eng}%"></div></div><span class="ss-val" style="min-width:30px;">${eng}%</span></div>`;
+    }
+    return `<div class="staff-stat-grid">${rows}</div>${engHtml}`;
+  }
+
   function makeCharWin(kind, mood = 'walk', tag = '') {
     const cls = mood === 'panic' ? 'bad' : '';
     return `<div class="px-win ${cls}"><canvas class="px-actor" width="32" height="32" data-kind="${kind}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
@@ -587,7 +624,7 @@
     const list = G.staff.map(s => {
       const isPrev = s.id === G.lastAssignedId;
       const tr = sim.getTrait(s.trait);
-      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${lbl}:<b>${s[key]}</b> / 気力:${s.energy}% / ${tr.desc}</div></div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
+      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${tr.desc}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
     }).join('');
     openModal(title, `<div class="card-list">${list}</div>`, '', false);
     mBody.querySelectorAll('[data-assign]').forEach(btn => btn.addEventListener('click', () => {
@@ -714,7 +751,11 @@
     const used = Object.values(d.dirs).reduce((a, b) => a + b, 0), rem = G.dirPoints - used;
     const rows = data.DIRECTIONS.map(dir => {
       const isPref = knownDir && part.pref.includes(dir.id);
-      return `<div class="dir-row"><span>${dir.name} ${isPref ? '<span class="tag tag-s">◎適正</span>' : ''}</span><div class="dir-ctrl"><button class="dir-btn" data-d="${dir.id}" data-v="-1">−</button><span class="dir-val">${d.dirs[dir.id] || 0}</span><button class="dir-btn" data-d="${dir.id}" data-v="1">＋</button></div></div>`;
+      const val = d.dirs[dir.id] || 0;
+      const segs = Array.from({ length: 6 }, (_, i) =>
+        `<span class="dir-seg ${i < val ? 'on' : ''} ${isPref && i < val ? 'pref' : ''}"></span>`
+      ).join('');
+      return `<div class="dir-row"><div class="dir-name-col"><span>${dir.name} ${isPref ? '<span class="tag tag-s">◎適正</span>' : ''}</span><div class="dir-gauge">${segs}</div></div><div class="dir-ctrl"><button class="dir-btn" data-d="${dir.id}" data-v="-1">−</button><span class="dir-val">${val}</span><button class="dir-btn" data-d="${dir.id}" data-v="1">＋</button></div></div>`;
     }).join('');
     openModal('設計方向性の決定',
       `<div class="item-sub" style="margin-bottom:6px;">💡 ${part.hint}${knownDir ? '（◎はこの部品の既知適正です）' : ''}</div>
@@ -821,7 +862,7 @@
         return `<div class="item-card" style="flex-direction:column;align-items:stretch;">
           <div style="display:flex;gap:7px;align-items:center;">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : (s.fire > 0 ? 'fire' : 'walk'), 'sm')}
             <div class="item-info"><div class="item-name">${s.name} ${cert.badge ? `<span class="tag tag-cert">${cert.badge}</span>` : ''}<span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>
-            <div class="item-sub">設:${s.des} 加:${s.mac} 仕:${s.fin} 調:${s.adj} ｜ 気力:${s.energy}% ｜ 月給:${s.sal || 20}万<br>${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div></div>
+            <div class="item-sub">月給:${s.sal || 20}万 ｜ ${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, null, true)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;font-weight:700;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;font-size:11.5px;border:2px solid #5e84b5;padding:3px;">${opts}</select></div>
         </div>`;
@@ -839,7 +880,7 @@
               <button class="btn teal" id="btn-cert-exam" ${G.money < exam.next.cost || G.rp < exam.next.rp ? 'disabled' : ''}>受験</button></div>`)
         : '';
       content = `<div class="sec-title">1. 教育・受験する社員を指名</div><div class="pill-grid" style="margin-bottom:6px;">${staffPills}</div>
-        ${target ? `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${target.name}</b>（設:${target.des} 加:${target.mac} 仕:${target.fin} 調:${target.adj}）${sim.getCertLevel(target.certLv || 0).badge ? ` <span class="tag tag-cert">${sim.getCertLevel(target.certLv || 0).badge}</span>` : ''}</div>` : ''}
+        ${target ? `<div class="item-card selected" style="margin-bottom:6px;">${makeStaffActorWin(target, target.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${target.name}${sim.getCertLevel(target.certLv || 0).badge ? ` <span class="tag tag-cert">${sim.getCertLevel(target.certLv || 0).badge}</span>` : ''}</div>${makeStaffStatBarsHtml(target, null, true)}</div></div>` : ''}
         <div class="sec-title">2. 研修メニュー</div><div class="card-list">` +
         data.TRAININGS.map(t => `<div class="item-card"><div class="item-info"><div class="item-name">${t.name}</div><div class="item-sub">費用:${t.cost}万 / 研究:${t.rp}P ｜ ${statJp[t.stat]}+${t.gain}${t.note ? ` ｜ ${t.note}` : ''}</div></div><button class="btn orange" data-train="${t.id}" ${G.money < t.cost || G.rp < t.rp ? 'disabled' : ''}>実施</button></div>`).join('') +
         `</div><div class="sec-title" style="margin-top:8px;">3. 国家技能検定への挑戦（1級で第2特性習得！）</div>${examHtml}`;
@@ -865,7 +906,7 @@
       content = (G.money < 0 ? '<div class="quote-box bad">⚠ 赤字のため新規採用は停止中です。</div>' : '') +
         `<div class="card-list">` + (avail.length ? avail.map(h => {
           const tr = sim.getTrait(h.trait);
-          return `<div class="item-card">${makeStaffActorWin(h, 'happy', 'sm')}<div class="item-info"><div class="item-name">${h.name} <span class="tag tag-b">${sim.getJob(h.job).name}</span> <span class="tag tag-s">${tr.name}</span></div><div class="item-sub">${h.bio || ''}<br>設:${h.des} 加:${h.mac} 仕:${h.fin} 調:${h.adj} ｜ 月給:${h.sal}万</div></div><button class="btn green" data-hire="${h.name}" ${!canHire || G.money < h.hireCost ? 'disabled' : ''}>${h.hireCost}万</button></div>`;
+          return `<div class="item-card">${makeStaffActorWin(h, 'happy', 'sm')}<div class="item-info"><div class="item-name">${h.name} <span class="tag tag-b">${sim.getJob(h.job).name}</span> <span class="tag tag-s">${tr.name}</span></div><div class="item-sub">${h.bio || ''} ｜ 月給:${h.sal}万</div>${makeStaffStatBarsHtml(h, null, false)}</div><button class="btn green" data-hire="${h.name}" ${!canHire || G.money < h.hireCost ? 'disabled' : ''}>${h.hireCost}万</button></div>`;
         }).join('') : '<div class="item-sub">候補者はいません。</div>') + `</div>`;
     }
     openModal('社員・教育・採用・割当', tabs + content);
@@ -934,14 +975,21 @@
       const caps = sim.computeMachineCapacities(G);
       const maintTargets = G.placed.filter(p => (p.cond ?? 100) < 98);
       const totalMaint = maintTargets.reduce((sum, p) => sum + sim.getFacilityMaintCost(G, p), 0);
-      const pressTxt = caps.hasOwnPress ? `${caps.tryout.toFixed(1)}/${caps.rawTryout.toFixed(1)}` : '未導入(賃借)';
-      const capLine = `設:${caps.design.toFixed(1)} 加:${caps.machining.toFixed(1)} 仕:${caps.finishing.toFixed(1)} 試:${pressTxt}`;
+      const maxCap = Math.max(4, caps.design, caps.machining, caps.finishing, caps.rawTryout || 0);
+      const capPct = v => Math.min(100, Math.round((Math.max(0, v) / maxCap) * 100));
+      const pressTxt = caps.hasOwnPress ? `${caps.tryout.toFixed(1)}` : '賃借';
+      const capBarsHtml = `<div class="cap-bars">
+        <div class="cap-col"><div class="cap-top"><span>設計</span><span>${caps.design.toFixed(1)}</span></div><div class="cap-trk"><div class="cap-fill des" style="width:${capPct(caps.design)}%"></div></div></div>
+        <div class="cap-col"><div class="cap-top"><span>加工</span><span>${caps.machining.toFixed(1)}</span></div><div class="cap-trk"><div class="cap-fill mac" style="width:${capPct(caps.machining)}%"></div></div></div>
+        <div class="cap-col"><div class="cap-top"><span>仕上</span><span>${caps.finishing.toFixed(1)}</span></div><div class="cap-trk"><div class="cap-fill fin" style="width:${capPct(caps.finishing)}%"></div></div></div>
+        <div class="cap-col"><div class="cap-top ${caps.hasOwnPress ? '' : 'warn'}"><span>トライ</span><span>${pressTxt}</span></div><div class="cap-trk"><div class="cap-fill ${caps.hasOwnPress ? 'try' : 'none'}" style="width:${caps.hasOwnPress ? capPct(caps.tryout) : 18}%"></div></div></div>
+      </div>`;
       const specText = layout.activeSpecs.length ? layout.activeSpecs.map(s => `<span class="tag tag-s">★${s.name}</span>`).join('') : '<span class="item-sub">3つ組で専門エリア完成！</span>';
       content = (G.money < 0 ? '<div class="quote-box bad">⚠ 赤字のため新規設備購入はロックされています。</div>' : '') +
-        `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-           <span class="item-sub" style="margin:0;">⚙ 容量 <b>${capLine}</b></span>
+        `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+           <span class="item-sub" style="margin:0;font-weight:700;">⚙ 工程別キャパシティ</span>
            ${maintTargets.length ? `<button class="btn teal" id="btn-maint-all" style="min-height:28px;padding:3px 7px;font-size:11px;">🔧一括点検(${totalMaint}万)</button>` : ''}
-         </div>
+         </div>${capBarsHtml}
          <div class="sec-title">専門エリア (${layout.activeSpecs.length}/${data.SPECIALTY_AREAS.length}) / 相性(${layout.activeSynergies.length})</div>
          <div style="margin-bottom:6px;">${specText}</div><div class="card-list">` +
         data.FACILITIES.map(f => {
@@ -1266,7 +1314,7 @@
     const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions, rankUpMsg, stampingOffer, hofCapNote } = done;
     const names = ['設計監査(精)', '量産監査(生)', '耐久品証(寿)', '成形購買(成)'];
     const audCols = ['#1e3a8a', '#374151', '#0f766e', '#7c2d12'];
-    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="32" height="32" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub" style="font-weight:700;">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
+    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="32" height="32" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub" style="font-weight:700;">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div><div class="audit-bar-wrap"><div class="audit-bar" id="aud-bar-${i}"></div></div></div>`).join('');
     const footHtml = stampingOffer
       ? `<button class="btn teal full" id="btn-audit-stamp" disabled>🏭 自社プレスで量産受託も開始！（+${stampingOffer.perWeek}万×${stampingOffer.weeks}週 / 容量-${stampingOffer.capUsed}）</button><button class="btn orange full" id="btn-audit-ok" disabled>🚚 金型のみ納品して完了</button>`
       : `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`;
@@ -1290,6 +1338,11 @@
         const sEl = document.getElementById(`aud-s-${i}`), bEl = document.getElementById(`aud-b-${i}`);
         if (!sEl) return;
         sEl.innerHTML = `${sc}<span style="font-size:11px;color:#5a759e;">/10</span>`;
+        const barEl = document.getElementById(`aud-bar-${i}`);
+        if (barEl) {
+          barEl.className = 'audit-bar ' + (sc >= 8 ? 'high' : (sc >= 6 ? 'mid' : 'low'));
+          barEl.style.width = `${Math.max(6, Math.min(100, sc * 10))}%`;
+        }
         bEl?.classList.add('reveal');
         const cEl = document.getElementById(`aud-c-${i}`); if (cEl) cEl.dataset.mood = sc >= 8 ? 'happy' : (sc <= 5 ? 'panic' : 'walk');
         SFX.tick();
@@ -1787,7 +1840,7 @@
       const badge = isMine ? '<span class="tag tag-s">専任中</span>' : (isWorkingHere ? '<span class="tag tag-a">応援中</span>' : '<span class="tag tag-b">別案件/待機</span>');
       return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}
         <div class="item-info"><div class="item-name">${s.name} ${badge}</div>
-        <div class="item-sub">${sim.getJob(s.job).name} / 気力:${s.energy}% / ${tr.name}</div></div>
+        <div class="item-sub">${sim.getJob(s.job).name} / ${tr.name}</div>${makeStaffStatBarsHtml(s, null, true)}</div>
         <button class="btn ${isMine ? 'gray' : 'orange'}" data-qassign="${s.id}">${isMine ? '解除' : '専任'}</button></div>`;
     }).join('');
     openModal(`人員割当：${p.type === 'spot' ? p.name : p.title}`, `<div class="item-sub" style="margin-bottom:6px;">専任にすると他の案件へ回らずこの案件に集中します。</div><div class="card-list">${list}</div>`, `<button class="btn gray full" id="btn-qa-close">完了</button>`);

@@ -32,6 +32,21 @@
       return 1.0;
     }
 
+    function calcBufWidth(grid) {
+      return Math.max(312, grid * (ISO_HW * 2) + 88);
+    }
+
+    function clampCameraPan() {
+      const G = getState();
+      const grid = G ? sim.getFactory(G).grid : 4;
+      const baseBW = calcBufWidth(grid);
+      const scale = W / baseBW;
+      const maxPanX = Math.round((grid * 26 + 95) * scale * cam.zoom);
+      const maxPanY = Math.round((grid * 16 + 65) * scale * cam.zoom);
+      cam.panX = Math.max(-maxPanX, Math.min(maxPanX, cam.panX));
+      cam.panY = Math.max(-maxPanY, Math.min(maxPanY, cam.panY));
+    }
+
     function resetCamera() {
       const G = getState();
       cam.zoom = getDefaultZoom(sim.getFactory(G).grid);
@@ -40,7 +55,8 @@
     }
 
     function zoomBy(delta) {
-      cam.zoom = Math.max(0.7, Math.min(2.6, cam.zoom + delta));
+      cam.zoom = Math.max(0.85, Math.min(2.5, cam.zoom + delta));
+      clampCameraPan();
     }
 
     function triggerShake(m = 2.0) { shakeMag = Math.max(shakeMag, m); }
@@ -57,8 +73,17 @@
       truckState = 'loading'; truckT = 0; SFX.horn();
     }
 
-    function calcBufWidth(grid) {
-      return Math.max(312, grid * (ISO_HW * 2) + 88);
+    function updateBufferSize(grid) {
+      const baseBW = calcBufWidth(grid);
+      const targetBW = Math.max(160, Math.round(baseBW / cam.zoom));
+      const targetBH = Math.max(160, Math.round(targetBW * (H / W)));
+      if (BW !== targetBW || BH !== targetBH || buf.width !== targetBW || buf.height !== targetBH) {
+        BW = targetBW;
+        BH = targetBH;
+        buf.width = BW;
+        buf.height = BH;
+        bctx.imageSmoothingEnabled = false;
+      }
     }
 
     function resizeCanvas() {
@@ -69,9 +94,8 @@
       H = Math.max(200, Math.floor(rect.height));
       canvas.width = W; canvas.height = H; ctx.imageSmoothingEnabled = false;
       const grid = sim.getFactory(getState()).grid;
-      BW = calcBufWidth(grid);
-      BH = Math.max(250, Math.round(BW * (H / W)));
-      buf.width = BW; buf.height = BH; bctx.imageSmoothingEnabled = false;
+      updateBufferSize(grid);
+      clampCameraPan();
     }
 
     // Center of tile (c, r) in buffer pixels
@@ -88,9 +112,7 @@
     }
 
     function getTransformRect() {
-      const dw = W * cam.zoom, dh = H * cam.zoom;
-      const dx = (W - dw) / 2 + cam.panX, dy = (H - dh) / 2 + cam.panY;
-      return { dx, dy, dw, dh };
+      return { dx: 0, dy: 0, dw: W, dh: H };
     }
 
     function screenToTile(clientX, clientY) {
@@ -196,13 +218,17 @@
         const mvx = e.clientX - prev.x, mvy = e.clientY - prev.y;
         dragDist += Math.hypot(mvx, mvy);
         if (dragDist > 8) {
-          cam.panX = Math.max(-280, Math.min(280, cam.panX + mvx));
-          cam.panY = Math.max(-280, Math.min(280, cam.panY + mvy));
+          cam.panX += mvx;
+          cam.panY += mvy;
+          clampCameraPan();
         }
       } else if (pointers.size === 2) {
         const [p1, p2] = [...pointers.values()];
         const d = Math.hypot(p1.x - p2.x, p1.y - p2.y);
-        if (lastPinch > 0) cam.zoom = Math.max(0.7, Math.min(2.6, cam.zoom * (d / lastPinch)));
+        if (lastPinch > 0) {
+          cam.zoom = Math.max(0.85, Math.min(2.5, cam.zoom * (d / lastPinch)));
+          clampCameraPan();
+        }
         lastPinch = d; dragDist = 99;
       }
     });
@@ -283,32 +309,174 @@
       });
     }
 
-    function drawKairoWorldBackground(c, grid) {
-      const skyH = Math.round(BH * 0.16);
+    function drawIsoBuilding(c, c0, r0, c1, r1, h, roofCol, roofTrim, leftWallCol, rightWallCol, opts = {}) {
+      // Soft ground shadow shifted down-left/right
+      fillIsoPoly(c, [
+        isoToPx(c0 - 0.15, r1), isoToPx(c1 + 0.12, r1),
+        isoToPx(c1 + 0.18, r1 + 0.25), isoToPx(c0 - 0.08, r1 + 0.25)
+      ], 'rgba(15,23,42,0.22)');
+
+      const p00 = isoToPx(c0, r0), p10 = isoToPx(c1, r0), p11 = isoToPx(c1, r1), p01 = isoToPx(c0, r1);
+      // Skip if completely off-screen
+      const minX = Math.min(p00.x, p10.x, p11.x, p01.x), maxX = Math.max(p00.x, p10.x, p11.x, p01.x);
+      const minY = Math.min(p00.y, p10.y, p11.y, p01.y) - h, maxY = Math.max(p00.y, p10.y, p11.y, p01.y);
+      if (maxX < -10 || minX > BW + 10 || maxY < -10 || minY > BH + 10) return;
+
+      const t00 = { x: p00.x, y: p00.y - h }, t10 = { x: p10.x, y: p10.y - h };
+      const t11 = { x: p11.x, y: p11.y - h }, t01 = { x: p01.x, y: p01.y - h };
+
+      // Left face (front-left: r=r1) & Right face (front-right: c=c1)
+      fillIsoPoly(c, [t01, t11, p11, p01], leftWallCol, '#334155');
+      fillIsoPoly(c, [t10, t11, p11, p10], rightWallCol, '#334155');
+
+      // Shutter door on front-left or front-right face
+      if (opts.shutterLeft) {
+        const s0 = isoToPx(c0 + (c1 - c0) * 0.22, r1);
+        const s1 = isoToPx(c0 + (c1 - c0) * 0.72, r1);
+        const sh = Math.min(h - 6, 18);
+        fillIsoPoly(c, [
+          { x: s0.x, y: s0.y - sh }, { x: s1.x, y: s1.y - sh }, s1, s0
+        ], '#cbd5e1', '#475569');
+        for (let sy = 4; sy < sh; sy += 4) {
+          c.strokeStyle = '#64748b'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(s0.x + 1, s0.y - sy); c.lineTo(s1.x - 1, s1.y - sy); c.stroke();
+        }
+      }
+      if (opts.shutterRight) {
+        const s0 = isoToPx(c1, r0 + (r1 - r0) * 0.25);
+        const s1 = isoToPx(c1, r0 + (r1 - r0) * 0.75);
+        const sh = Math.min(h - 6, 18);
+        fillIsoPoly(c, [
+          { x: s0.x, y: s0.y - sh }, { x: s1.x, y: s1.y - sh }, s1, s0
+        ], '#cbd5e1', '#475569');
+        for (let sy = 4; sy < sh; sy += 4) {
+          c.strokeStyle = '#64748b'; c.lineWidth = 1;
+          c.beginPath(); c.moveTo(s0.x + 1, s0.y - sy); c.lineTo(s1.x - 1, s1.y - sy); c.stroke();
+        }
+      }
+
+      // Windows row
+      if (opts.windowsRight) {
+        const n = opts.windowsRight;
+        for (let i = 0; i < n; i++) {
+          const rf = (i + 0.25) / n, rf2 = (i + 0.75) / n;
+          const w0 = isoToPx(c1, r0 + (r1 - r0) * rf);
+          const w1 = isoToPx(c1, r0 + (r1 - r0) * rf2);
+          const wyTop = Math.round(h * 0.72), wyBot = Math.round(h * 0.42);
+          fillIsoPoly(c, [
+            { x: w0.x, y: w0.y - wyTop }, { x: w1.x, y: w1.y - wyTop },
+            { x: w1.x, y: w1.y - wyBot }, { x: w0.x, y: w0.y - wyBot }
+          ], '#bae6fd', '#334155');
+        }
+      }
+      if (opts.windowsLeft) {
+        const n = opts.windowsLeft;
+        for (let i = 0; i < n; i++) {
+          const cf = (i + 0.25) / n, cf2 = (i + 0.75) / n;
+          const w0 = isoToPx(c0 + (c1 - c0) * cf, r1);
+          const w1 = isoToPx(c0 + (c1 - c0) * cf2, r1);
+          const wyTop = Math.round(h * 0.72), wyBot = Math.round(h * 0.42);
+          fillIsoPoly(c, [
+            { x: w0.x, y: w0.y - wyTop }, { x: w1.x, y: w1.y - wyTop },
+            { x: w1.x, y: w1.y - wyBot }, { x: w0.x, y: w0.y - wyBot }
+          ], '#bae6fd', '#334155');
+        }
+      }
+
+      // Roof + fascia trim
+      fillIsoPoly(c, [t00, t10, t11, t01], roofCol, '#1e293b');
+      if (roofTrim) {
+        fillIsoPoly(c, [t01, t11, { x: t11.x, y: t11.y + 3 }, { x: t01.x, y: t01.y + 3 }], roofTrim);
+        fillIsoPoly(c, [t10, t11, { x: t11.x, y: t11.y + 3 }, { x: t10.x, y: t10.y + 3 }], roofTrim);
+      }
+
+      // Corrugated roof ribs
+      if (opts.ribs) {
+        c.strokeStyle = 'rgba(255,255,255,0.28)'; c.lineWidth = 1;
+        for (let k = 1; k < opts.ribs; k++) {
+          const f = k / opts.ribs;
+          const a = isoToPx(c0 + (c1 - c0) * f, r0);
+          const b = isoToPx(c0 + (c1 - c0) * f, r1);
+          c.beginPath(); c.moveTo(a.x, a.y - h); c.lineTo(b.x, b.y - h); c.stroke();
+        }
+      }
+      // Small rooftop AC/vent box
+      if (opts.roofUnit) {
+        const u = isoToPx((c0 + c1) * 0.5, (r0 + r1) * 0.5);
+        c.fillStyle = '#64748b'; c.fillRect(u.x - 5, u.y - h - 5, 10, 5);
+        c.fillStyle = '#cbd5e1'; c.fillRect(u.x - 4, u.y - h - 6, 8, 3);
+      }
+    }
+
+    function drawIsoHedge(c, c0, r0, c1, r1) {
+      const a = isoToPx(c0, r0), b = isoToPx(c1, r1);
+      const steps = Math.max(2, Math.round(Math.hypot(b.x - a.x, b.y - a.y) / 9));
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = Math.round(a.x + (b.x - a.x) * t);
+        const y = Math.round(a.y + (b.y - a.y) * t);
+        if (x < -12 || x > BW + 12 || y < -12 || y > BH + 12) continue;
+        c.fillStyle = '#1e541c'; c.fillRect(x - 5, y - 6, 10, 7);
+        c.fillStyle = '#33962e'; c.fillRect(x - 4, y - 8, 8, 6);
+        c.fillStyle = '#65d14b'; c.fillRect(x - 2, y - 8, 4, 2);
+      }
+    }
+
+    function drawKairoWorldBackground(c, grid, G) {
+      const panBufX = lastIso.ox - BW / 2;
+      const panBufY = lastIso.oy - (BH * 0.48 - (grid * ISO_HH) / 2);
+      const skyH = Math.max(10, Math.min(Math.round(BH * 0.42), Math.round(BH * 0.16 + panBufY * 0.55)));
+      const horizonY = skyH + 6;
+
       c.fillStyle = '#6dbcf7'; c.fillRect(0, 0, BW, Math.round(skyH * 0.55));
       c.fillStyle = '#9bd6ff'; c.fillRect(0, Math.round(skyH * 0.55), BW, skyH);
+
+      // Parallax clouds
+      const wrapSpan = BW + 160;
+      const pCloud = panBufX * 0.25;
       c.fillStyle = '#ffffff';
-      const cOff = (animTime * 6) % (BW + 120);
-      [[110, 14, 42, 6], [118, 9, 22, 5], [260, 20, 38, 6], [270, 15, 16, 5]].forEach(([x, y, w, h]) => {
-        const cx = Math.floor((x + cOff) % (BW + 120)) - 60;
+      const cOff = (animTime * 6 + pCloud) % wrapSpan;
+      [[60, 12, 42, 6], [68, 7, 22, 5], [200, 18, 38, 6], [210, 13, 16, 5], [320, 10, 44, 6]].forEach(([x, y, w, h]) => {
+        if (y + h > skyH - 2) return;
+        const cx = Math.floor((((x + cOff) % wrapSpan) + wrapSpan) % wrapSpan) - 80;
         c.fillRect(cx, y, w, h);
       });
-      // Distant city skyline
-      c.fillStyle = '#7db9e8';
-      for (let bx = 8; bx < BW; bx += 34) {
-        const bh = 12 + ((bx * 7) % 16);
-        c.fillRect(bx, skyH - bh + 2, 22, bh);
-      }
-      // Distant green ridge
-      c.fillStyle = '#4aa642'; c.fillRect(0, skyH, BW, 8);
-      for (let hx = 0; hx < BW; hx += 56) c.fillRect(hx + 6, skyH - 4, 38, 5);
 
-      // Checkerboard pixel grass
-      c.fillStyle = '#62bd4e'; c.fillRect(0, skyH + 6, BW, BH - skyH);
-      for (let gy = skyH + 6; gy < BH; gy += 10) {
-        for (let gx = 0; gx < BW; gx += 20) {
-          if (((gx / 20 + gy / 10) | 0) % 2 === 0) {
-            c.fillStyle = '#5ab347'; c.fillRect(gx, gy, 10, 5);
+      // Parallax distant city skyline
+      c.fillStyle = '#7db9e8';
+      const skyShift = ((Math.round(panBufX * 0.35) % 34) + 34) % 34;
+      for (let bx = -34 + skyShift; bx < BW + 34; bx += 34) {
+        const idx = Math.round((bx - skyShift - panBufX * 0.35) / 34);
+        const bh = 12 + (((idx * 17) & 0xff) % 16);
+        c.fillRect(bx, Math.max(2, skyH - bh + 2), 22, Math.min(skyH, bh));
+      }
+
+      // Parallax distant green ridge
+      c.fillStyle = '#4aa642'; c.fillRect(0, skyH, BW, 8);
+      const hillShift = ((Math.round(panBufX * 0.45) % 56) + 56) % 56;
+      for (let hx = -56 + hillShift; hx < BW + 56; hx += 56) {
+        c.fillRect(hx + 6, Math.max(0, skyH - 4), 38, 5);
+      }
+
+      // Clip all ground/roads/buildings below the horizon so roads never cut into the blue sky
+      c.save();
+      c.beginPath();
+      c.rect(0, horizonY, BW, BH - horizonY);
+      c.clip();
+
+      // World-anchored checkerboard pixel grass (moves with factory!)
+      c.fillStyle = '#62bd4e'; c.fillRect(0, horizonY, BW, BH - horizonY);
+      const gOffX = ((Math.floor(lastIso.ox) % 40) + 40) % 40;
+      const gOffY = ((Math.floor(lastIso.oy) % 20) + 20) % 20;
+      c.fillStyle = '#5ab347';
+      for (let gy = horizonY - 20 + gOffY; gy < BH + 20; gy += 10) {
+        const rowIdx = Math.floor((gy - lastIso.oy) / 10);
+        for (let gx = -40 + gOffX; gx < BW + 40; gx += 20) {
+          const colIdx = Math.floor((gx - lastIso.ox) / 20);
+          if (((colIdx + rowIdx) & 1) === 0) {
+            const ry = Math.max(horizonY, gy);
+            const rh = Math.min(5, gy + 5 - ry);
+            if (rh > 0) c.fillRect(gx, ry, 10, rh);
           }
         }
       }
@@ -316,77 +484,232 @@
       const rRoadStart = -16, rRoadEnd = grid + 16;
       const cMainRoad = grid + 0.85;
       const rCrossRoad = grid + 0.85;
+      const cBackLane = -3.35;
 
-      // Sidewalks
+      // Secondary back alley road (separates parking lot from steel wholesaler)
       fillIsoPoly(c, [
-        isoToPx(cMainRoad - 1.05, rRoadStart), isoToPx(cMainRoad + 1.05, rRoadStart),
-        isoToPx(cMainRoad + 1.05, rRoadEnd), isoToPx(cMainRoad - 1.05, rRoadEnd)
+        isoToPx(cBackLane - 0.52, -10), isoToPx(cBackLane + 0.52, -10),
+        isoToPx(cBackLane + 0.52, rCrossRoad), isoToPx(cBackLane - 0.52, rCrossRoad)
+      ], '#cbd5e1');
+      fillIsoPoly(c, [
+        isoToPx(cBackLane - 0.36, -10), isoToPx(cBackLane + 0.36, -10),
+        isoToPx(cBackLane + 0.36, rCrossRoad), isoToPx(cBackLane - 0.36, rCrossRoad)
+      ], '#556072');
+
+      // Sidewalks for main road & cross road
+      fillIsoPoly(c, [
+        isoToPx(cMainRoad - 1.12, rRoadStart), isoToPx(cMainRoad + 1.12, rRoadStart),
+        isoToPx(cMainRoad + 1.12, rRoadEnd), isoToPx(cMainRoad - 1.12, rRoadEnd)
       ], '#d5dce3');
       fillIsoPoly(c, [
-        isoToPx(rRoadStart, rCrossRoad - 1.05), isoToPx(rRoadEnd, rCrossRoad - 1.05),
-        isoToPx(rRoadEnd, rCrossRoad + 1.05), isoToPx(rRoadStart, rCrossRoad + 1.05)
+        isoToPx(rRoadStart, rCrossRoad - 1.08), isoToPx(rRoadEnd, rCrossRoad - 1.08),
+        isoToPx(rRoadEnd, rCrossRoad + 1.08), isoToPx(rRoadStart, rCrossRoad + 1.08)
       ], '#d5dce3');
 
-      // Asphalt
+      // Asphalt (slightly wider main road so curbside shipping truck and moving outer lane never collide)
       fillIsoPoly(c, [
-        isoToPx(cMainRoad - 0.72, rRoadStart), isoToPx(cMainRoad + 0.72, rRoadStart),
-        isoToPx(cMainRoad + 0.72, rRoadEnd), isoToPx(cMainRoad - 0.72, rRoadEnd)
+        isoToPx(cMainRoad - 0.86, rRoadStart), isoToPx(cMainRoad + 0.86, rRoadStart),
+        isoToPx(cMainRoad + 0.86, rRoadEnd), isoToPx(cMainRoad - 0.86, rRoadEnd)
       ], '#4a5568');
       fillIsoPoly(c, [
-        isoToPx(rRoadStart, rCrossRoad - 0.72), isoToPx(rRoadEnd, rCrossRoad - 0.72),
-        isoToPx(rRoadEnd, rCrossRoad + 0.72), isoToPx(rRoadStart, rCrossRoad + 0.72)
+        isoToPx(rRoadStart, rCrossRoad - 0.78), isoToPx(rRoadEnd, rCrossRoad - 0.78),
+        isoToPx(rRoadEnd, rCrossRoad + 0.78), isoToPx(rRoadStart, rCrossRoad + 0.78)
       ], '#4a5568');
 
       // Center lane dashes
       for (let r = -14; r <= grid + 14; r += 1.0) {
-        if (Math.abs(r - rCrossRoad) < 1.0) continue;
+        if (Math.abs(r - rCrossRoad) < 1.15) continue;
         fillIsoPoly(c, [
-          isoToPx(cMainRoad - 0.05, r), isoToPx(cMainRoad + 0.05, r),
-          isoToPx(cMainRoad + 0.05, r + 0.45), isoToPx(cMainRoad - 0.05, r + 0.45)
+          isoToPx(cMainRoad + 0.04, r), isoToPx(cMainRoad + 0.14, r),
+          isoToPx(cMainRoad + 0.14, r + 0.45), isoToPx(cMainRoad + 0.04, r + 0.45)
         ], '#f1f5f9');
       }
       for (let cc = -14; cc <= grid + 14; cc += 1.0) {
-        if (Math.abs(cc - cMainRoad) < 1.0) continue;
+        if (Math.abs(cc - cMainRoad) < 1.2) continue;
         fillIsoPoly(c, [
           isoToPx(cc, rCrossRoad - 0.05), isoToPx(cc + 0.45, rCrossRoad - 0.05),
           isoToPx(cc + 0.45, rCrossRoad + 0.05), isoToPx(cc, rCrossRoad + 0.05)
         ], '#f1f5f9');
       }
 
+      // Zebra crosswalks around intersection
+      for (let s = -0.64; s <= 0.62; s += 0.25) {
+        fillIsoPoly(c, [
+          isoToPx(cMainRoad + s, rCrossRoad - 1.02), isoToPx(cMainRoad + s + 0.13, rCrossRoad - 1.02),
+          isoToPx(cMainRoad + s + 0.13, rCrossRoad - 0.78), isoToPx(cMainRoad + s, rCrossRoad - 0.78)
+        ], '#f8fafc');
+        fillIsoPoly(c, [
+          isoToPx(cMainRoad + s, rCrossRoad + 0.78), isoToPx(cMainRoad + s + 0.13, rCrossRoad + 0.78),
+          isoToPx(cMainRoad + s + 0.13, rCrossRoad + 1.02), isoToPx(cMainRoad + s, rCrossRoad + 1.02)
+        ], '#f8fafc');
+      }
+      for (let s = -0.62; s <= 0.56; s += 0.24) {
+        fillIsoPoly(c, [
+          isoToPx(cMainRoad - 1.08, rCrossRoad + s), isoToPx(cMainRoad - 0.86, rCrossRoad + s),
+          isoToPx(cMainRoad - 0.86, rCrossRoad + s + 0.13), isoToPx(cMainRoad - 1.08, rCrossRoad + s + 0.13)
+        ], '#f8fafc');
+        fillIsoPoly(c, [
+          isoToPx(cMainRoad + 0.86, rCrossRoad + s), isoToPx(cMainRoad + 1.08, rCrossRoad + s),
+          isoToPx(cMainRoad + 1.08, rCrossRoad + s + 0.13), isoToPx(cMainRoad + 0.86, rCrossRoad + s + 0.13)
+        ], '#f8fafc');
+      }
+
+      // === LEFT AREA: Employee Parking Lot (c in [-2.85, -0.78]) ===
+      const parkR0 = 0.0, parkR1 = Math.max(3.6, grid - 0.25);
+      fillIsoPoly(c, [
+        isoToPx(-2.85, parkR0), isoToPx(-0.78, parkR0),
+        isoToPx(-0.78, parkR1), isoToPx(-2.85, parkR1)
+      ], '#64748b', '#334155');
+      // Driveway apron linking parking lot to cross road
+      fillIsoPoly(c, [
+        isoToPx(-2.2, parkR1), isoToPx(-1.1, parkR1),
+        isoToPx(-1.1, rCrossRoad - 0.78), isoToPx(-2.2, rCrossRoad - 0.78)
+      ], '#94a3b8', '#475569');
+      // White parking lines (4 bays along the left side)
+      const bayCount = 4;
+      const bayStep = (parkR1 - parkR0 - 0.2) / bayCount;
+      for (let i = 0; i <= bayCount; i++) {
+        const br = parkR0 + 0.1 + i * bayStep;
+        c.strokeStyle = '#f8fafc'; c.lineWidth = 1;
+        const a = isoToPx(-2.72, br), b = isoToPx(-1.55, br);
+        c.beginPath(); c.moveTo(a.x, a.y); c.lineTo(b.x, b.y); c.stroke();
+      }
+      // Parked employee cars (scaled by staff count: 2..4 cars)
+      const staffCount = G?.staff?.length || 2;
+      const parkedNum = Math.max(2, Math.min(4, Math.ceil(staffCount / 2) + 1));
+      const parkedPalettes = [
+        ['#3b82f6', '#bfdbfe'], ['#10b981', '#a7f3d0'], ['#f8fafc', '#e2e8f0'], ['#8b5cf6', '#ddd6fe']
+      ];
+      for (let i = 0; i < parkedNum; i++) {
+        const cr = parkR0 + 0.1 + (i + 0.5) * bayStep;
+        drawIsoCar(c, -2.14, cr, parkedPalettes[i][0], parkedPalettes[i][1]);
+      }
+      // Hedge along top edge of parking lot & blue-white factory signboard
+      drawIsoHedge(c, -2.8, parkR0 - 0.12, -0.85, parkR0 - 0.12);
+      const signPt = isoToPx(-0.85, parkR1 - 0.1);
+      if (signPt.x > -20 && signPt.x < BW + 20 && signPt.y > horizonY + 8 && signPt.y < BH + 10) {
+        c.fillStyle = '#334155';
+        c.fillRect(signPt.x - 7, signPt.y - 16, 2, 16);
+        c.fillRect(signPt.x + 5, signPt.y - 16, 2, 16);
+        c.fillStyle = '#1d4ed8'; c.fillRect(signPt.x - 12, signPt.y - 22, 24, 10);
+        c.fillStyle = '#ffffff'; c.fillRect(signPt.x - 10, signPt.y - 20, 20, 6);
+        c.fillStyle = '#1e3a8a';
+        c.fillRect(signPt.x - 8, signPt.y - 18, 6, 2);
+        c.fillRect(signPt.x + 1, signPt.y - 18, 7, 2);
+      }
+
+      // === BACK-LEFT: Steel Wholesaler Warehouse (c in [-6.1, -4.1], r in [-1.6, 2.0]) ===
+      drawIsoBuilding(c, -6.1, -1.6, -4.1, 2.0, 34, '#3b82f6', '#1e40af', '#cbd5e1', '#e2e8f0', {
+        shutterRight: true, ribs: 6, roofUnit: true
+      });
+      const coilPt = isoToPx(-4.0, 0.2);
+      if (coilPt.x > -16 && coilPt.x < BW + 16 && coilPt.y > horizonY + 8 && coilPt.y < BH + 8) {
+        c.fillStyle = '#475569'; c.fillRect(coilPt.x - 5, coilPt.y - 6, 10, 6);
+        c.fillStyle = '#94a3b8'; c.fillRect(coilPt.x - 4, coilPt.y - 7, 8, 3);
+        c.fillStyle = '#475569'; c.fillRect(coilPt.x + 6, coilPt.y - 4, 8, 5);
+        c.fillStyle = '#cbd5e1'; c.fillRect(coilPt.x + 7, coilPt.y - 5, 6, 2);
+      }
+
+      // === BACK-RIGHT: Power Cubicle, Utility Pole & Neighbor Partner Workshop ===
+      drawIsoBuilding(c, 0.1, -2.05, 0.9, -1.25, 16, '#94a3b8', '#475569', '#cbd5e1', '#e2e8f0');
+      const cubPt = isoToPx(0.5, -1.65);
+      if (cubPt.x > -10 && cubPt.x < BW + 10 && cubPt.y > horizonY + 6 && cubPt.y < BH + 6) {
+        c.fillStyle = '#facc15'; c.fillRect(cubPt.x + 2, cubPt.y - 12, 3, 4);
+      }
+      const polePt = isoToPx(grid + 0.15, -1.25);
+      if (polePt.x > -10 && polePt.x < BW + 10 && polePt.y > horizonY && polePt.y < BH + 10) {
+        c.fillStyle = '#64748b'; c.fillRect(polePt.x - 1, polePt.y - 42, 3, 42);
+        c.fillStyle = '#334155'; c.fillRect(polePt.x - 7, polePt.y - 38, 15, 2);
+        c.fillStyle = '#334155'; c.fillRect(polePt.x - 5, polePt.y - 32, 11, 2);
+      }
+      // Cap orange partner workshop width nicely on 10x10 and add a small grey annex
+      const nbrEnd = Math.min(grid - 0.1, 5.2);
+      drawIsoBuilding(c, 1.3, -3.55, Math.max(3.6, nbrEnd), -1.45, 28, '#ea580c', '#9a3412', '#fef3c7', '#fde68a', {
+        shutterLeft: true, windowsLeft: 2, ribs: 5, roofUnit: true
+      });
+      if (grid >= 8) {
+        drawIsoBuilding(c, 5.7, -3.2, grid - 0.3, -1.45, 24, '#64748b', '#334155', '#e2e8f0', '#cbd5e1', {
+          shutterLeft: true, ribs: 4, roofUnit: true
+        });
+      }
+      drawIsoHedge(c, 0.95, -1.2, grid - 0.2, -1.2);
+
       // Loading apron linking factory gate to road
       fillIsoPoly(c, [
-        isoToPx(grid - 0.5, 0.8), isoToPx(cMainRoad - 0.72, 0.8),
-        isoToPx(cMainRoad - 0.72, 2.8), isoToPx(grid - 0.5, 2.8)
+        isoToPx(grid - 0.5, 0.8), isoToPx(cMainRoad - 0.86, 0.8),
+        isoToPx(cMainRoad - 0.86, 2.8), isoToPx(grid - 0.5, 2.8)
       ], '#cbd5e1', '#64748b');
       fillIsoPoly(c, [
-        isoToPx(grid - 0.45, 0.9), isoToPx(cMainRoad - 0.78, 0.9),
-        isoToPx(cMainRoad - 0.78, 1.04), isoToPx(grid - 0.45, 1.04)
+        isoToPx(grid - 0.45, 0.9), isoToPx(cMainRoad - 0.9, 0.9),
+        isoToPx(cMainRoad - 0.9, 1.04), isoToPx(grid - 0.45, 1.04)
       ], '#eab308');
       fillIsoPoly(c, [
-        isoToPx(grid - 0.45, 2.56), isoToPx(cMainRoad - 0.78, 2.56),
-        isoToPx(cMainRoad - 0.78, 2.7), isoToPx(grid - 0.45, 2.7)
+        isoToPx(grid - 0.45, 2.56), isoToPx(cMainRoad - 0.9, 2.56),
+        isoToPx(cMainRoad - 0.9, 2.7), isoToPx(grid - 0.45, 2.7)
       ], '#eab308');
 
-      // Trees & lamps
-      const treeCoords = [
-        [-1.3, 0.2], [-1.3, 2.6], [-1.3, 5.2], [0.5, -1.4], [2.9, -1.4], [5.4, -1.4],
-        [cMainRoad + 1.45, -0.6], [cMainRoad + 1.45, 2.1], [cMainRoad + 1.7, 5.1],
-        [0.4, rCrossRoad + 1.45], [3.1, rCrossRoad + 1.45]
+      // Back-side trees (strictly behind roads & moving cars)
+      const backTrees = [
+        [-2.9, -0.35], [-2.9, 3.8], [-4.8, 2.55], [-4.8, 4.9],
+        [-0.2, -1.55], [grid + 0.05, -2.5]
       ];
-      treeCoords.forEach(([tc, tr], i) => {
+      backTrees.forEach(([tc, tr], i) => {
         const pt = isoToPx(tc, tr);
-        if (pt.x > 8 && pt.x < BW - 8 && pt.y > skyH + 14 && pt.y < BH - 4) drawIsoTree(c, pt.x, pt.y, i * 1.7);
-      });
-      [[cMainRoad + 1.12, 0.5], [cMainRoad + 1.12, 3.6]].forEach(([lc, lr]) => {
-        const pt = isoToPx(lc, lr);
-        if (pt.x > 8 && pt.x < BW - 8 && pt.y > skyH + 10 && pt.y < BH - 4) drawIsoLamp(c, pt.x, pt.y);
+        if (pt.x > -16 && pt.x < BW + 16 && pt.y > horizonY + 8 && pt.y < BH + 16) drawIsoTree(c, pt.x, pt.y, i * 1.7);
       });
 
-      // Moving cars on road
-      const car1 = -5.5 + ((animTime * 1.1) % (grid + 11));
-      const car2 = grid + 5.5 - (((animTime * 0.85) + 4) % (grid + 11));
-      drawIsoCar(c, car1, rCrossRoad + 0.32, '#ef4444', '#fca5a5');
-      drawIsoCar(c, car2, rCrossRoad - 0.32, '#f59e0b', '#fde68a');
+      // Moving cars on BOTH roads (drawn behind foreground across-road buildings/trees!)
+      const car1 = -6.5 + ((animTime * 1.1) % (grid + 14));
+      const car2 = grid + 6.5 - (((animTime * 0.85) + 4) % (grid + 14));
+      drawIsoCar(c, car1, rCrossRoad + 0.36, '#ef4444', '#fca5a5');
+      drawIsoCar(c, car2, rCrossRoad - 0.36, '#f59e0b', '#fde68a');
+      const vCar = -5.0 + (((animTime * 0.92) + 2.5) % (grid + 12));
+      drawIsoCar(c, cMainRoad + 0.48, vCar, '#3b82f6', '#93c5fd');
+
+      c.restore();
+      return horizonY;
+    }
+
+    function drawKairoForegroundWorld(c, grid, horizonY) {
+      const cMainRoad = grid + 0.85;
+      const rCrossRoad = grid + 0.85;
+
+      c.save();
+      c.beginPath();
+      c.rect(0, horizonY, BW, BH - horizonY);
+      c.clip();
+
+      // Opposite-side buildings across main road (drawn in front of road vehicles)
+      drawIsoBuilding(c, cMainRoad + 1.45, -0.9, cMainRoad + 3.45, 1.7, 32, '#475569', '#1e293b', '#e2e8f0', '#f1f5f9', {
+        shutterLeft: true, windowsLeft: 2, ribs: 5, roofUnit: true
+      });
+      drawIsoBuilding(c, cMainRoad + 1.45, 2.5, cMainRoad + 3.35, 4.9, 26, '#0d9488', '#115e59', '#f0fdfa', '#ccfbf1', {
+        windowsLeft: 3, shutterLeft: false, roofUnit: true
+      });
+
+      // Opposite-side buildings across cross road
+      drawIsoBuilding(c, -2.5, rCrossRoad + 1.45, -0.3, rCrossRoad + 3.1, 24, '#2563eb', '#1e3a8a', '#f8fafc', '#e2e8f0', {
+        windowsRight: 2, windowsLeft: 2, roofUnit: true
+      });
+      drawIsoBuilding(c, 0.8, rCrossRoad + 1.45, 3.0, rCrossRoad + 3.0, 22, '#64748b', '#334155', '#e2e8f0', '#cbd5e1', {
+        shutterRight: true, ribs: 4
+      });
+
+      // Foreground streetlamps & across-road trees (never overlapped by cars/trucks!)
+      [[cMainRoad + 1.18, 0.3], [cMainRoad + 1.18, 3.6], [cMainRoad - 1.15, 3.6], [-0.4, rCrossRoad + 1.14]].forEach(([lc, lr]) => {
+        const pt = isoToPx(lc, lr);
+        if (pt.x > -10 && pt.x < BW + 10 && pt.y > horizonY + 8 && pt.y < BH + 10) drawIsoLamp(c, pt.x, pt.y);
+      });
+      const fgTrees = [
+        [cMainRoad + 1.42, -1.45], [cMainRoad + 1.42, 2.15], [cMainRoad + 1.42, 5.45],
+        [-3.0, rCrossRoad + 1.38], [0.25, rCrossRoad + 1.42], [3.6, rCrossRoad + 1.42]
+      ];
+      fgTrees.forEach(([tc, tr], i) => {
+        const pt = isoToPx(tc, tr);
+        if (pt.x > -16 && pt.x < BW + 16 && pt.y > horizonY + 10 && pt.y < BH + 16) drawIsoTree(c, pt.x, pt.y, (i + 6) * 1.7);
+      });
+
+      c.restore();
     }
 
     function drawOverheadCrane(c, grid, G) {
@@ -442,7 +765,7 @@
         truckT += dt;
         if (truckT > 2.6) { truckState = 'parked'; truckT = 0; }
       }
-      const cRoad = grid + 0.85;
+      const cRoad = grid + 0.55;
       let rPos = 1.8, hasDie = false;
       if (truckState === 'loading') { rPos = 1.8; hasDie = truckT > 0.6; }
       else if (truckState === 'leaving') { rPos = 1.8 + truckT * 2.8; hasDie = true; }
@@ -523,12 +846,15 @@
       }
 
       const grid = sim.getFactory(G).grid;
-      if (BW !== calcBufWidth(grid)) resizeCanvas();
+      clampCameraPan();
+      updateBufferSize(grid);
+      const panBufX = cam.panX * (BW / W);
+      const panBufY = cam.panY * (BH / H);
       lastIso.grid = grid;
-      lastIso.ox = Math.floor(BW / 2);
-      lastIso.oy = Math.floor(BH * 0.48 - (grid * ISO_HH) / 2);
+      lastIso.ox = Math.floor(BW / 2 + panBufX);
+      lastIso.oy = Math.floor(BH * 0.48 - (grid * ISO_HH) / 2 + panBufY);
 
-      drawKairoWorldBackground(bctx, grid);
+      const horizonY = drawKairoWorldBackground(bctx, grid, G);
 
       // Factory back walls (double-density crisp pixel pillars + windows)
       const wallH = 66;
@@ -1019,6 +1345,7 @@
 
       drawOverheadCrane(bctx, grid, G);
       drawShippingTruck(bctx, grid, dt);
+      drawKairoForegroundWorld(bctx, grid, horizonY);
 
       for (let i = sparks.length - 1; i >= 0; i--) {
         const sk = sparks[i]; sk.dx += sk.vx; sk.dy += sk.vy; sk.vy += 0.18; sk.life -= dt * 2.2;
@@ -1028,8 +1355,7 @@
         bctx.fillRect(Math.round(pt.x + sk.dx), Math.round(pt.y - 18 + sk.dy), 3, 3);
       }
 
-      // Blit buffer to display canvas
-      const { dx, dy, dw, dh } = getTransformRect();
+      // Full-bleed blit buffer to display canvas (no void exposure on pan/zoom)
       ctx.imageSmoothingEnabled = false;
       ctx.fillStyle = '#62bd4e'; ctx.fillRect(0, 0, W, H);
       let sx = 0, sy = 0;
@@ -1038,11 +1364,11 @@
         sy = Math.round((Math.random() - 0.5) * 2 * shakeMag);
         shakeMag = Math.max(0, shakeMag - dt * 14);
       } else shakeMag = 0;
-      ctx.drawImage(buf, 0, 0, BW, BH, dx + sx, dy + sy, dw, dh);
+      ctx.drawImage(buf, 0, 0, BW, BH, sx, sy, W, H);
 
       const toDisp = (c, r) => {
         const pt = isoToPx(c, r);
-        return { x: dx + (pt.x / BW) * dw, y: dy + (pt.y / BH) * dh };
+        return { x: (pt.x / BW) * W, y: (pt.y / BH) * H };
       };
 
       // Synergy lines during ghost buy/move preview
@@ -1063,7 +1389,7 @@
       G.staff.forEach(s => {
         if (s.bubbleT > 0 && s.bubble) {
           const pt = toDisp(s.c, s.r);
-          drawPixelSpeech(pt.x, pt.y - 20 * (dh / BH), s.bubble);
+          drawPixelSpeech(pt.x, pt.y - 20 * (H / BH), s.bubble);
         }
       });
       ctx.font = 'bold 13.5px "BIZ UDPGothic", "Hiragino Kaku Gothic ProN", "Hiragino Sans", sans-serif'; ctx.textAlign = 'center'; ctx.lineJoin = 'round';

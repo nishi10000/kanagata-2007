@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20270101h">
+<link rel="stylesheet" href="styles.css?v=20270101i">
 </head>
 <body>
 <div id="app">
@@ -90,12 +90,12 @@
       <div class="proj-row1">
         <div class="proj-title" id="proj-title">待機中</div>
         <span class="bottleneck-badge" id="proj-bottleneck" style="display:none;"></span>
-        <div class="k-stats">
-          <span class="k-stat"><span class="lbl">精</span><span id="st-prec">0</span></span>
-          <span class="k-stat"><span class="lbl">生</span><span id="st-prod">0</span></span>
-          <span class="k-stat"><span class="lbl">寿</span><span id="st-dura">0</span></span>
-          <span class="k-stat"><span class="lbl">成</span><span id="st-form">0</span></span>
-        </div>
+      </div>
+      <div class="k-stats-bars">
+        <div class="k-stat-bar prec" id="ksb-prec"><span class="lbl">精</span><div class="k-bar-track"><div class="k-bar-fill" id="bar-prec"></div></div><span class="k-bar-val" id="st-prec">0</span></div>
+        <div class="k-stat-bar prod" id="ksb-prod"><span class="lbl">生</span><div class="k-bar-track"><div class="k-bar-fill" id="bar-prod"></div></div><span class="k-bar-val" id="st-prod">0</span></div>
+        <div class="k-stat-bar dura" id="ksb-dura"><span class="lbl">寿</span><div class="k-bar-track"><div class="k-bar-fill" id="bar-dura"></div></div><span class="k-bar-val" id="st-dura">0</span></div>
+        <div class="k-stat-bar form" id="ksb-form"><span class="lbl">成</span><div class="k-bar-track"><div class="k-bar-fill" id="bar-form"></div></div><span class="k-bar-val" id="st-form">0</span></div>
       </div>
     </div>
     <div class="proj-row2">
@@ -144,10 +144,10 @@
   <div class="toast" id="toast"></div>
 </div>
 
-<script src="data.js?v=20270101h"></script>
-<script src="sprites.js?v=20270101h"></script>
-<script src="sim.js?v=20270101h"></script>
-<script src="render.js?v=20270101h"></script>
-<script src="ui.js?v=20270101h"></script>
+<script src="data.js?v=20270101i"></script>
+<script src="sprites.js?v=20270101i"></script>
+<script src="sim.js?v=20270101i"></script>
+<script src="render.js?v=20270101i"></script>
+<script src="ui.js?v=20270101i"></script>
 </body>
 </html>

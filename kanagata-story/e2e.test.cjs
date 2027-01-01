@@ -466,6 +466,7 @@ async function runE2E() {
     assert.ok(auditTitle.includes('品質監査'), `expected audit modal first in Dec W1, got: ${auditTitle}`);
     // Wait for audit scoring animation to enable OK button (4 * 280ms = 1120ms)
     await sleep(1350);
+    await saveShot('audit_gauges_375.png');
     await evalJs(`document.getElementById('btn-audit-ok').click()`);
     await sleep(300);
     const awardTitle = await evalJs(`document.getElementById('modal-title').textContent`);
@@ -492,6 +493,136 @@ async function runE2E() {
     const resetToast = await evalJs(`document.getElementById('toast').textContent`);
     assert.ok(resetToast.includes('標準に戻しました'), `expected reset toast, got: ${resetToast}`);
     console.log('PASS E2E 9: ダブルタップ誤拡大防止・戻ボタンリセット通知');
+
+    // 10. Full-bleed panning & zoom-out + surrounding industrial park + graphical parameter gauges on 375x667
+    const dragCanvas = async (dx, dy) => {
+      const r = await evalJs(`(() => {
+        const c = document.getElementById('factory-canvas').getBoundingClientRect();
+        return { x: Math.round(c.left + c.width / 2), y: Math.round(c.top + c.height / 2) };
+      })()`);
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.x, y: r.y, button: 'left', clickCount: 1 }, sessionId);
+      const steps = 8;
+      for (let i = 1; i <= steps; i++) {
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(r.x + (dx * i) / steps), y: Math.round(r.y + (dy * i) / steps), button: 'left' }, sessionId);
+        await sleep(20);
+      }
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(r.x + dx), y: Math.round(r.y + dy), button: 'left', clickCount: 1 }, sessionId);
+      await sleep(250);
+    };
+
+    const checkNoFlatEdge = async (label) => {
+      const info = await evalJs(`(() => {
+        const cv = document.getElementById('factory-canvas');
+        const ctx = cv.getContext('2d');
+        const W = cv.width, H = cv.height;
+        const leftCol = new Set(), rightCol = new Set();
+        for (let y = 0; y < H; y += 6) {
+          const pL = ctx.getImageData(2, y, 1, 1).data;
+          const pR = ctx.getImageData(W - 3, y, 1, 1).data;
+          leftCol.add(pL[0] + ',' + pL[1] + ',' + pL[2]);
+          rightCol.add(pR[0] + ',' + pR[1] + ',' + pR[2]);
+        }
+        return { leftDistinct: leftCol.size, rightDistinct: rightCol.size };
+      })()`);
+      assert.ok(info.leftDistinct >= 3, `${label}: left edge must not be flat void (got ${info.leftDistinct} colors)`);
+      assert.ok(info.rightDistinct >= 3, `${label}: right edge must not be flat void (got ${info.rightDistinct} colors)`);
+    };
+
+    await send('Emulation.setDeviceMetricsOverride', { width: 375, height: 667, deviceScaleFactor: 2, mobile: true }, sessionId);
+    await evalJs(`(() => {
+      const G = KG.sim.createInitialState();
+      G.introShown = true; G.tutDone = true;
+      KG.sim.startMainProject(G, { ...G.draft, oemId: 'g1', methodId: 'single', partId: 'bracket' });
+      const p = G.projects[0];
+      p.phase = 'machining'; p.progress = 55; p.bugs = 2; p.gatesDone = { dr40: true, fin80: false, shot100: false };
+      p.stats = { prec: 32, prod: 28, dura: 18, form: 40 };
+      G.milestoneQueue = [];
+      localStorage.setItem('kanagata_story_v5', JSON.stringify(G));
+    })()`);
+    await send('Page.navigate', { url: TARGET_URL }, sessionId);
+    await sleep(550);
+    await evalJs(`document.getElementById('btn-title-continue').click()`);
+    await sleep(300);
+
+    // Check stage height & main QCD 4-bar gauges
+    const mainGaugeCheck = await evalJs(`(() => {
+      const sw = document.getElementById('stage-wrap').getBoundingClientRect();
+      const pb = document.getElementById('proj-bar');
+      const wPrec = document.getElementById('bar-prec').style.width;
+      const wForm = document.getElementById('bar-form').style.width;
+      const formMaxed = document.getElementById('ksb-form').classList.contains('maxed');
+      return { stageH: sw.height, overflowX: pb.scrollWidth > pb.clientWidth + 1, wPrec, wForm, formMaxed };
+    })()`);
+    assert.ok(mainGaugeCheck.stageH >= 260, `stage-wrap height must remain >=260 on 375x667, got ${mainGaugeCheck.stageH}`);
+    assert.strictEqual(mainGaugeCheck.overflowX, false, 'proj-bar must not overflow horizontally on 375x667');
+    assert.ok(parseInt(mainGaugeCheck.wPrec, 10) > 0, `bar-prec width should be >0%, got ${mainGaugeCheck.wPrec}`);
+    assert.strictEqual(mainGaugeCheck.formMaxed, true, 'form stat at 40 should hit maxed highlight on G1 bracket');
+    await saveShot('main_gauges_375.png');
+
+    // Zoom out + pan left (reveal employee parking & steel wholesaler)
+    await evalJs(`document.getElementById('cam-out').click(); document.getElementById('cam-out').click();`);
+    await sleep(200);
+    await dragCanvas(180, 15);
+    await checkNoFlatEdge('pan_left');
+    await saveShot('pan_left_4x4.png');
+
+    // Pan right (reveal crosswalk & opposite-side buildings)
+    await dragCanvas(-360, -15);
+    await checkNoFlatEdge('pan_right');
+    await saveShot('pan_right_4x4.png');
+
+    // Reset button recovers cleanly
+    await evalJs(`document.getElementById('cam-reset').click()`);
+    await sleep(200);
+
+    // Direction modal 6-slot equalizer gauge
+    await evalJs(`document.getElementById('dock-new').click()`);
+    await sleep(120);
+    await evalJs(`document.getElementById('btn-to-dir').click()`);
+    await sleep(150);
+    const dirGaugeOk = await evalJs(`(() => {
+      const segs = document.querySelectorAll('.dir-gauge .dir-seg').length;
+      const mb = document.getElementById('modal-body');
+      return { segs, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.ok(dirGaugeOk.segs >= 24, `expected 6 segments per direction row, got ${dirGaugeOk.segs}`);
+    assert.strictEqual(dirGaugeOk.overflowX, false, 'direction modal must not overflow horizontally');
+    await saveShot('dir_gauges_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // Staff modal 2x2 stat bars + energy bar
+    await evalJs(`document.getElementById('dock-staff').click()`);
+    await sleep(150);
+    const staffGaugeOk = await evalJs(`(() => {
+      const bars = document.querySelectorAll('.staff-stat-grid .ss-fill').length;
+      const eng = document.querySelectorAll('.ss-energy .ss-fill').length;
+      const mb = document.getElementById('modal-body');
+      return { bars, eng, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.ok(staffGaugeOk.bars >= 8 && staffGaugeOk.eng >= 2, 'staff modal must render stat bars and energy bars');
+    assert.strictEqual(staffGaugeOk.overflowX, false, 'staff modal must not overflow horizontally');
+    await saveShot('staff_gauges_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    // Equipment modal 4-phase capacity mini-gauges
+    await evalJs(`document.getElementById('dock-equip').click()`);
+    await sleep(150);
+    await evalJs(`document.querySelector('[data-et=build]').click()`);
+    await sleep(150);
+    const capGaugeOk = await evalJs(`(() => {
+      const cols = document.querySelectorAll('.cap-bars .cap-col').length;
+      const mb = document.getElementById('modal-body');
+      return { cols, overflowX: mb.scrollWidth > mb.clientWidth + 1 };
+    })()`);
+    assert.strictEqual(capGaugeOk.cols, 4, 'equipment tab must render 4 phase capacity mini-gauges');
+    assert.strictEqual(capGaugeOk.overflowX, false, 'equipment modal must not overflow horizontally');
+    await saveShot('equip_gauges_375.png');
+    await evalJs(`document.getElementById('modal-close').click()`);
+    await sleep(100);
+
+    console.log('PASS E2E 10: フルブリード描画・周辺工業団地・全5種パラメーターゲージ(375pxオーバーフローなし)');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
