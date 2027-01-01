@@ -204,13 +204,13 @@ async function runE2E() {
     await sleep(120);
     await evalJs(`document.querySelector('[data-pt=out]').click()`);
     await sleep(100);
-    await evalJs(`document.querySelector('[data-out=pro_5ax]').click()`); // +32%
+    await evalJs(`(() => { const rng = Math.random; Math.random = () => 0.99; try { document.querySelector('[data-out=pro_5ax]').click(); } finally { Math.random = rng; } })()`); // +32%
     await sleep(240);
     await evalJs(`document.getElementById('btn-procure').click()`);
     await sleep(120);
     await evalJs(`document.querySelector('[data-pt=out]').click()`);
     await sleep(100);
-    await evalJs(`document.querySelector('[data-out=local_rough]').click()`); // +18% -> crosses 40%
+    await evalJs(`(() => { const rng = Math.random; Math.random = () => 0.99; try { document.querySelector('[data-out=local_rough]').click(); } finally { Math.random = rng; } })()`); // +18% -> crosses 40%
     await sleep(300);
     const drTitle = await evalJs(`document.getElementById('modal-title').textContent`);
     assert.ok(drTitle.includes('デザインレビュー'), `expected DR modal after crossing 40%, got ${drTitle}`);
@@ -785,6 +785,44 @@ async function runE2E() {
     assert.ok(await evalJs('document.querySelector(".ledger").textContent.includes("205万")'));
     await saveShot('incident.png');
     console.log('PASS E2E 13: resume coating follow-up and charge only once');
+
+    // Company-wide decisions can occur even before the first order.
+    await evalJs(`(() => {
+      const g = KG.sim.createInitialState();
+      g.introShown = true; g.paused = true;
+      g.pendingTickEvents = ['macro','access','schedule'].map(id => ({type:'random', event:{id}}));
+      localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
+    })()`);
+    await reloadGame(); await press('#btn-title-continue');
+    const saved = () => evalJs('JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY))');
+    for (const id of ['macro','access','schedule']) {
+      assert.strictEqual((await saved()).activeIncident.id, id);
+      await press('[data-evch="0"]'); await sleep(240);
+    }
+    assert.strictEqual(Object.keys((await saved()).office).length, 3);
+    await press('#dock-info'); await press('[data-it="sys"]');
+    await saveShot('office.png');
+    await evalJs(`(() => {
+      const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
+      const {project:p} = KG.sim.startMainProject(g);
+      g.milestoneQueue = [];
+      g.pendingTickEvents = ['quote_crash','mystery_factor'].map(id => ({type:'random',event:{id,projId:p.id}}));
+      localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
+    })()`);
+    await reloadGame(); await press('#btn-title-continue');
+    await press('[data-evch="0"]'); await sleep(240);
+    await saveShot('factor.png');
+    await evalJs('Math.random=()=>0.1');
+    await press('[data-evch="1"]'); await sleep(240);
+    assert.strictEqual((await saved()).projects[0].reworkCost,107);
+    await press('#btn-procure'); await press('[data-pt=out]'); await press('[data-out=local_rough]');
+    await sleep(300);
+    assert.strictEqual((await saved()).activeIncident.id,'vendor_lie');
+    await saveShot('vendor.png');
+    await press('[data-evch="1"]');
+    assert.strictEqual((await saved()).projects[0].waitWeeks,2);
+    assert.ok(await evalJs('document.querySelector("#proj-bottleneck").textContent.includes("外注待ち")'));
+    console.log('PASS E2E 14: office investments, Excel incidents and supplier delay');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

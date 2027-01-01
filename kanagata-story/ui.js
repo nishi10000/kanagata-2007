@@ -465,6 +465,10 @@
       titleEl.textContent = `${activeP.isRush ? '🔥' : ''}${activeP.title}`;
       bneckEl.style.display = activeP.bottleneck ? 'inline-block' : 'none';
       bneckEl.textContent = activeP.bottleneck || '';
+      if (activeP.waitWeeks) {
+        bneckEl.style.display = 'inline-block';
+        bneckEl.textContent = '外注待ち 残' + activeP.waitWeeks + '週';
+      }
       phaseEl.textContent = `${phJp} ${activeP.phase === 'tryout' ? '' : Math.floor(activeP.progress) + '%'}`;
       phaseEl.className = 'k-pct' + (activeP.phase === 'tryout' ? ' tryout' : '');
       fillEl.style.width = activeP.phase === 'tryout' ? '100%' : `${Math.min(100, activeP.progress)}%`;
@@ -612,7 +616,7 @@
         const { id, projId } = G.activeIncident;
         const p = G.projects.find(x => x.id === projId);
         const item = sim.getShopIncident(id);
-        if (item && p) { openShopIncident(item, p); return; }
+        if (item && (item.effect || p)) { openShopIncident(item, p); return; }
         delete G.activeIncident;
       } else if (G.pendingAudits.length) {
         const done = G.pendingAudits.shift();
@@ -637,7 +641,7 @@
     updateHUD();
 
     if (gate.type === 'assign_design') {
-      openAssignModal(p, 'design', `0%：${p.title} の設計担当を指名`);
+      openAssignModal(p, 'design', `${p.progress}%：${p.title} の設計担当を指名`);
     } else if (gate.type === 'dr40') {
       openDesignReviewEvent(p);
     } else if (gate.type === 'fin80') {
@@ -920,15 +924,16 @@
           return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="spot-desc">${spItem.desc}</div><div class="kpi-row">${statPills}</div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${effCost}万</button>`}</div>`;
         }).join('') + `</div>`;
     } else {
-      const canOut = p.phase !== 'tryout';
+      const canOut = p.phase !== 'tryout' && !p.waitWeeks;
       const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
-      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b>（40/80/100%節目イベントは自動発火）</div><div class="card-list">` +
+      content = `<div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b><br>${p.waitWeeks ? '外注待ち 残り' + p.waitWeeks + '週' : '残工程がある場合、15%で外注先の報告遅れが発覚'}${G.office?.access ? ' ／ Access割引適用中' : ''}</div><div class="card-list">` +
         data.OUTSOURCE_OPTS.map(op => {
+          const cost = sim.outsourceCost(G, op);
           const effBugPct = Math.round((hasCmm ? op.bugChance * 0.5 : op.bugChance) * 100);
           const riskChip = op.bugChance > 0
             ? `<span class="kpi-chip warn">⚠ ズレ率 ${effBugPct}%</span>`
             : `<span class="kpi-chip ok">✨ 寸法ズレなし</span>`;
-          return `<div class="item-card"><div class="item-info"><div class="item-name">${op.name}</div><div class="kpi-row"><span class="kpi-chip pay">⏩ 進捗 +${op.prog}%</span>${op.prec ? `<span class="stat-pill prec">精 +${op.prec}</span>` : ''}${op.prod ? `<span class="stat-pill prod">生 +${op.prod}</span>` : ''}${riskChip}</div></div><button class="btn green" data-out="${op.id}" ${!canOut || G.money - op.cost < sim.getFactory(G).creditLimit ? 'disabled' : ''}>${op.cost}万</button></div>`;
+          return `<div class="item-card"><div class="item-info"><div class="item-name">${op.name}</div><div class="kpi-row"><span class="kpi-chip pay">⏩ 進捗 +${op.prog}%</span>${op.prec ? `<span class="stat-pill prec">精 +${op.prec}</span>` : ''}${op.prod ? `<span class="stat-pill prod">生 +${op.prod}</span>` : ''}${riskChip}</div></div><button class="btn green" data-out="${op.id}" ${!canOut || G.money - cost < sim.getFactory(G).creditLimit ? 'disabled' : ''}>${cost}万</button></div>`;
         }).join('') + `</div>`;
     }
     openModal('部品発注・外注加工', tabs + content, '', true, 'ミスミィ当日出荷！納期が危ない時は外注を活用しよう');
@@ -1401,6 +1406,8 @@
         <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">経営スコア: ${sim.calcClearScore(G).toLocaleString()} pt</div><div class="item-sub">優秀認定:${G.hallOfFameCount}回 / 受賞:${G.awards.length}回 / 累計粗利:${(G.stats?.totalProfit || 0).toLocaleString()}万</div></div></div>
         <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">月固定費 ${fixTot}万（与信下限 ${sim.getFactory(G).creditLimit}万）</div><div class="item-sub">給与${salTot}万＋維持費${sim.getFactory(G).upkeep}万${G.bailoutDebt > 0 ? '＋返済残' + G.bailoutDebt + '万' : ''}</div></div></div>
         <div class="card-list">
+          <div class="item-card"><div class="item-info"><div class="item-name">業務改善</div>
+          ${sim.officeUpgrades.map(u => `<div class="item-sub">${G.office?.[u.id] ? '✅' : '未実施　'}${u.title}${G.office?.[u.id] ? '<br>' + u.effect : ''}</div>`).join('')}</div></div>
           <button class="btn green full" id="btn-save-now">今すぐ手動セーブ</button>
           <button class="btn full" id="btn-save-export">セーブ書き出し（バックアップ）</button>
           <button class="btn gray full" id="btn-save-import">セーブ読込（復元）</button>
@@ -1664,10 +1671,27 @@
   }
 
   function openShopIncident(item, p) {
+    if (item.effect) {
+      G.activeIncident = { id: item.id };
+      const affordable = G.money >= item.cost;
+      openEventCard(item.icon, item.title, item.text + '<br><b>' + item.effect + '</b>', [
+        { label: '実施する（−' + item.cost + '万）' + (affordable ? '' : ' 資金不足'), cls: 'green', disabled: !affordable,
+          onClick: () => {
+            if (sim.installOfficeUpgrade(G, item.id)) {
+              SFX.coin(); setTicker(item.title + '完了！ ' + item.effect); showToast(item.effect);
+            }
+            delete G.activeIncident;
+          } },
+        { label: '今回は見送る', cls: 'gray', onClick: () => { delete G.activeIncident; } }
+      ], '業務改善案　会社資金 ' + G.money + '万円', false, 'sec');
+      return;
+    }
     G.activeIncident = { id: item.id, projId: p.id };
     const choices = item.choices.map((choice, i) => {
       const effects = [
         choice.cost && '-' + choice.cost + '万',
+        choice.wait && '工程停止' + choice.wait + '週',
+        choice.riskCost && '超過時−' + choice.riskCost + '万',
         choice.bugs && '不具合+' + choice.bugs,
         choice.setback && '進捗-' + choice.setback + '%',
         choice.energy && '全員の気力-' + choice.energy,
@@ -1676,9 +1700,14 @@
       return {
         label: choice.label + '（' + effects + '）', cls: i ? 'gray' : 'orange',
         onClick: () => {
+          const before = G.money;
           const next = sim.resolveShopChoice(G, p, choice);
           if (next) return openShopIncident(next, p);
           delete G.activeIncident;
+          if (choice.riskCost) {
+            const result = before > G.money ? '工数を過小評価！ 追加原価−' + (before - G.money) + '万' : '今回は見積もり内に収まった';
+            setTicker(result); showToast(result); return;
+          }
           showToast((choice.coat ? '割れが止まり、寸法も合格！' : choice.label) + ' ' + effects);
         }
       };
@@ -1694,7 +1723,7 @@
 
     const incident = sim.getShopIncident(ev.id);
     if (incident) {
-      if (p) openShopIncident(incident, p);
+      if (incident.effect || p) openShopIncident(incident, p);
       return;
     }
 

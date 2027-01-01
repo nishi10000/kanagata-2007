@@ -204,6 +204,7 @@
       projects: [],
       nextProjId: 1,
       activeProjId: null,
+      office: {},
       milestoneQueue: [], pendingAudits: [], pendingTickEvents: [],
       royalties: [],
       history: [],
@@ -290,6 +291,7 @@
       reworkCost: raw.reworkCost || 0,
       incidentLog: Array.isArray(raw.incidentLog) ? raw.incidentLog : [],
       initialProfit: raw.initialProfit,
+      waitWeeks: raw.waitWeeks || 0,
       laborCostAcc: raw.laborCostAcc || 0,
       gatesDone,
       bottleneck: '',
@@ -956,7 +958,7 @@
     estSpd = Math.max(2.5, estSpd);
 
     const remPct = Math.max(0, 100 - (p.progress || 0));
-    const estRemWeeks = Math.ceil(remPct / estSpd);
+    const estRemWeeks = Math.ceil(remPct / estSpd) + (p.waitWeeks || 0);
     const estTotalWeeks = (p.elapsedWeeks || 0) + estRemWeeks;
 
     // Estimate final total stats (actual so far + projected gain for remaining progress)
@@ -1030,6 +1032,15 @@
     };
   }
 
+  function standardDeadline(G, oem, part, policy) {
+    return Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (policy.deadlineDelta || 0)) +
+      (G.office?.schedule ? 1 : 0);
+  }
+
+  function initialProgress(G, seriesOrder) {
+    return (G.researched?.cad_std ? 6 : 0) + (seriesOrder ? 5 : 0) + (G.office?.macro ? 4 : 0);
+  }
+
   function previewNewProjectQuote(G, draft) {
     const oem = getOem(draft.oemId);
     const method = getMethod(draft.methodId);
@@ -1044,13 +1055,13 @@
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const trendPay = (G.activeTrend && G.activeTrend.parts.includes(draft.partId)) ? G.activeTrend.payMult : 1.0;
     const materialCost = Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost;
-    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0));
+    const deadlineWeeks = standardDeadline(G, oem, part, pol);
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (draft.isRush ? (draft.rushPayMult || 1.55) : 1.0));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
     const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
-    const candidate = { ...draft, deadlineWeeks, comboRank: known, elapsedWeeks: 0, progress: 0 };
+    const candidate = { ...draft, deadlineWeeks, comboRank: known, elapsedWeeks: 0, progress: initialProgress(G, seriesOrder) };
     const projection = estimateCompletionProjection({ ...G, projects: [...G.projects, candidate] }, candidate);
     const estRevenueStd = Math.round(baseContractPay * trendPay * comboMeta(known).mult * (draft.isLowball ? 0.72 : 1.0));
     const estProfitStd = estRevenueStd - materialCost - projection.estRemLabor;
@@ -1070,11 +1081,13 @@
     const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const materialCost = opts.materialCost ?? (Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost);
-    const deadlineWeeks = opts.deadlineWeeks ?? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) + (isRush ? -3 : 0));
+    const deadlineWeeks = opts.deadlineWeeks ?? (isRush
+      ? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) - 3)
+      : standardDeadline(G, oem, part, pol));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * pol.payMult * rk.payMult * seriesMult * (isRush ? (opts.rushPayMult || 1.55) : 1.0));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
-    const initProg = (G.researched?.cad_std ? 6 : 0) + (seriesOrder ? 5 : 0);
+    const initProg = initialProgress(G, seriesOrder);
 
     if (!opts.ignoreFunds && G.money - materialCost + upfrontPay < getFactory(G).creditLimit) {
       return { ok: false, reason: '与信限度額を超えるため受注できません' };
@@ -1249,14 +1262,20 @@
     return triggered;
   }
 
+  function outsourceCost(G, op) {
+    return Math.round(op.cost * (G.office?.access ? 0.9 : 1));
+  }
+
   function applyOutsource(G, projId, optId, rng = Math.random) {
     const p = G.projects.find(x => x.id === projId && x.type === 'main');
     const op = OUTSOURCE_OPTS.find(x => x.id === optId);
     if (!p || !op || p.phase === 'tryout') return { ok: false, reason: '外注できない工程です' };
-    if (G.money - op.cost < getFactory(G).creditLimit) return { ok: false, reason: '資金不足（与信限度）' };
+    if (p.waitWeeks) return { ok: false, reason: '外注の遅れを解消してから発注してください' };
+    const cost = outsourceCost(G, op);
+    if (G.money - cost < getFactory(G).creditLimit) return { ok: false, reason: '資金不足（与信限度）' };
 
-    G.money -= op.cost;
-    p.extraCost = (p.extraCost || 0) + op.cost;
+    G.money -= cost;
+    p.extraCost = (p.extraCost || 0) + cost;
     p.stats.prec += op.prec;
     p.stats.prod += op.prod;
     const layout = computeLayoutBonuses(G);
@@ -1264,12 +1283,17 @@
     const bugAdded = rng() < bugChance ? 1 : 0;
     if (bugAdded) p.bugs += bugAdded;
     const gates = advanceProjectProgress(G, p, op.prog);
-    return { ok: true, project: p, opt: op, bugAdded, gates };
+    // A delivered batch can hide a late remainder. Never block a completed die.
+    if (p.phase !== 'tryout' && p.priority !== 'hold' && rng() < 0.15) {
+      G.pendingTickEvents.push({ type: 'random', event: { id: 'vendor_lie', projId: p.id } });
+    }
+    return { ok: true, project: p, opt: op, cost, bugAdded, gates };
   }
 
   /* ==================== WEEKLY RESOURCE & MACHINE CONTENTION ==================== */
   function resolveWeeklyAssignments(G) {
-    const active = (G.projects || []).filter(p => p.priority !== 'hold');
+    const active = (G.projects || []).filter(p => p.priority !== 'hold' && !p.waitWeeks);
+    for (const p of G.projects) if (p.waitWeeks) p.assignedStaffIds = [];
     // Sort: high priority first -> rush -> shortest deadline first -> id
     active.sort((a, b) => {
       const pa = a.priority === 'high' ? 0 : 1;
@@ -1637,7 +1661,51 @@
   /* ==================== CONTEXTUAL EVENT PICKER ==================== */
   // Each eligible incident gets one slot even when several jobs qualify.
   const pressTry = p => p.phase === 'tryout' && p.methodId !== 'giga';
+  const officeUpgrades = [
+    {
+      id: 'macro', icon: '📊', title: 'Excelマクロの改修',
+      text: '「見積書から工程表へ、まだ一行ずつ転記してるの？」設計の若手が、品番と工数をまとめて転記するマクロに直したいそうだ。',
+      cost: 55, effect: '以降の金型は初期進捗＋4ポイント'
+    },
+    {
+      id: 'access', icon: '🗃️', title: 'Accessの導入',
+      text: '「外注単価の最新版、誰のパソコンにある？」Accessで発注台帳を一本化すれば、過去の単価を比べて交渉できる。',
+      cost: 90, effect: '以降の外注加工費を10%削減'
+    },
+    {
+      id: 'schedule', icon: '📅', title: '日程管理システムの導入',
+      text: '「来週、同じプレスに3件入ってます！」受注前に負荷を共有して、営業が客先と余裕のある納期を交渉できるようにしよう。',
+      cost: 120, effect: '以降の通常受注は契約納期＋1週'
+    }
+  ];
+
   const shopIncidents = [
+    {
+      id: 'quote_crash', when: p => p.phase === 'design',
+      icon: '💻', title: '見積もりExcelが壊れた！',
+      text: '「開くと修復しますかって出て、修復したら計算式が消えました……」明日の原価会議までに、受注時の積算を復元しよう。',
+      choices: [
+        { label: '専門業者に復旧を頼む', cost: 32 },
+        { label: '紙の控えから全員で打ち直す', energy: 15 }
+      ]
+    },
+    {
+      id: 'mystery_factor', when: p => p.phase === 'design',
+      icon: '🧮', title: '見積もりの「×0.82」って何？',
+      text: '「先代の頃からこの式です。Excelがそう言うなら合ってますよ」設計工数に謎の係数。営業はこの数字を信じ切って受注していた。',
+      choices: [
+        { label: '実績と照合し、追加費を交渉', cost: 18 },
+        { label: '係数を盲信（50%で原価超過）', riskCost: 75 }
+      ]
+    },
+    {
+      id: 'vendor_lie', icon: '📞', title: '外注先の「予定どおり」は嘘だった！',
+      text: '先に届いた分は使えるが、残りは「加工済み」と聞いていたのに、現地で見たらまだ黒皮のまま。今のままでは次工程が2週止まる。',
+      choices: [
+        { label: '別の加工屋に特急で振り替える', cost: 85 },
+        { label: '現地で進捗を確認しながら待つ', wait: 2 }
+      ]
+    },
     {
       id: 'pierce_break', when: p => pressTry(p) && p.methodId !== 'hot',
       icon: '💥', title: '特注ピアスパンチが破損！',
@@ -1723,12 +1791,22 @@
     }
   ];
 
+  function installOfficeUpgrade(G, id) {
+    const upgrade = officeUpgrades.find(item => item.id === id);
+    if (!upgrade || G.office?.[id] || G.money < upgrade.cost) return false;
+    G.money -= upgrade.cost;
+    (G.office ||= {})[id] = true;
+    return true;
+  }
+
   function getShopIncident(id) {
-    return shopIncidents.find(item => item.id === id);
+    return shopIncidents.find(item => item.id === id) || officeUpgrades.find(item => item.id === id);
   }
 
   function resolveShopChoice(G, p, choice, rng = Math.random) {
-    const { cost = 0, bugs = 0, setback = 0, energy = 0, trustLoss = 0 } = choice;
+    const { bugs = 0, setback = 0, energy = 0, trustLoss = 0 } = choice;
+    const cost = choice.riskCost && rng() < 0.5 ? choice.riskCost : (choice.cost || 0);
+    if (choice.wait) p.waitWeeks = choice.wait;
     G.money -= cost;
     p.reworkCost = (p.reworkCost || 0) + cost;
     p.bugs += bugs;
@@ -1737,7 +1815,7 @@
     if (energy) G.staff.forEach(st => { st.energy = Math.max(0, st.energy - energy); });
     const incident = shopIncidents.find(item => item.choices.includes(choice));
     if (incident) {
-      (p.incidentLog ||= []).push({ week: p.elapsedWeeks, title: incident.title, action: choice.label, cost });
+      (p.incidentLog ||= []).push({ week: p.elapsedWeeks, title: incident.title, action: choice.wait ? choice.label + "（" + choice.wait + "週停止）" : choice.label, cost });
     }
     if (choice.coat && rng() < 0.30) return getShopIncident('coat_drift');
     return null;
@@ -1789,6 +1867,9 @@
     if (G.staff.length >= 3) pool.push({ id: 'poach' });
     if (G.history.length >= 1) pool.push({ id: 'claim_call' });
 
+    for (const upgrade of officeUpgrades) {
+      if (!G.office?.[upgrade.id]) pool.push({ id: upgrade.id });
+    }
     for (const item of shopIncidents) {
       if (!item.when) continue; // Follow-up cards only open from the preceding choice.
       const target = mainProjs.find(item.when);
@@ -1920,6 +2001,12 @@
 
       // Main project: deadline always advances (even when held!)
       p.elapsedWeeks = (p.elapsedWeeks || 0) + 1;
+      if (p.waitWeeks > 0) {
+        p.waitWeeks--;
+        if (p.priority !== 'hold') p.laborCostAcc += Math.max(4, Math.round(weeklyFixedShare / activeCount));
+        if (!p.waitWeeks) res.triggers.push('外注の残りが到着！ ' + p.title);
+        return;
+      }
       if (p.priority === 'hold') return;
 
       const assigned = projStaffMap.get(p.id) || [];
@@ -2123,7 +2210,7 @@
     getCertExamInfo, challengeCertExam,
     computeAuditPillars, estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
-    enqueueGate, advanceProjectProgress, applyOutsource,
+    enqueueGate, advanceProjectProgress, applyOutsource, outsourceCost, officeUpgrades, installOfficeUpgrade,
     resolveWeeklyAssignments, trainStaff, checkUnlocks, checkMissions,
     finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, pickContextualEvent, stepWeek, calcClearScore
   };

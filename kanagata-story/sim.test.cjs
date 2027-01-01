@@ -591,13 +591,13 @@ test('現場トラブルは対象工程・部品でのみ抽選し、保留案�
     const ids = new Set();
     for (let i = 0; i < 128; i++) {
       const ev = sim.pickContextualEvent(G, () => i / 128);
-      if (!sim.getShopIncident(ev.id)) continue;
+      if (!sim.getShopIncident(ev.id) || sim.getShopIncident(ev.id).effect) continue;
       assert.strictEqual(ev.projId, p.id);
       ids.add(ev.id);
     }
     return [...ids].sort();
   }
-  assert.deepStrictEqual(incidents('design', 'bracket'), ['wrong_part_no']);
+  assert.deepStrictEqual(incidents('design', 'bracket'), ['mystery_factor', 'quote_crash', 'wrong_part_no']);
   assert.deepStrictEqual(incidents('machining', 'floor'), ['casting_rust', 'wrong_part_no']);
   assert.deepStrictEqual(incidents('finishing', 'floor'), ['casting_rust', 'wrong_destination']);
   const trial = ['pierce_break', 'product_rust', 'prototype_warp', 'trial_stock', 'wrong_destination'];
@@ -647,4 +647,63 @@ test('連鎖トラブルの手戻り明細と受注時粗利はセーブ・納�
   assert.deepStrictEqual(record.incidentLog.map(e => e.cost), [80,125]);
   assert.strictEqual(record.reworkCost, 205);
   assert.strictEqual(saved.history[0].incidentLog.length, 2);
+});
+
+test('業務改善の3件は会社負担・重複なし・保存後も進捗、契約納期、外注単価に反映', () => {
+  let g = sim.createInitialState();
+  const quote = sim.previewNewProjectQuote(g, g.draft);
+  const available = () => Array.from({length:128}, (_,i) => sim.pickContextualEvent(g, () => i/128).id);
+  const before = available();
+  const money = g.money;
+  for (const id of ['macro','access','schedule']) {
+    assert.ok(before.includes(id));
+    assert.ok(sim.installOfficeUpgrade(g,id));
+    assert.ok(!sim.installOfficeUpgrade(g,id));
+  }
+  assert.strictEqual(g.money, money - 265);
+  g = sim.migrateSave(JSON.parse(JSON.stringify(g)));
+  assert.ok(!available().some(id => ['macro','access','schedule'].includes(id)));
+  const {project:p} = sim.startMainProject(g);
+  assert.strictEqual(p.progress,4);
+  assert.strictEqual(p.deadlineWeeks,quote.deadlineWeeks+1);
+  assert.strictEqual(sim.previewNewProjectQuote(g,g.draft).deadlineWeeks,p.deadlineWeeks);
+  const out = sim.applyOutsource(g,p.id,'local_rough',()=>0.9);
+  assert.strictEqual(p.extraCost,Math.round(out.opt.cost*0.9));
+  assert.strictEqual(g.pendingTickEvents.length,0);
+});
+
+test('Excel復旧と係数盲信の損失は対象案件だけに反映', () => {
+  const g = sim.createInitialState();
+  const {project:p} = sim.startMainProject(g);
+  const cash = g.money;
+  const blind = sim.getShopIncident('mystery_factor').choices[1];
+  sim.resolveShopChoice(g,p,blind,()=>0.5);
+  assert.strictEqual(g.money,cash);
+  sim.resolveShopChoice(g,p,blind,()=>0.49);
+  sim.resolveShopChoice(g,p,sim.getShopIncident('quote_crash').choices[0]);
+  assert.strictEqual(p.reworkCost,107);
+  assert.strictEqual(g.money,cash-107);
+});
+
+test('外注の虚偽報告は発注後のみ。待機中は作業停止、納期は進み、2週後に復帰', () => {
+  let g = sim.createInitialState();
+  const {project:p} = sim.startMainProject(g);
+  assert.strictEqual(g.pendingTickEvents.length,0);
+  sim.applyOutsource(g,p.id,'local_rough',()=>0.1);
+  const {event} = g.pendingTickEvents.shift();
+  assert.deepStrictEqual(event,{id:'vendor_lie',projId:p.id});
+  const before = sim.computeProjectQCD(g,p);
+  sim.resolveShopChoice(g,p,sim.getShopIncident(event.id).choices[1]);
+  assert.strictEqual(sim.computeProjectQCD(g,p).estRemWeeks,before.estRemWeeks+2);
+  g = sim.migrateSave(JSON.parse(JSON.stringify(g)));
+  const q = g.projects[0];
+  assert.ok(!sim.applyOutsource(g,q.id,'local_rough').ok);
+  for (let n=1;n<=2;n++) {
+    sim.stepWeek(g,{rng:()=>0.9});
+    assert.strictEqual(q.progress,p.progress);
+    assert.strictEqual(q.elapsedWeeks,n);
+    assert.strictEqual(q.waitWeeks,2-n);
+  }
+  sim.stepWeek(g,{rng:()=>0.9});
+  assert.ok(q.progress>p.progress);
 });
