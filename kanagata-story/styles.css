@@ -168,12 +168,12 @@ html, body {
   max-width: calc(100% - 46px);
 }
 #sec-avatar {
-  width: 32px; height: 28px; flex-shrink: 0;
+  width: 34px; height: 29px; flex-shrink: 0;
   background: #ffffff; border: 2px solid var(--kairo-border);
   box-shadow: inset 2px 2px 0 #fff, inset -2px -2px 0 #b7d3f5, 2px 2px 0 rgba(16,40,82,0.55);
   display: flex; align-items: center; justify-content: center;
 }
-#sec-avatar canvas { width: 26px; height: 20px; image-rendering: pixelated; }
+#sec-avatar canvas { width: 30px; height: 24px; image-rendering: pixelated; }
 #sec-bubble {
   background: #ffffff; color: var(--kairo-navy); border: 2px solid var(--kairo-border);
   padding: 3px 6px; font-size: 10px; line-height: 1.25;

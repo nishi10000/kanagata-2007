@@ -502,15 +502,18 @@
 
   /* ==================== PORTRAIT HELPERS ==================== */
   function makeStaffActorWin(st, mood = 'walk', sizeCls = 'sm', tag = '') {
-    const hat = st?.job === 'micron' ? '#ffd43b' : (st?.hat || '#ffffff');
+    const hat = st?.job === 'micron' || (st?.certLv || 0) >= 3 ? '#ffd43b' : (st?.hat || '#ffffff');
     const col = st?.color || '#2f74d0';
     const gl = st?.glass || '#1e293b';
+    const nm = escHtml(st?.name || '');
+    const job = escHtml(st?.job || 'cad');
+    const cert = st?.certLv || 0;
     const cls = mood === 'panic' ? 'bad' : (mood === 'fire' ? 'fire' : '');
-    return `<div class="px-win ${sizeCls} ${cls}"><canvas class="px-actor" width="24" height="24" data-kind="staff" data-hat="${hat}" data-col="${col}" data-gl="${gl}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
+    return `<div class="px-win ${sizeCls} ${cls}"><canvas class="px-actor" width="32" height="32" data-kind="staff" data-name="${nm}" data-job="${job}" data-cert="${cert}" data-hat="${hat}" data-col="${col}" data-gl="${gl}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
   }
   function makeCharWin(kind, mood = 'walk', tag = '') {
     const cls = mood === 'panic' ? 'bad' : '';
-    return `<div class="px-win ${cls}"><canvas class="px-actor" width="24" height="24" data-kind="${kind}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
+    return `<div class="px-win ${cls}"><canvas class="px-actor" width="32" height="32" data-kind="${kind}" data-mood="${mood}"></canvas>${tag ? `<span class="px-win-tag">${tag}</span>` : ''}</div>`;
   }
 
   function openEventCard(ico, title, htmlMsg, choices, secNote = '秘書・生産管理デスク', isBad = false, charKind = null) {
@@ -886,7 +889,8 @@
       const cand = data.HIRE_POOL.find(x => x.name === b.dataset.hire);
       if (!cand || G.money < cand.hireCost || G.staff.length >= sim.getFactory(G).maxStaff) return;
       G.money -= cand.hireCost;
-      G.staff.push({ id: G.nextStaffId++, name: cand.name, job: cand.job, jobLv: { [cand.job]: 1 }, trait: cand.trait, des: cand.des, mac: cand.mac, fin: cand.fin, adj: cand.adj, sal: cand.sal, energy: 100, color: cand.color, hat: cand.hat, glass: cand.glass, assignedProjId: null, c: 2.0, r: 2.0, tc: 2.0, tr: 2.0, fire: 2.0, bubble: 'よろしく!', bubbleT: 2.5 });
+      const spawn = sim.findFreeFloorTile(G, 1, 2);
+      G.staff.push({ id: G.nextStaffId++, name: cand.name, job: cand.job, jobLv: { [cand.job]: 1 }, certLv: 0, subTrait: null, trait: cand.trait, des: cand.des, mac: cand.mac, fin: cand.fin, adj: cand.adj, sal: cand.sal, energy: 100, color: cand.color, hat: cand.hat, glass: cand.glass, assignedProjId: null, c: spawn.c, r: spawn.r, tc: spawn.c, tr: spawn.r, dir: 'se', workT: 0, fire: 2.0, bubble: 'よろしく!', bubbleT: 2.5 });
       SFX.coin(); showToast(`🎉 ${cand.name}が入社！`); saveGame(); openStaffModal();
     }));
   }
@@ -1240,7 +1244,7 @@
     const { record: rec, scores, settlement, perWeek, firstDiscover, lvUpMsg, isTrend, trustDelta, unlocks, doneMissions, rankUpMsg, stampingOffer } = done;
     const names = ['設計監査', '量産監査', '品質保証', '購買評価'];
     const audCols = ['#1e3a8a', '#374151', '#0f766e', '#7c2d12'];
-    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="24" height="24" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
+    const grid = scores.map((sc, i) => `<div class="audit-box" id="aud-b-${i}"><div class="px-win sm"><canvas class="px-actor" width="32" height="32" data-kind="auditor" data-col="${audCols[i]}" data-idx="${i}" data-mood="think" id="aud-c-${i}"></canvas></div><div class="item-sub">${names[i]}</div><div class="audit-score" id="aud-s-${i}">-</div></div>`).join('');
     const footHtml = stampingOffer
       ? `<button class="btn teal full" id="btn-audit-stamp" disabled>🏭 自社プレスで量産受託も開始！（+${stampingOffer.perWeek}万×${stampingOffer.weeks}週 / 容量-${stampingOffer.capUsed}）</button><button class="btn orange full" id="btn-audit-ok" disabled>🚚 金型のみ納品して完了</button>`
       : `<button class="btn orange full" id="btn-audit-ok" disabled>OK</button>`;
@@ -1307,7 +1311,7 @@
       `<div class="aw-stage">
          <div class="aw-title">🏆 ${G.year}年 日本金型大賞</div>
          <div class="aw-sub">${escHtml(G.companyName || '浜風金型工業')} ノミネート発表！</div>
-         <div class="aw-canvas-wrap"><canvas class="px-actor" width="130" height="32" data-kind="award_stage" data-win="${res.prize > 0 ? 1 : 0}"></canvas></div>
+         <div class="aw-canvas-wrap"><canvas class="px-actor" width="160" height="40" data-kind="award_stage" data-win="${res.prize > 0 ? 1 : 0}"></canvas></div>
        </div>
        <div class="aw-list">${listHtml}</div>
        <div class="item-card" id="aw-sum" style="margin-top:7px;opacity:0.25;">

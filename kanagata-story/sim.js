@@ -186,10 +186,13 @@
       nextPlaceId: 5,
       staff: INITIAL_STAFF_DEFS.map((d, idx) => ({
         ...d,
-        c: idx === 0 ? 1.1 : 2.3,
-        r: idx === 0 ? 2.5 : 1.1,
-        tc: idx === 0 ? 1.1 : 2.3,
-        tr: idx === 0 ? 2.5 : 1.1,
+        c: idx === 0 ? 1.0 : 1.0,
+        r: idx === 0 ? 1.0 : 2.0,
+        tc: idx === 0 ? 1.0 : 1.0,
+        tr: idx === 0 ? 1.0 : 2.0,
+        dir: idx === 0 ? 'se' : 'sw',
+        workT: 0,
+        workDir: idx === 0 ? 'ne' : 'nw',
         jobLv: { ...(d.jobLv || { [d.job]: 1 }) },
         certLv: 0,
         subTrait: null,
@@ -376,12 +379,33 @@
       G.ticker = `♻ 大型化に伴い空き不足の「${refunds.join('・')}」を100%返金しました`;
     }
 
-    // Staff trait, certLv, subTrait & assignedProjId migration
+    // Staff trait, certLv, subTrait, assignedProjId & safe tile rescue migration
+    const occStaff = new Set();
+    G.placed.forEach(p => {
+      getFootprint(p.c, p.r, p.type, p.rot || 0).forEach(fc => occStaff.add(`${fc.c},${fc.r}`));
+    });
+    const isStaffCoordValid = (c, r) => {
+      if (typeof c !== 'number' || typeof r !== 'number' || !Number.isFinite(c) || !Number.isFinite(r)) return false;
+      if (c < -0.2 || c > grid - 0.8 || r < -0.2 || r > grid - 0.8) return false;
+      const rc = Math.max(0, Math.min(grid - 1, Math.round(c)));
+      const rr = Math.max(0, Math.min(grid - 1, Math.round(r)));
+      return !occStaff.has(`${rc},${rr}`);
+    };
     G.staff = (Array.isArray(parsed.staff) ? parsed.staff : base.staff).map((s, idx) => {
       const poolDef = HIRE_POOL.find(h => h.name === s.name) || INITIAL_STAFF_DEFS.find(h => h.name === s.name);
+      const safeTile = findFreeFloorTile(G, 1 + (idx % 2), 1 + Math.floor(idx / 2));
+      const cOk = isStaffCoordValid(s.c, s.r);
+      const c = cOk ? s.c : safeTile.c;
+      const r = cOk ? s.r : safeTile.r;
+      const tOk = isStaffCoordValid(s.tc, s.tr);
+      const tc = tOk ? s.tc : c;
+      const tr = tOk ? s.tr : r;
       return {
         ...s,
         id: s.id || (idx + 1),
+        c, r, tc, tr,
+        dir: ['sw', 'se', 'nw', 'ne'].includes(s.dir) ? s.dir : 'se',
+        workT: 0,
         jobLv: s.jobLv || { [s.job || 'cad']: 1 },
         certLv: s.certLv || 0,
         subTrait: s.subTrait || null,
@@ -453,6 +477,31 @@
       if (hit) return false;
     }
     return true;
+  }
+
+  function findFreeFloorTile(G, preferC = 1, preferR = 1) {
+    const grid = getFactory(G).grid;
+    const occ = new Set();
+    (G.placed || []).forEach(p => {
+      getFootprint(p.c, p.r, p.type, p.rot || 0).forEach(fc => occ.add(`${fc.c},${fc.r}`));
+    });
+    let best = null;
+    let bestDist = Infinity;
+    for (let r = 0; r < grid; r++) {
+      for (let c = 0; c < grid; c++) {
+        if (occ.has(`${c},${r}`)) continue;
+        const d = (c - preferC) * (c - preferC) + (r - preferR) * (r - preferR);
+        if (d < bestDist) {
+          bestDist = d;
+          best = { c, r };
+        }
+      }
+    }
+    if (best) return best;
+    return {
+      c: Math.min(grid - 1, Math.max(0, Math.round(preferC))),
+      r: Math.min(grid - 1, Math.max(0, Math.round(preferR)))
+    };
   }
 
   function minItemDist(a, b) {
@@ -1900,7 +1949,7 @@
     getOem, getMethod, getPart, getPolicy, getTreatment, getCompanyTechGrade, evaluatePartEquipFit,
     getComboRank, comboMeta, getMaxProjects, canAcceptProject,
     createInitialState, normalizeProject, migrateSave,
-    getFootprint, getPlacedAt, canPlaceAt, minItemDist, itemHasAdjacentFloor, itemOnFloor,
+    getFootprint, getPlacedAt, canPlaceAt, findFreeFloorTile, minItemDist, itemHasAdjacentFloor, itemOnFloor,
     computeLayoutBonuses, computeMachineCapacities, getStampingCapUsed, getMaxStampingSlots,
     getFacilityUpgradeCost, upgradeFacility, getAvailableAddonsForFacility, equipFacilityAddon, removeFacilityAddon,
     getFacilityMaintCost, maintainFacility, maintainAllFacilities,

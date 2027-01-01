@@ -429,3 +429,41 @@ test('金型難易度(★1〜★5)：創業時は★1小物のみ・40万研修�
   assert.strictEqual(sim.getCompanyTechGrade(G).level, 4);
   assert.strictEqual(sim.evaluatePartEquipFit(G, 'door').level, 'master');
 });
+
+test('空き通路探索(findFreeFloorTile)と既存セーブ右下つっかえ・設備内スタッフ座標の自動救出', () => {
+  const G = sim.createInitialState();
+  // Initial staff must NOT overlap initial machines (cad 0,1 / mc 1,0 / polish 2,2 / plant 0,3)
+  G.staff.forEach(s => {
+    const hit = G.placed.find(p => sim.getFootprint(p.c, p.r, p.type, p.rot || 0).some(fc => fc.c === Math.round(s.c) && fc.r === Math.round(s.r)));
+    assert.strictEqual(hit, undefined, `initial staff ${s.name} must not stand inside machine`);
+  });
+
+  // findFreeFloorTile avoids placed machines including multi-tile ones
+  G.placed.push({ id: 9, type: 'press', c: 2, r: 0, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] });
+  const free = sim.findFreeFloorTile(G, 2, 2);
+  assert.ok(free.c >= 0 && free.c < 4 && free.r >= 0 && free.r < 4, 'free tile must be inside 4x4 grid');
+  const overlap = G.placed.find(p => sim.getFootprint(p.c, p.r, p.type, p.rot || 0).some(fc => fc.c === free.c && fc.r === free.r));
+  assert.strictEqual(overlap, undefined, 'findFreeFloorTile must not overlap any machine');
+
+  // Legacy save with stuck bottom-right (3.65, 3.65) and inside-machine (2.0, 2.0) staff gets rescued cleanly
+  const stuckSave = {
+    schemaVersion: 8,
+    factoryLv: 0,
+    placed: [
+      { id: 1, type: 'cad', c: 0, r: 1, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+      { id: 2, type: 'mc', c: 1, r: 0, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+      { id: 3, type: 'polish', c: 2, r: 2, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] },
+      { id: 4, type: 'plant', c: 0, r: 3, rot: 0, lv: 1, xp: 0, cond: 100, addons: [] }
+    ],
+    staff: [
+      { id: 1, name: '田中 一郎', job: 'cad', c: 3.65, r: 3.65, tc: 3.65, tr: 3.65, des: 20, mac: 15, fin: 14, adj: 15, sal: 16, energy: 100 },
+      { id: 2, name: '小林 健二', job: 'mc', c: 2.0, r: 2.0, tc: 2.0, tr: 2.0, des: 13, mac: 22, fin: 17, adj: 14, sal: 16, energy: 100 }
+    ]
+  };
+  const rescued = sim.migrateSave(stuckSave);
+  rescued.staff.forEach(s => {
+    assert.ok(s.c >= -0.2 && s.c <= 3.2 && s.r >= -0.2 && s.r <= 3.2, `rescued staff ${s.name} must be inside floor bounds, got (${s.c},${s.r})`);
+    const hit = rescued.placed.find(p => sim.getFootprint(p.c, p.r, p.type, p.rot || 0).some(fc => fc.c === Math.round(s.c) && fc.r === Math.round(s.r)));
+    assert.strictEqual(hit, undefined, `rescued staff ${s.name} must not overlap a machine`);
+  });
+});

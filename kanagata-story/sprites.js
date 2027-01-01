@@ -804,7 +804,697 @@
     return entry;
   }
 
-  /* ==================== HIGH-RES WORKER & PORTRAIT SPRITES ==================== */
+  function shadeHex(hex, factor) {
+    const [r, g, b] = hexToRgba(hex);
+    const nr = Math.max(0, Math.min(255, Math.round(r * factor)));
+    const ng = Math.max(0, Math.min(255, Math.round(g * factor)));
+    const nb = Math.max(0, Math.min(255, Math.round(b * factor)));
+    return '#' + [nr, ng, nb].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+
+  function mixHex(hexA, hexB, t) {
+    const [ar, ag, ab] = hexToRgba(hexA);
+    const [br, bg, bb] = hexToRgba(hexB);
+    const nr = Math.round(ar + (br - ar) * t);
+    const ng = Math.round(ag + (bg - ag) * t);
+    const nb = Math.round(ab + (bb - ab) * t);
+    return '#' + [nr, ng, nb].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
+
+  function resolveAvatarKind(name) {
+    const s = String(name || '');
+    if (s.includes('チンパン')) return 'chimp';
+    if (s.includes('ロボ')) return 'robo';
+    if (s.includes('ハンス')) return 'hans';
+    return 'human';
+  }
+
+  /* ==================== HIGH-DENSITY 4-DIR CHIBI WORKER GENERATOR ==================== */
+  const workerCanvasCache = new Map();
+
+  function makePixelGrid(w, h) {
+    const buf = new Array(w * h).fill(null);
+    return {
+      w, h, buf,
+      set(x, y, col) {
+        const ix = Math.round(x), iy = Math.round(y);
+        if (ix < 0 || ix >= w || iy < 0 || iy >= h || !col) return;
+        buf[iy * w + ix] = col;
+      },
+      get(x, y) {
+        const ix = Math.round(x), iy = Math.round(y);
+        if (ix < 0 || ix >= w || iy < 0 || iy >= h) return null;
+        return buf[iy * w + ix];
+      },
+      rect(x, y, rw, rh, col) {
+        for (let dy = 0; dy < rh; dy++) for (let dx = 0; dx < rw; dx++) this.set(x + dx, y + dy, col);
+      },
+      ellipse(cx, cy, rx, ry, col) {
+        const x0 = Math.floor(cx - rx - 1), x1 = Math.ceil(cx + rx + 1);
+        const y0 = Math.floor(cy - ry - 1), y1 = Math.ceil(cy + ry + 1);
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const nx = (x - cx) / rx, ny = (y - cy) / ry;
+            if (nx * nx + ny * ny <= 1.0) this.set(x, y, col);
+          }
+        }
+      },
+      // Draw soft colored contour strictly on transparent pixels adjacent to opaque pixels
+      outline(inkHex = '#231b18', strength = 0.72) {
+        const out = buf.slice();
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (buf[y * w + x]) continue;
+            const nb = (y > 0 && buf[(y - 1) * w + x])
+              || (y < h - 1 && buf[(y + 1) * w + x])
+              || (x > 0 && buf[y * w + x - 1])
+              || (x < w - 1 && buf[y * w + x + 1]);
+            if (nb) {
+              out[y * w + x] = mixHex(shadeHex(nb, 0.36), inkHex, strength);
+            }
+          }
+        }
+        this.buf = out;
+      },
+      flipX() {
+        const next = new Array(w * h).fill(null);
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            next[y * w + (w - 1 - x)] = buf[y * w + x];
+          }
+        }
+        this.buf = next;
+      },
+      blitTo(ctx, ox = 0, oy = 0) {
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const col = buf[y * w + x];
+            if (!col) continue;
+            ctx.fillStyle = col;
+            ctx.fillRect(ox + x, oy + y, 1, 1);
+          }
+        }
+      }
+    };
+  }
+
+  function renderWorkerPixels(opts) {
+    const W = 26, H = 30;
+    const g = makePixelGrid(W, H);
+    const kind = opts.kind || 'human';
+    const job = opts.job || 'cad';
+    const certLv = opts.certLv || 0;
+    const dir = opts.dir || 'se';
+    const pose = opts.pose || 'walk0';
+    const isBack = (dir === 'nw' || dir === 'ne');
+    const faceLeft = (dir === 'sw' || dir === 'nw');
+
+    // Canonical orientation faces RIGHT ('se' front-right or 'ne' back-right), then mirror for left
+    const isMeister = (job === 'micron' || certLv >= 3);
+    const isLv2 = (!isMeister && certLv === 2);
+
+    const baseHat = isMeister ? '#facc15' : (opts.hat || '#f8fafc');
+    const hatHi = isMeister ? '#fef9c3' : mixHex(baseHat, '#ffffff', 0.55);
+    const hatSh = isMeister ? '#d97706' : shadeHex(baseHat, 0.78);
+    const hatDk = isMeister ? '#92400e' : shadeHex(baseHat, 0.58);
+
+    const baseUni = opts.color || '#2f74d0';
+    const uniHi = mixHex(baseUni, '#ffffff', 0.28);
+    const uniSh = shadeHex(baseUni, 0.76);
+    const uniDk = shadeHex(baseUni, 0.56);
+
+    const skin = kind === 'chimp' ? '#f0c59b' : (kind === 'robo' ? '#cbd5e1' : '#ffe0bc');
+    const skinSh = kind === 'chimp' ? '#c99366' : (kind === 'robo' ? '#94a3b8' : '#e6b88e');
+    const fur = '#7c4a21', furHi = '#a1622e', furSh = '#4a2910';
+    const glassCol = opts.glass || '#1e293b';
+    const hairCol = kind === 'hans' ? '#b88644' : '#4a3121';
+    const hairHi = kind === 'hans' ? '#d9ab66' : '#6b4932';
+    const pants = (job === 'polish') ? '#334155' : '#3a4f6b';
+    const pantsSh = shadeHex(pants, 0.72);
+    const boot = '#453224', bootSh = '#291c13', bootToe = '#6b5340';
+
+    // Animation kinematics
+    const isWalk = pose.startsWith('walk');
+    const isWork = pose.startsWith('work');
+    const stepIdx = isWalk ? (parseInt(pose.slice(4), 10) || 0) : 0;
+    const workF = isWork ? (parseInt(pose.slice(4), 10) || 0) : 0;
+
+    let bob = 0;
+    let legL = 0, legR = 0;
+    let armBack = 0, armFront = 0;
+    if (isWalk) {
+      if (stepIdx === 0) { bob = 0; legL = 0; legR = 0; armBack = 0; armFront = 0; }
+      else if (stepIdx === 1) { bob = -1; legL = -1; legR = 1; armBack = 1; armFront = -1; }
+      else if (stepIdx === 2) { bob = 0; legL = 0; legR = 0; armBack = 0; armFront = 0; }
+      else { bob = -1; legL = 1; legR = -1; armBack = -1; armFront = 1; }
+    } else if (isWork) {
+      bob = workF === 1 ? 1 : 0;
+      armFront = workF === 1 ? -1 : 0;
+    }
+
+    const cx = 12;
+    const groundY = 26;
+    const torsoY = 17 + bob;
+    const headY = 11 + bob;
+
+    // 1. Legs & steel-toe safety boots
+    const drawLeg = (lx, yOff, shade) => {
+      const top = torsoY + 5;
+      const ly = Math.min(groundY, top + 4 + yOff);
+      g.rect(lx, top, 3, Math.max(2, ly - top - 1), shade ? pantsSh : pants);
+      if (kind === 'robo') {
+        g.set(lx + 1, top + 1, '#94a3b8');
+        g.rect(lx, ly - 2, 4, 2, '#64748b');
+        g.set(lx + 2, ly - 2, '#facc15');
+      } else {
+        g.rect(lx, ly - 2, 4, 2, shade ? bootSh : boot);
+        g.set(lx + 3, ly - 2, bootToe);
+        g.rect(lx, ly - 1, 4, 1, '#1e1612');
+      }
+    };
+    drawLeg(cx - 3, legL, true);
+    drawLeg(cx + 1, legR, false);
+
+    // 2. Back arm (far side from camera)
+    const bx = cx - 5;
+    const by = torsoY + 1 + Math.max(0, armBack);
+    if (kind === 'robo') {
+      g.rect(bx, by, 2, 4, '#64748b');
+      g.set(bx, by + 4, '#475569');
+    } else if (kind === 'chimp') {
+      g.rect(bx, by, 2, 4, furSh);
+      g.set(bx, by + 4, skinSh);
+    } else {
+      g.rect(bx, by, 2, 3, uniDk);
+      g.set(bx, by + 3, skinSh);
+    }
+
+    // 3. Torso (3-tone shaded factory jacket + job-specific gear)
+    if (kind === 'robo') {
+      g.rect(cx - 4, torsoY, 9, 6, '#e2e8f0');
+      g.rect(cx - 4, torsoY, 2, 6, '#94a3b8');
+      g.rect(cx - 2, torsoY, 4, 1, '#f8fafc');
+      g.rect(cx - 3, torsoY + 1, 7, 4, '#facc15');
+      g.rect(cx - 3, torsoY + 1, 2, 4, '#ca8a04');
+      // Chest pressure gauge & rivets
+      g.rect(cx - 1, torsoY + 2, 4, 2, '#1e293b');
+      g.set(cx, torsoY + 2, workF ? '#4ade80' : '#38bdf8');
+      g.set(cx + 2, torsoY + 2, '#ef4444');
+      g.rect(cx - 4, torsoY + 5, 9, 1, '#475569');
+    } else {
+      g.rect(cx - 4, torsoY, 9, 6, baseUni);
+      g.rect(cx - 4, torsoY, 3, 6, uniSh); // left shaded side
+      g.rect(cx + 3, torsoY, 2, 5, uniHi); // front highlight edge
+      g.rect(cx - 4, torsoY + 5, 9, 1, uniDk); // lower hem
+
+      if (!isBack) {
+        // Inner white shirt V + collar + pocket/badge
+        g.rect(cx - 1, torsoY, 3, 2, '#f8fafc');
+        g.set(cx, torsoY + 2, '#f8fafc');
+        g.rect(cx - 2, torsoY, 1, 2, uniHi);
+        g.rect(cx + 2, torsoY, 1, 2, uniHi);
+        // Zipper/button seam
+        g.rect(cx, torsoY + 3, 1, 2, uniDk);
+        // Pocket & name tag
+        if (job === 'cad' || job === 'cae') {
+          // Crisp lab/engineering white trim
+          g.rect(cx - 3, torsoY, 1, 5, '#e2e8f0');
+          g.rect(cx + 2, torsoY, 2, 2, '#f8fafc');
+          g.set(cx + 3, torsoY + 1, '#38bdf8');
+        } else if (job === 'polish') {
+          // Craftsman navy apron
+          g.rect(cx - 2, torsoY + 2, 6, 4, '#1e293b');
+          g.rect(cx - 1, torsoY + 2, 4, 3, '#334155');
+          g.set(cx + 1, torsoY + 3, '#94a3b8');
+        } else if (job === 'tryout' || job === 'chief') {
+          // High-vis yellow safety vest stripes
+          g.rect(cx - 3, torsoY + 1, 1, 4, '#facc15');
+          g.rect(cx + 2, torsoY + 1, 1, 4, '#facc15');
+          g.rect(cx - 3, torsoY + 3, 7, 1, '#fef08a');
+        } else {
+          // Breast pocket with pen
+          g.set(cx + 2, torsoY + 2, '#f8fafc');
+          g.set(cx + 3, torsoY + 2, '#38bdf8');
+        }
+        // Tool belt + buckle
+        g.rect(cx - 4, torsoY + 5, 9, 1, '#292524');
+        g.rect(cx, torsoY + 5, 2, 1, '#facc15');
+      } else {
+        // Back of jacket: collar, shoulder yoke, safety reflector bar
+        g.rect(cx - 2, torsoY, 5, 1, uniHi);
+        if (job === 'tryout' || job === 'chief') {
+          g.rect(cx - 3, torsoY + 1, 1, 4, '#facc15');
+          g.rect(cx + 2, torsoY + 1, 1, 4, '#facc15');
+          g.rect(cx - 3, torsoY + 3, 7, 1, '#fef08a');
+        } else if (job === 'cad' || job === 'cae') {
+          g.rect(cx - 3, torsoY + 2, 7, 1, '#e0f2fe');
+        } else if (job === 'polish') {
+          g.rect(cx - 3, torsoY + 4, 7, 1, '#cbd5e1');
+        } else {
+          g.rect(cx - 2, torsoY + 2, 5, 1, uniHi);
+        }
+        g.rect(cx - 4, torsoY + 5, 9, 1, '#292524');
+      }
+      if (kind === 'chimp') {
+        g.rect(cx - 4, torsoY + 1, 2, 3, furSh);
+      }
+    }
+
+    // 4. Head (warm shading, zero black severing bars!)
+    if (kind === 'robo') {
+      // Antenna
+      g.rect(cx, headY - 6, 1, 3, '#94a3b8');
+      g.rect(cx - 1, headY - 7, 2, 2, workF ? '#fde047' : '#ef4444');
+      // Armored robot head
+      g.rect(cx - 4, headY - 4, 10, 8, '#facc15');
+      g.rect(cx - 4, headY - 4, 2, 8, '#ca8a04');
+      g.rect(cx - 2, headY - 4, 6, 1, '#fef9c3');
+      g.rect(cx + 5, headY - 2, 1, 4, '#94a3b8'); // ear bolt
+      if (!isBack) {
+        // Dark glowing visor
+        g.rect(cx - 2, headY - 1, 8, 3, '#0f172a');
+        g.rect(cx, headY, 2, 1, '#ef4444');
+        g.rect(cx + 4, headY, 2, 1, '#ef4444');
+        g.set(cx + 1, headY - 1, '#38bdf8');
+        // Chin grill
+        g.rect(cx, headY + 3, 5, 1, '#475569');
+      } else {
+        g.rect(cx - 3, headY - 2, 7, 5, '#64748b');
+        g.rect(cx - 1, headY, 3, 2, '#38bdf8');
+      }
+    } else {
+      // Neck (subtle shaded bridge, no black bar!)
+      g.rect(cx - 1, torsoY - 1, 3, 1, kind === 'chimp' ? furSh : skinSh);
+      // Base face / head ellipse
+      g.ellipse(cx, headY + 1, 4.6, 3.8, kind === 'chimp' ? fur : skin);
+      // Ear on near-side profile
+      g.rect(cx - 4, headY + 1, 2, 2, kind === 'chimp' ? furSh : skinSh);
+      if (kind === 'chimp') {
+        // Big iconic round monkey ears
+        g.ellipse(cx - 5, headY + 1, 2.0, 2.0, furSh);
+        g.set(cx - 5, headY + 1, skinSh);
+        if (!isBack) {
+          g.ellipse(cx + 5, headY + 1, 1.8, 1.8, fur);
+          g.set(cx + 5, headY + 1, skin);
+        }
+      }
+
+      if (!isBack) {
+        // Left cheek shade + warm blush
+        g.rect(cx - 3, headY + 2, 2, 2, kind === 'chimp' ? furSh : skinSh);
+        if (kind === 'chimp') {
+          // Iconic beige muzzle
+          g.ellipse(cx + 2, headY + 2.5, 3.2, 2.1, skin);
+          g.set(cx + 2, headY + 2, '#5c3a21'); // nose
+          g.rect(cx + 1, headY + 3, 3, 1, '#9a5b32'); // friendly grin
+        } else {
+          g.set(cx - 1, headY + 3, '#f7b09c');
+          g.set(cx + 4, headY + 3, '#f7b09c');
+        }
+        // Hair tuft under helmet
+        g.rect(cx - 4, headY - 1, 2, 3, kind === 'chimp' ? furSh : hairCol);
+        g.set(cx - 3, headY, kind === 'chimp' ? furHi : hairHi);
+
+        // Eyes (3/4 shifted right)
+        g.rect(cx, headY + 1, 1, 2, '#1e293b');
+        g.set(cx, headY + 1, '#ffffff'); // eye shine
+        g.rect(cx + 3, headY + 1, 1, 2, '#1e293b');
+        g.set(cx + 3, headY + 1, '#ffffff');
+
+        // Glasses / goggles accent
+        if (kind === 'chimp') {
+          g.rect(cx - 1, headY - 1, 6, 1, '#dc2626');
+        } else if (job === 'cae' || job === 'mc' || job === 'dir' || kind === 'hans') {
+          g.rect(cx - 1, headY, 3, 1, glassCol);
+          g.rect(cx + 2, headY, 3, 1, glassCol);
+          g.set(cx - 1, headY + 1, glassCol);
+          g.set(cx + 2, headY + 1, glassCol);
+        } else if (opts.glass && opts.glass !== '#1e293b') {
+          g.rect(cx - 1, headY + 1, 6, 1, glassCol);
+        }
+
+        // Mouth / German Meister mustache
+        if (kind === 'hans') {
+          g.rect(cx, headY + 3, 5, 1, hairCol);
+          g.rect(cx + 1, headY + 4, 3, 1, hairHi);
+        } else if (kind !== 'chimp') {
+          g.set(cx + 2, headY + 3, '#c27b64');
+        }
+      } else {
+        // Back 3/4 view: shaded hair / fur nape
+        g.rect(cx - 4, headY - 1, 9, 5, kind === 'chimp' ? fur : hairCol);
+        g.rect(cx - 4, headY, 3, 4, kind === 'chimp' ? furSh : shadeHex(hairCol, 0.78));
+        g.rect(cx + 3, headY, 2, 3, kind === 'chimp' ? furHi : hairHi);
+        // Tiny cheek peek on far right edge
+        g.rect(cx + 4, headY + 2, 1, 2, skinSh);
+      }
+
+      // Safety Helmet (rounded 3D shaded dome + brim + specular shine)
+      g.ellipse(cx, headY - 2, 5.2, 3.2, baseHat);
+      // Shaded rear/left half
+      g.rect(cx - 5, headY - 3, 3, 3, hatSh);
+      // Top ridge & highlight gloss
+      g.rect(cx - 1, headY - 5, 3, 1, hatHi);
+      g.rect(cx + 1, headY - 4, 3, 1, hatHi);
+      g.set(cx + 2, headY - 3, '#ffffff');
+      // Subtle lower brim shadow (NO black severing bar!)
+      if (!isBack) {
+        g.rect(cx - 4, headY - 1, 10, 1, hatSh);
+        g.rect(cx + 1, headY - 1, 6, 1, hatDk); // projecting front visor
+        g.rect(cx + 1, headY - 2, 5, 1, baseHat);
+        if (isMeister) {
+          g.rect(cx + 1, headY - 4, 2, 2, '#ef4444');
+          g.set(cx + 1, headY - 4, '#ffffff');
+        } else if (isLv2 || job === 'mc' || job === 'dir') {
+          g.rect(cx - 2, headY - 2, 7, 1, isLv2 ? '#2563eb' : '#0284c7');
+        }
+      } else {
+        g.rect(cx - 5, headY - 1, 10, 1, hatSh);
+        if (isMeister) {
+          g.rect(cx - 1, headY - 4, 2, 2, '#ef4444');
+        } else if (isLv2) {
+          g.rect(cx - 4, headY - 2, 8, 1, '#2563eb');
+        }
+      }
+    }
+
+    // 5. Front arm (near side) + Chief armband + Job Work Tools!
+    const fx = isWork ? cx + 3 : cx + 3;
+    const fy = torsoY + 1 + (isWork ? armFront : Math.max(-1, armFront));
+    if (kind === 'robo') {
+      g.rect(fx, fy, 2, isWork ? 3 : 4, '#cbd5e1');
+      g.set(fx + 1, fy + 1, '#f8fafc');
+      g.rect(fx + 1, fy + (isWork ? 1 : 3), 2, 2, '#64748b');
+    } else if (kind === 'chimp') {
+      g.rect(fx, fy, 2, isWork ? 3 : 4, furHi);
+      g.set(fx + 1, fy + (isWork ? 2 : 4), skin);
+    } else {
+      g.rect(fx, fy, 2, isWork ? 3 : 3, uniHi);
+      if (job === 'chief') {
+        // Red & gold chief armband
+        g.rect(fx, fy + 1, 2, 1, '#dc2626');
+        g.set(fx + 1, fy + 1, '#fde047');
+      }
+      g.rect(fx + (isWork ? 1 : 0), fy + (isWork ? 1 : 3), 2, 2, skin);
+    }
+
+    if (isWork) {
+      // Tool extended toward machine (right edge in canonical orientation)
+      const ty = torsoY + (workF ? 0 : 1);
+      if (job === 'cad' || job === 'cae') {
+        // Glowing blueprint / CAD tablet
+        g.rect(fx + 2, ty - 1, 4, 4, '#334155');
+        g.rect(fx + 3, ty, 2, 2, workF ? '#bae6fd' : '#38bdf8');
+      } else if (job === 'polish') {
+        // Grinder / whetstone
+        g.rect(fx + 2, ty, 4, 2, '#94a3b8');
+        g.set(fx + 5 + workF, ty, '#fef08a');
+        g.set(fx + 6, ty - 1 + workF, '#fb923c');
+      } else if (job === 'tryout' || job === 'chief') {
+        // Inspection hammer / micrometer
+        g.rect(fx + 2, ty - 1, 1, 4, '#92400e');
+        g.rect(fx + 1, ty - 2 + workF, 4, 2, '#cbd5e1');
+        g.set(fx + 4, ty - 2 + workF, '#fde047');
+      } else {
+        // Caliper / wrench
+        g.rect(fx + 2, ty, 4, 1, '#e2e8f0');
+        g.rect(fx + 5, ty - 1, 1, 3, '#94a3b8');
+        g.set(fx + 4, ty - 1, workF ? '#38bdf8' : '#f8fafc');
+      }
+    }
+
+    if (faceLeft) g.flipX();
+    g.outline('#241b16', 0.68);
+    return g;
+  }
+
+  function getWorkerCanvas(opts) {
+    const kind = opts.kind || resolveAvatarKind(opts.name);
+    const job = opts.job || 'cad';
+    const hat = opts.hat || '#f8fafc';
+    const color = opts.color || '#2f74d0';
+    const glass = opts.glass || '#1e293b';
+    const certLv = opts.certLv || 0;
+    const dir = opts.dir || 'se';
+    const pose = opts.pose || 'walk0';
+    const key = `${kind}|${job}|${hat}|${color}|${glass}|${certLv}|${dir}|${pose}`;
+    if (workerCanvasCache.has(key)) return workerCanvasCache.get(key);
+
+    const entry = { canvas: null, w: 26, h: 30, anchorX: 13, anchorY: 27 };
+    if (typeof document !== 'undefined') {
+      const cv = document.createElement('canvas');
+      cv.width = 26;
+      cv.height = 30;
+      const c = cv.getContext('2d');
+      c.imageSmoothingEnabled = false;
+      const grid = renderWorkerPixels({ kind, job, hat, color, glass, certLv, dir, pose });
+      grid.blitTo(c, 0, 0);
+      entry.canvas = cv;
+    }
+    workerCanvasCache.set(key, entry);
+    return entry;
+  }
+
+  /* ==================== CRISP 1:1 INTEGER PIXEL PORTRAITS ==================== */
+  function drawNpcBustPixels(kind, mood, beat, opts = {}) {
+    const W = 32, H = 32;
+    const g = makePixelGrid(W, H);
+    const cx = 16;
+    const blink = (beat % 9 === 0 && mood !== 'panic');
+    const bob = (mood === 'happy' && beat % 2 === 0) ? -1 : ((beat % 4 === 0) ? 1 : 0);
+    const ox = (mood === 'panic') ? (beat % 2 === 0 ? -1 : 1) : 0;
+
+    if (kind === 'sec') {
+      const hair = '#6d3b1e', hairHi = '#a86434', hairSh = '#452210';
+      const skin = '#ffe2c2', skinSh = '#e7b98f';
+      const blazer = '#1e3a8a', blazerHi = '#3b82f6';
+      const y = 3 + bob;
+      // Back bob hair
+      g.ellipse(cx + ox, y + 11, 9.2, 8.6, hairSh);
+      // Blazer shoulders
+      g.rect(cx - 9 + ox, y + 19, 19, 11, blazer);
+      g.rect(cx - 9 + ox, y + 19, 4, 11, '#172554');
+      g.rect(cx + 6 + ox, y + 19, 4, 11, blazerHi);
+      // Crisp white blouse + pink ribbon bow
+      g.rect(cx - 4 + ox, y + 19, 9, 10, '#ffffff');
+      g.rect(cx - 3 + ox, y + 21, 7, 2, '#f472b6');
+      g.rect(cx - 1 + ox, y + 20, 3, 4, '#ec4899');
+      g.set(cx + ox, y + 21, '#fbcfe8');
+      // Neck
+      g.rect(cx - 2 + ox, y + 16, 5, 3, skinSh);
+      // Face
+      g.ellipse(cx + ox, y + 11, 6.8, 6.2, skin);
+      g.rect(cx - 6 + ox, y + 11, 2, 4, skinSh);
+      // Blush cheeks
+      g.rect(cx - 4 + ox, y + 13, 2, 1, '#fda4af');
+      g.rect(cx + 3 + ox, y + 13, 2, 1, '#fda4af');
+      // Eyes
+      if (blink) {
+        g.rect(cx - 4 + ox, y + 11, 3, 1, '#3b2416');
+        g.rect(cx + 2 + ox, y + 11, 3, 1, '#3b2416');
+      } else {
+        g.rect(cx - 4 + ox, y + 10, 2, 3, '#1e293b');
+        g.rect(cx + 2 + ox, y + 10, 2, 3, '#1e293b');
+        g.set(cx - 4 + ox, y + 10, '#ffffff');
+        g.set(cx + 2 + ox, y + 10, '#ffffff');
+      }
+      // Smile / panic mouth
+      if (mood === 'panic') {
+        g.rect(cx - 1 + ox, y + 14, 3, 2, '#9f1239');
+      } else {
+        g.rect(cx - 1 + ox, y + 14, 3, 1, '#db2777');
+      }
+      // Front bangs & hair gloss
+      g.ellipse(cx + ox, y + 5, 8.2, 4.2, hair);
+      g.rect(cx - 7 + ox, y + 6, 3, 7, hair);
+      g.rect(cx + 5 + ox, y + 6, 3, 7, hair);
+      g.rect(cx - 4 + ox, y + 3, 6, 1, hairHi);
+      g.rect(cx + 2 + ox, y + 4, 3, 1, '#fed7aa');
+      // Hairpin / headset mic
+      g.rect(cx + 4 + ox, y + 6, 3, 2, '#facc15');
+      g.rect(cx - 8 + ox, y + 11, 2, 3, '#334155');
+      g.rect(cx - 6 + ox, y + 14, 4, 1, '#334155');
+    } else if (kind === 'sales') {
+      const y = 3 + bob;
+      const suit = '#1e293b', suitHi = '#334155', skin = '#ffdfb8', skinSh = '#e0b083';
+      // Suit shoulders & lapel
+      g.rect(cx - 10 + ox, y + 19, 21, 11, suit);
+      g.rect(cx - 10 + ox, y + 19, 4, 11, '#0f172a');
+      g.rect(cx + 6 + ox, y + 19, 5, 11, suitHi);
+      // White shirt & red tie
+      g.rect(cx - 4 + ox, y + 19, 9, 10, '#f8fafc');
+      g.rect(cx - 1 + ox, y + 20, 3, 9, '#dc2626');
+      g.rect(cx + ox, y + 20, 1, 7, '#fca5a5');
+      // Order slip clipboard
+      g.rect(cx + 6 + ox, y + 21, 5, 7, '#b45309');
+      g.rect(cx + 7 + ox, y + 22, 3, 5, '#fefce8');
+      // Neck & Face
+      g.rect(cx - 2 + ox, y + 16, 5, 3, skinSh);
+      g.ellipse(cx + ox, y + 11, 6.8, 6.0, skin);
+      g.rect(cx - 6 + ox, y + 11, 2, 4, skinSh);
+      g.rect(cx - 8 + ox, y + 10, 2, 3, skinSh);
+      g.rect(cx + 7 + ox, y + 10, 2, 3, skin);
+      // Sharp brows & eyes
+      g.rect(cx - 5 + ox, y + 8, 4, 1, '#334155');
+      g.rect(cx + 2 + ox, y + 8, 4, 1, '#334155');
+      g.rect(cx - 4 + ox, y + 10, 2, 2, '#0f172a');
+      g.rect(cx + 3 + ox, y + 10, 2, 2, '#0f172a');
+      g.set(cx - 4 + ox, y + 10, '#ffffff');
+      g.set(cx + 3 + ox, y + 10, '#ffffff');
+      // Smile / anxious grin
+      if (mood === 'panic') {
+        g.rect(cx - 2 + ox, y + 14, 5, 2, '#7f1d1d');
+        g.rect(cx - 1 + ox, y + 14, 3, 1, '#ffffff');
+      } else {
+        g.rect(cx - 2 + ox, y + 14, 5, 1, '#92400e');
+        g.set(cx + 3 + ox, y + 13, '#92400e');
+      }
+      // Side-parted sleek dark hair
+      g.ellipse(cx + ox, y + 5, 8.0, 3.8, '#334155');
+      g.rect(cx - 7 + ox, y + 5, 3, 6, '#1e293b');
+      g.rect(cx + 5 + ox, y + 5, 3, 5, '#334155');
+      g.rect(cx - 3 + ox, y + 3, 7, 1, '#64748b');
+      g.rect(cx - 2 + ox, y + 5, 1, 3, skin); // sharp part line
+    } else if (kind === 'client') {
+      const y = 3 + bob;
+      const jkt = '#1e3a8a', jktSh = '#172554', jktHi = '#2563eb';
+      const skin = '#f5cfa3', skinSh = '#d4a373';
+      // OEM engineering jacket + yellow ID badge
+      g.rect(cx - 10 + ox, y + 19, 21, 11, jkt);
+      g.rect(cx - 10 + ox, y + 19, 4, 11, jktSh);
+      g.rect(cx + 6 + ox, y + 19, 5, 11, jktHi);
+      g.rect(cx - 3 + ox, y + 19, 7, 10, '#e2e8f0');
+      g.rect(cx - 1 + ox, y + 20, 3, 8, '#475569');
+      g.rect(cx + 3 + ox, y + 22, 4, 3, '#facc15');
+      g.set(cx + 4 + ox, y + 23, '#1e3a8a');
+      // Neck & stern face
+      g.rect(cx - 2 + ox, y + 16, 5, 3, skinSh);
+      g.ellipse(cx + ox, y + 12, 6.8, 5.8, skin);
+      g.rect(cx - 6 + ox, y + 12, 2, 4, skinSh);
+      // Glasses (signature cyan OEM engineer glasses)
+      g.rect(cx - 6 + ox, y + 10, 13, 3, '#1e293b');
+      g.rect(cx - 5 + ox, y + 11, 4, 2, '#bae6fd');
+      g.rect(cx + 2 + ox, y + 11, 4, 2, '#bae6fd');
+      g.set(cx - 3 + ox, y + 11, '#0f172a');
+      g.set(cx + 4 + ox, y + 11, '#0f172a');
+      // Stern mouth
+      g.rect(cx - 2 + ox, y + 15, 5, 1, mood === 'panic' ? '#991b1b' : '#78350f');
+      // Crisp white OEM safety helmet with blue stripe
+      g.ellipse(cx + ox, y + 6, 8.2, 4.8, '#f8fafc');
+      g.rect(cx - 8 + ox, y + 4, 3, 5, '#cbd5e1');
+      g.rect(cx - 2 + ox, y + 2, 5, 1, '#ffffff');
+      g.rect(cx - 1 + ox, y + 3, 3, 4, '#2563eb');
+      g.rect(cx - 9 + ox, y + 8, 19, 2, '#cbd5e1');
+      g.rect(cx - 7 + ox, y + 8, 15, 1, '#e2e8f0');
+    } else if (kind === 'auditor') {
+      const y = 3 + (mood === 'happy' ? bob : 0);
+      const suit = opts.col || '#1e3a8a';
+      const suitSh = shadeHex(suit, 0.72);
+      const suitHi = mixHex(suit, '#ffffff', 0.22);
+      const skin = '#ffdfb8', skinSh = '#e0b083';
+      g.rect(cx - 10 + ox, y + 19, 21, 11, suit);
+      g.rect(cx - 10 + ox, y + 19, 4, 11, suitSh);
+      g.rect(cx + 6 + ox, y + 19, 5, 11, suitHi);
+      g.rect(cx - 3 + ox, y + 19, 7, 10, '#ffffff');
+      g.rect(cx - 1 + ox, y + 20, 3, 8, '#334155');
+      // Red/white audit clipboard
+      g.rect(cx - 10 + ox, y + 21, 6, 8, '#78350f');
+      g.rect(cx - 9 + ox, y + 22, 4, 6, '#f8fafc');
+      g.set(cx - 8 + ox, y + 23, '#dc2626');
+      g.rect(cx - 8 + ox, y + 25, 2, 1, '#1e3a8a');
+      // Neck & Face
+      g.rect(cx - 2 + ox, y + 16, 5, 3, skinSh);
+      g.ellipse(cx + ox, y + 12, 6.5, 5.6, skin);
+      // Glasses
+      g.rect(cx - 5 + ox, y + 10, 4, 3, '#93c5fd');
+      g.rect(cx + 2 + ox, y + 10, 4, 3, '#93c5fd');
+      g.set(cx - 3 + ox, y + 11, '#0f172a');
+      g.set(cx + 4 + ox, y + 11, '#0f172a');
+      g.rect(cx - 1 + ox, y + 11, 3, 1, '#334155');
+      // Mouth
+      g.rect(cx - 2 + ox, y + 15, 4, 1, mood === 'happy' ? '#15803d' : (mood === 'panic' ? '#991b1b' : '#475569'));
+      // Dark auditor cap
+      g.ellipse(cx + ox, y + 6, 7.6, 4.2, '#1f2937');
+      g.rect(cx - 3 + ox, y + 3, 6, 1, '#475569');
+      g.rect(cx - 8 + ox, y + 8, 17, 2, '#0f172a');
+      g.rect(cx - 1 + ox, y + 4, 3, 2, '#facc15');
+    }
+
+    g.outline('#1c1917', 0.7);
+    return g;
+  }
+
+  function drawCharacterPortrait(ctx, w, h, opts = {}) {
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, w, h);
+    const kind = opts.kind || 'staff';
+    const mood = opts.mood || 'walk';
+    const beat = opts.beat || 0;
+    const step = beat % 2;
+
+    if (kind === 'staff') {
+      const aKind = resolveAvatarKind(opts.name);
+      const wcv = getWorkerCanvas({
+        kind: aKind,
+        job: opts.job || 'cad',
+        hat: opts.hat || '#f8fafc',
+        color: opts.col || opts.color || '#2f74d0',
+        glass: opts.gl || opts.glass || '#1e293b',
+        certLv: parseInt(opts.cert || opts.certLv || 0, 10) || 0,
+        dir: mood === 'think' ? 'se' : 'sw',
+        pose: mood === 'happy' ? (step ? 'walk1' : 'walk0') : (mood === 'fire' ? (step ? 'work1' : 'work0') : (step ? 'walk1' : 'walk3'))
+      });
+      let ox = Math.floor((w - wcv.w) / 2);
+      let oy = Math.floor(h - wcv.h);
+      if (mood === 'panic') {
+        ox += (step === 0 ? -1 : 1);
+        if (step === 0) { ctx.fillStyle = 'rgba(239,68,68,0.38)'; ctx.fillRect(0, 0, w, h); }
+        ctx.fillStyle = step === 0 ? '#ef4444' : '#fde047';
+        ctx.fillRect(3, 3, 5, 3);
+      } else if (mood === 'happy') {
+        oy -= (step === 0 ? 2 : 0);
+      } else if (mood === 'fire') {
+        drawSprite(ctx, SPR_FIRE, PAL_FIRE, Math.floor(w / 2), h - 2, 2);
+        oy -= step;
+      }
+      ctx.fillStyle = 'rgba(15,23,42,0.28)';
+      ctx.fillRect(Math.floor(w / 2) - 6, h - 4, 12, 3);
+      if (wcv.canvas) ctx.drawImage(wcv.canvas, ox, oy);
+      if (mood === 'panic' || mood === 'tired') {
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(w - 7, 5 + (beat % 3) * 2, 2, 4);
+      } else if (mood === 'happy') {
+        ctx.fillStyle = step === 0 ? '#ffe033' : '#ffffff';
+        ctx.fillRect(3, 4 + step, 3, 3);
+        ctx.fillRect(w - 6, 5 - step, 3, 3);
+      } else if (mood === 'think') {
+        ctx.fillStyle = '#1e3a8a';
+        for (let d = 0; d <= beat % 3; d++) ctx.fillRect(w - 11 + d * 3, 3, 2, 2);
+      }
+      return;
+    }
+
+    // NPC bust portraits (sec / sales / client / auditor) — crisp 1:1 integer pixels!
+    if (mood === 'panic' && step === 0) {
+      ctx.fillStyle = 'rgba(239,68,68,0.32)';
+      ctx.fillRect(0, 0, w, h);
+    }
+    const bust = drawNpcBustPixels(kind, mood, beat, opts);
+    const ox = Math.floor((w - 32) / 2);
+    const oy = Math.floor(h - 32);
+    bust.blitTo(ctx, ox, oy);
+    if (mood === 'panic') {
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(w - 6, 4 + (beat % 3) * 2, 2, 4);
+    } else if (mood === 'wave' || mood === 'happy') {
+      ctx.fillStyle = step === 0 ? '#fde047' : '#ffffff';
+      ctx.fillRect(2, 3 + step, 2, 2);
+      ctx.fillRect(w - 5, 4 - step, 2, 2);
+    } else if (mood === 'think') {
+      ctx.fillStyle = '#1e3a8a';
+      for (let d = 0; d <= beat % 3; d++) ctx.fillRect(w - 10 + d * 3, 2, 2, 2);
+    }
+  }
   const SPR_FLOPPY = [
     '.KKKKKKKKKK.','KBBWWWWWWBBK','KBBWWKKWWBBK','KBBWWKKWWBBK','KBBWWWWWWBBK','KBBBBBBBBBBK',
     'KBBLLLLLLBBK','KBBWWWWWWBBK','KBBWBBBBWBBK','KBBWWWWWWBBK','KBBBBBBBBBBK','.KKKKKKKKKK.'
@@ -925,9 +1615,9 @@
     const rpC = document.getElementById('rp-icon');
     if (rpC) { const c = rpC.getContext('2d'); c.imageSmoothingEnabled = false; drawSprite(c, SPR_FLOPPY, PAL_FLOPPY, 8, 14, 1); }
     const secC = document.getElementById('sec-mini');
-    if (secC) { const c = secC.getContext('2d'); c.imageSmoothingEnabled = false; drawSprite(c, SPR_SEC, PAL_SEC, 14, 22, 2); }
+    if (secC) drawCharacterPortrait(secC.getContext('2d'), secC.width, secC.height, { kind: 'sec', mood: 'walk', beat: 1 });
     const secLive = document.getElementById('sec-live');
-    if (secLive) { const c = secLive.getContext('2d'); c.imageSmoothingEnabled = false; drawSprite(c, SPR_SEC, PAL_SEC, 14, 22, 2); }
+    if (secLive) drawCharacterPortrait(secLive.getContext('2d'), secLive.width, secLive.height, { kind: 'sec', mood: 'walk', beat: 1 });
     [['ico-new', SPR_ICO_NEW, PAL_ICO_NEW], ['ico-spot', SPR_ICO_SPOT, PAL_ICO_SPOT],
      ['ico-staff', SPR_ICO_STAFF, PAL_ICO_STAFF], ['ico-equip', SPR_ICO_EQUIP, PAL_ICO_EQUIP],
      ['ico-info', SPR_ICO_INFO, PAL_ICO_INFO], ['ico-bug', SPR_ICO_BUG, PAL_ICO_BUG]].forEach(([id, spr, pal]) => {
@@ -1017,7 +1707,8 @@
 
   KG.sprites = {
     ISO_HW, ISO_HH,
-    drawSprite, drawPixelIsoDiamond, getFacilityCanvas, initStaticPixelIcons, SFX,
+    drawSprite, drawPixelIsoDiamond, getFacilityCanvas, getWorkerCanvas, drawCharacterPortrait, resolveAvatarKind,
+    initStaticPixelIcons, SFX,
     SPR_FLOPPY, PAL_FLOPPY, SPR_SEC, PAL_SEC,
     SPR_SALES, PAL_SALES_NORM, PAL_SALES_SWEAT,
     SPR_CLIENT, PAL_CLIENT,

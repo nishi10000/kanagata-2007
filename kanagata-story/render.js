@@ -676,11 +676,147 @@
         });
       }
 
-      // Staff walking AI (aim at aisle outside machine footprints!)
+      // Staff BFS aisle navigation & operator-station AI (prevents bottom-right corner stuck bug!)
+      const occ = new Set();
+      G.placed.forEach(pl => {
+        sim.getFootprint(pl.c, pl.r, pl.type, pl.rot || 0).forEach(fc => occ.add(`${fc.c},${fc.r}`));
+      });
+      const isFreeTile = (tc, tr) => tc >= 0 && tc < grid && tr >= 0 && tr < grid && !occ.has(`${tc},${tr}`);
+      const allFreeTiles = [];
+      for (let rr = 0; rr < grid; rr++) {
+        for (let cc = 0; cc < grid; cc++) {
+          if (!occ.has(`${cc},${rr}`)) allFreeTiles.push({ c: cc, r: rr });
+        }
+      }
+      const dirFromIsoDelta = (dc, dr) => {
+        const dx = (dc - dr) * ISO_HW;
+        const dy = (dc + dr) * ISO_HH;
+        if (dx >= 0 && dy >= 0) return 'se';
+        if (dx < 0 && dy >= 0) return 'sw';
+        if (dx < 0 && dy < 0) return 'nw';
+        return 'ne';
+      };
+      const bfsPaths = (sc, sr) => {
+        const prev = new Map();
+        const startKey = `${sc},${sr}`;
+        if (!isFreeTile(sc, sr)) return prev;
+        prev.set(startKey, null);
+        const q = [{ c: sc, r: sr }];
+        let head = 0;
+        while (head < q.length) {
+          const cur = q[head++];
+          for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nc = cur.c + dc, nr = cur.r + dr;
+            const nk = `${nc},${nr}`;
+            if (!isFreeTile(nc, nr) || prev.has(nk)) continue;
+            prev.set(nk, cur);
+            q.push({ c: nc, r: nr });
+          }
+        }
+        return prev;
+      };
+      const buildPath = (prev, gc, gr) => {
+        const rev = [];
+        let key = `${gc},${gr}`;
+        if (!prev.has(key)) return [];
+        let cur = { c: gc, r: gr };
+        while (cur) {
+          rev.push(cur);
+          cur = prev.get(`${cur.c},${cur.r}`);
+        }
+        rev.reverse();
+        return rev.length > 1 ? rev.slice(1) : [];
+      };
+      const getMachineStations = (pl) => {
+        const sz = sim.getEffectiveSize(pl.type || 'cad', pl.rot || 0);
+        const front = [], back = [];
+        for (let cc = pl.c; cc < pl.c + sz.w; cc++) {
+          if (isFreeTile(cc, pl.r + sz.h)) front.push({ c: cc, r: pl.r + sz.h, workDir: 'ne', offC: 0, offR: -0.14 });
+          if (isFreeTile(cc, pl.r - 1)) back.push({ c: cc, r: pl.r - 1, workDir: 'sw', offC: 0, offR: 0.14 });
+        }
+        for (let rr = pl.r; rr < pl.r + sz.h; rr++) {
+          if (isFreeTile(pl.c + sz.w, rr)) front.push({ c: pl.c + sz.w, r: rr, workDir: 'nw', offC: -0.14, offR: 0 });
+          if (isFreeTile(pl.c - 1, rr)) back.push({ c: pl.c - 1, r: rr, workDir: 'se', offC: 0.14, offR: 0 });
+        }
+        return { front, back };
+      };
+
+      const maxEdge = Math.max(0.05, grid - 0.82);
+      const minEdge = -0.18;
+
       G.staff.forEach((s, idx) => {
         if (s.fire > 0) s.fire = Math.max(0, s.fire - dt);
         if (s.bubbleT > 0) s.bubbleT = Math.max(0, s.bubbleT - dt);
-        if (Math.hypot(s.tc - s.c, s.tr - s.r) < 0.1) {
+        if (!Array.isArray(s.path)) s.path = [];
+        if (typeof s.dir !== 'string' || !['sw', 'se', 'nw', 'ne'].includes(s.dir)) s.dir = 'se';
+        if (typeof s.workT !== 'number' || !Number.isFinite(s.workT)) s.workT = 0;
+
+        // Instant rescue from out-of-bounds or occupied machine tiles (fixes legacy saves too)
+        if (allFreeTiles.length > 0) {
+          const curTileC = Math.round(s.c), curTileR = Math.round(s.r);
+          const outOfFloor = !Number.isFinite(s.c) || !Number.isFinite(s.r) || s.c < minEdge || s.c > maxEdge || s.r < minEdge || s.r > maxEdge;
+          if (outOfFloor || !isFreeTile(curTileC, curTileR)) {
+            let best = allFreeTiles[0], bestD = Infinity;
+            const refC = Number.isFinite(s.c) ? s.c : 1, refR = Number.isFinite(s.r) ? s.r : 1;
+            for (const ft of allFreeTiles) {
+              const d = (ft.c - refC) * (ft.c - refC) + (ft.r - refR) * (ft.r - refR);
+              if (d < bestD) { bestD = d; best = ft; }
+            }
+            s.c = best.c; s.r = best.r; s.tc = best.c; s.tr = best.r;
+            s.path = []; s.workT = 0; s.stuckT = 0;
+          }
+        } else {
+          // Extreme 100%-full fallback: keep strictly inside floor bounds without trapping at (grid-0.35, grid-0.35)
+          s.c = Math.max(0, Math.min(grid - 0.85, Number.isFinite(s.c) ? s.c : 0));
+          s.r = Math.max(0, Math.min(grid - 0.85, Number.isFinite(s.r) ? s.r : 0));
+          s.tc = s.c; s.tr = s.r;
+          s.path = [];
+        }
+
+        let isWorking = false;
+        if (s.workT > 0) {
+          isWorking = true;
+          if (s.workDir) s.dir = s.workDir;
+          if (!paused) s.workT = Math.max(0, s.workT - dt);
+        } else if (s.path.length > 0 && !paused) {
+          const wp = s.path[0];
+          const dc = wp.c - s.c, dr = wp.r - s.r;
+          const dist = Math.hypot(dc, dr);
+          const spMove = 0.92 * dt * (G.speed > 1 ? 1.45 : 1);
+          if (dist <= spMove + 0.04) {
+            s.c = Math.max(minEdge, Math.min(maxEdge, wp.c));
+            s.r = Math.max(minEdge, Math.min(maxEdge, wp.r));
+            s.path.shift();
+            s.stuckT = 0;
+            if (s.path.length === 0) {
+              s.tc = s.c; s.tr = s.r;
+              s.dir = s.workDir || s.dir;
+              s.workT = 2.2 + (idx % 3) * 0.7 + Math.random() * 1.4;
+              isWorking = true;
+            }
+          } else {
+            const nx = s.c + (dc / dist) * spMove;
+            const ny = s.r + (dr / dist) * spMove;
+            s.dir = dirFromIsoDelta(dc, dr);
+            const moved = Math.hypot(nx - s.c, ny - s.r);
+            s.c = Math.max(minEdge, Math.min(maxEdge, nx));
+            s.r = Math.max(minEdge, Math.min(maxEdge, ny));
+            // Watchdog: abort stalled path and repick
+            if (typeof s.lastProgC !== 'number') { s.lastProgC = s.c; s.lastProgR = s.r; s.stuckT = 0; }
+            s.stuckT = (s.stuckT || 0) + dt;
+            if (moved < 0.001 || s.stuckT > 0.95) {
+              if (Math.hypot(s.c - s.lastProgC, s.r - s.lastProgR) < 0.06) {
+                s.path = []; s.workT = 0;
+              }
+              s.lastProgC = s.c; s.lastProgR = s.r; s.stuckT = 0;
+            }
+          }
+        } else if (allFreeTiles.length > 0 && !paused) {
+          // Pick a new reachable operator station using BFS
+          const curC = Math.max(0, Math.min(grid - 1, Math.round(s.c)));
+          const curR = Math.max(0, Math.min(grid - 1, Math.round(s.r)));
+          const prev = bfsPaths(curC, curR);
+
           let pool = G.placed;
           if (s.energy < 40) {
             const rest = G.placed.filter(pl => pl.type === 'vending' || pl.type === 'plant');
@@ -693,35 +829,63 @@
                 const f = sim.getFacility(pl.type);
                 return f.phase === myProj.phase || (f.capMap && f.capMap[myProj.phase]);
               });
-              if (matching.length && Math.random() < 0.78) pool = matching;
+              if (matching.length && Math.random() < 0.8) pool = matching;
             }
           }
-          const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : { type: 'cad', c: 1, r: 1, rot: 0 };
-          const sz = sim.getEffectiveSize(pick.type || 'cad', pick.rot || 0);
-          const standFront = Math.random() < 0.5;
-          const rawTc = standFront ? pick.c + Math.random() * sz.w - 0.1 : pick.c + sz.w + 0.15;
-          const rawTr = standFront ? pick.r + sz.h + 0.15 : pick.r + Math.random() * sz.h - 0.1;
-          s.tc = Math.max(0.15, Math.min(grid - 0.45, rawTc));
-          s.tr = Math.max(0.15, Math.min(grid - 0.45, rawTr));
-        } else if (!paused) {
-          const spMove = 0.85 * dt * (G.speed > 1 ? 1.45 : 1);
-          const dc = s.tc - s.c, dr = s.tr - s.r, dist = Math.hypot(dc, dr) || 1;
-          s.c += (dc / dist) * spMove; s.r += (dr / dist) * spMove;
+
+          const frontSpots = [], backSpots = [];
+          const shuffled = pool.slice().sort(() => Math.random() - 0.5);
+          for (const pl of shuffled) {
+            const st = getMachineStations(pl);
+            st.front.forEach(pt => { if (prev.has(`${pt.c},${pt.r}`)) frontSpots.push(pt); });
+            st.back.forEach(pt => { if (prev.has(`${pt.c},${pt.r}`)) backSpots.push(pt); });
+          }
+
+          const spread = ((idx % 3) - 1) * 0.11;
+          const chooseList = frontSpots.length ? frontSpots : backSpots;
+          let target = null;
+          if (chooseList.length) {
+            // Avoid clustering on exact same tile if alternatives exist
+            const alt = chooseList.filter(pt => !(pt.c === curC && pt.r === curR));
+            const src = (alt.length && Math.random() < 0.82) ? alt : chooseList;
+            target = src[Math.floor(Math.random() * src.length)];
+          } else {
+            const reachable = allFreeTiles.filter(ft => prev.has(`${ft.c},${ft.r}`) && !(ft.c === curC && ft.r === curR));
+            if (reachable.length) {
+              const rf = reachable[Math.floor(Math.random() * reachable.length)];
+              target = { c: rf.c, r: rf.r, workDir: 'se', offC: 0, offR: 0 };
+            }
+          }
+
+          if (target) {
+            const pth = buildPath(prev, target.c, target.r);
+            const latC = target.offR !== 0 ? spread : 0;
+            const latR = target.offC !== 0 ? spread : 0;
+            const fc = Math.max(minEdge, Math.min(maxEdge, Math.max(target.c - 0.2, Math.min(target.c + 0.2, target.c + target.offC + latC))));
+            const fr = Math.max(minEdge, Math.min(maxEdge, Math.max(target.r - 0.2, Math.min(target.r + 0.2, target.r + target.offR + latR))));
+            if (pth.length > 0) {
+              pth[pth.length - 1] = { c: fc, r: fr };
+              s.path = pth;
+              s.tc = fc; s.tr = fr;
+              s.workDir = target.workDir;
+            } else {
+              // Already at target tile: step gently onto operator side and work
+              s.path = [{ c: fc, r: fr }];
+              s.tc = fc; s.tr = fr;
+              s.workDir = target.workDir;
+            }
+            s.stuckT = 0;
+          } else {
+            s.workT = 1.6;
+          }
         }
-        const tile = G.placed.find(pl => {
-          const sz = sim.getEffectiveSize(pl.type, pl.rot || 0);
-          return s.c >= pl.c - 0.15 && s.c <= pl.c + sz.w - 0.1 && s.r >= pl.r - 0.15 && s.r <= pl.r + sz.h - 0.1;
-        });
-        if (tile && !paused) {
-          const sz = sim.getEffectiveSize(tile.type, tile.rot || 0);
-          s.c = Math.min(grid - 0.35, tile.c + sz.w + 0.05);
-          s.r = Math.min(grid - 0.35, tile.r + sz.h + 0.05);
-        }
+
+        const su = s.c + 0.5, sv = s.r + 0.5;
         renderList.push({
           kind: 'staff',
-          u0: s.c - 0.12, v0: s.r - 0.12, u1: s.c + 0.12, v1: s.r + 0.12,
-          depth: s.c + s.r + 0.25,
-          s, idx
+          u0: su - 0.14, v0: sv - 0.14, u1: su + 0.14, v1: sv + 0.14,
+          depth: su + sv,
+          s, idx, isWorking
         });
       });
 
@@ -812,18 +976,42 @@
             bctx.restore();
           }
         } else {
-          const s = entry.s, pt = isoToPx(s.c, s.r), bob = paused ? 0 : (Math.floor(animTime * 6 + entry.idx) % 2);
+          const s = entry.s, pt = isoToPx(s.c, s.r);
+          const isWorking = !!entry.isWorking;
+          const pose = paused
+            ? (isWorking ? 'work0' : 'walk0')
+            : (isWorking ? `work${Math.floor(animTime * 4 + entry.idx) % 2}` : `walk${Math.floor(animTime * 7 + entry.idx) % 4}`);
           if (s.fire > 0) drawSprite(bctx, sp.SPR_FIRE, sp.PAL_FIRE, pt.x, pt.y + 4, 1.5);
-          bctx.fillStyle = 'rgba(20,15,10,0.32)'; bctx.fillRect(pt.x - 7, pt.y + 2, 14, 4);
-          const pal = {
-            K: '#1f1a16',
-            H: s.job === 'micron' || (s.certLv || 0) >= 3 ? '#ffd43b' : (s.hat || '#ffffff'),
-            L: '#fef08a', S: '#ffdfb8', M: '#7c2d12',
-            G: s.glass || '#1e293b', U: s.color || '#2f74d0',
-            B: '#1e3a8a', Y: '#facc15', W: '#ffffff', P: '#2c3e50', D: '#0f172a'
-          };
-          drawSprite(bctx, bob === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, pt.x, pt.y + 4, 1);
-          if (s.energy < 40) { bctx.fillStyle = '#38bdf8'; bctx.fillRect(pt.x + 7, pt.y - 16 + bob, 3, 5); }
+          // Soft rounded isometric contact shadow
+          bctx.fillStyle = 'rgba(20,15,10,0.22)';
+          bctx.fillRect(pt.x - 7, pt.y + 1, 14, 4);
+          bctx.fillStyle = 'rgba(20,15,10,0.34)';
+          bctx.fillRect(pt.x - 5, pt.y + 2, 10, 2);
+          const wcv = sp.getWorkerCanvas({
+            name: s.name,
+            job: s.job,
+            hat: s.hat || '#f8fafc',
+            color: s.color || '#2f74d0',
+            glass: s.glass || '#1e293b',
+            certLv: s.certLv || 0,
+            dir: s.dir || 'se',
+            pose
+          });
+          if (wcv.canvas) {
+            bctx.drawImage(wcv.canvas, pt.x - wcv.anchorX, pt.y + 3 - wcv.anchorY);
+          }
+          if (isWorking && !paused && Math.floor(animTime * 6 + entry.idx) % 2 === 0) {
+            const ox = (s.dir === 'sw' || s.dir === 'nw') ? -7 : 7;
+            if (s.job === 'polish') {
+              bctx.fillStyle = '#fef08a'; bctx.fillRect(pt.x + ox, pt.y - 10, 2, 2);
+            } else if (s.job === 'cad' || s.job === 'cae') {
+              bctx.fillStyle = '#38bdf8'; bctx.fillRect(pt.x + ox, pt.y - 11, 2, 2);
+            }
+          }
+          if (s.energy < 40) {
+            const bob = paused ? 0 : (Math.floor(animTime * 4 + entry.idx) % 2);
+            bctx.fillStyle = '#38bdf8'; bctx.fillRect(pt.x + 8, pt.y - 20 + bob, 2, 4);
+          }
         }
       });
 
@@ -902,15 +1090,13 @@
         const cv = document.getElementById(id);
         if (!cv) return;
         const c = cv.getContext('2d');
-        c.imageSmoothingEnabled = false;
-        c.clearRect(0, 0, cv.width, cv.height);
-        const bob = (Math.floor(t * 2.5 + si) % 4 === 0) ? 1 : 0;
-        drawSprite(c, sp.SPR_SEC, sp.PAL_SEC, 14, 22 + bob, 2);
-        if (Math.floor(t * 2) % 7 === 0) {
-          c.fillStyle = '#ffdfb8'; c.fillRect(10, 6 + bob, 8, 2);
-        }
+        sp.drawCharacterPortrait(c, cv.width, cv.height, {
+          kind: 'sec',
+          mood: (G.projects || []).length > 0 ? 'happy' : 'walk',
+          beat: Math.floor(t * 2.5 + si)
+        });
         if ((G.projects || []).length > 0 && Math.floor(t * 4) % 3 === 0) {
-          c.fillStyle = '#ffe033'; c.fillRect(22, 2, 2, 2);
+          c.fillStyle = '#fde047'; c.fillRect(cv.width - 5, 2, 2, 2);
         }
       });
 
@@ -919,83 +1105,56 @@
         const c = cv.getContext('2d');
         c.imageSmoothingEnabled = false;
         const w = cv.width, h = cv.height;
-        c.clearRect(0, 0, w, h);
         const kind = cv.dataset.kind;
         const mood = cv.dataset.mood || 'walk';
 
-        if (kind === 'sales') {
-          const step = (beat + idx) % 2;
-          const ox = mood === 'panic' ? 12 + (step ? 1 : -1) : 12;
-          if (mood === 'panic' && step === 0) { c.fillStyle = 'rgba(239,68,68,0.35)'; c.fillRect(0, 0, w, h); }
-          c.fillStyle = 'rgba(15,23,42,0.28)'; c.fillRect(ox - 5, 20, 10, 2);
-          drawSprite(c, sp.SPR_SALES, mood === 'panic' ? sp.PAL_SALES_SWEAT : sp.PAL_SALES_NORM, ox, 21 - (mood === 'happy' && step ? 2 : 0), 1.3);
-        } else if (kind === 'client') {
-          const step = (beat + idx) % 2;
-          const ox = mood === 'panic' ? 12 + (step ? 1 : -1) : 12;
-          if (mood === 'panic' && step === 0) { c.fillStyle = 'rgba(239,68,68,0.32)'; c.fillRect(0, 0, w, h); }
-          c.fillStyle = 'rgba(15,23,42,0.28)'; c.fillRect(ox - 5, 20, 10, 2);
-          drawSprite(c, sp.SPR_CLIENT, sp.PAL_CLIENT, ox, 21, 1.3);
-          if (mood === 'panic') { c.fillStyle = '#fef08a'; c.fillRect(19, 3 + step * 2, 2, 3); }
-        } else if (kind === 'staff' || kind === 'auditor') {
-          const pal = kind === 'auditor'
-            ? { K: '#1f1a16', H: '#1f2937', L: '#475569', S: '#ffdfb8', M: '#7c2d12', G: '#93c5fd', U: cv.dataset.col || '#1e3a8a', B: '#0f172a', Y: '#cbd5e1', W: '#ffffff', P: '#111827', D: '#020617' }
-            : { K: '#1f1a16', H: cv.dataset.hat || '#ffffff', L: '#fef08a', S: '#ffdfb8', M: '#7c2d12', G: cv.dataset.gl || '#1e293b', U: cv.dataset.col || '#2f74d0', B: '#1e3a8a', Y: '#facc15', W: '#ffffff', P: '#2c3e50', D: '#0f172a' };
-          const step = (beat + idx) % 2;
-          let ox = 12, oy = 21;
-          if (mood === 'panic') {
-            ox = 12 + (step === 0 ? -1 : 1);
-            if (step === 0) { c.fillStyle = 'rgba(239,68,68,0.45)'; c.fillRect(0, 0, w, h); }
-            c.fillStyle = step === 0 ? '#ef4444' : '#fde047'; c.fillRect(2, 2, 4, 3);
-          } else if (mood === 'happy') {
-            oy = 21 - (step === 0 ? 2 : 0);
-          } else if (mood === 'fire') {
-            drawSprite(c, sp.SPR_FIRE, sp.PAL_FIRE, 12, 21 + (step ? 0 : 1), 1.4);
-            oy = 21 - step;
-          }
-          c.fillStyle = 'rgba(15,23,42,0.28)'; c.fillRect(ox - 5, 20, 10, 2);
-          drawSprite(c, step === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, ox, oy, 1);
-          if (mood === 'panic' || mood === 'tired') {
-            c.fillStyle = '#38bdf8'; c.fillRect(ox + 6, 4 + ((beat + idx) % 3) * 2, 2, 3);
-          } else if (mood === 'happy') {
-            c.fillStyle = step === 0 ? '#ffe033' : '#ffffff';
-            c.fillRect(3, 3 + step, 2, 2); c.fillRect(19, 4 - step, 2, 2);
-          } else if (mood === 'think') {
-            c.fillStyle = '#1e3a8a';
-            for (let d = 0; d <= (beat + idx) % 3; d++) c.fillRect(15 + d * 3, 3, 2, 2);
-          }
-        } else if (kind === 'sec') {
-          const bob = (beat % 3 === 0) ? 1 : 0;
-          if (mood === 'panic' && beat % 2 === 0) { c.fillStyle = 'rgba(239,68,68,0.35)'; c.fillRect(0, 0, w, h); }
-          drawSprite(c, sp.SPR_SEC, sp.PAL_SEC, 12, 23 + bob, 1.65);
-          if (mood === 'wave') {
-            c.fillStyle = beat % 2 === 0 ? '#ffe033' : '#ffffff';
-            c.fillRect(3, 3 + (beat % 2), 2, 2); c.fillRect(19, 4, 2, 2);
-          }
+        if (kind === 'sales' || kind === 'client' || kind === 'sec' || kind === 'auditor' || kind === 'staff') {
+          sp.drawCharacterPortrait(c, w, h, {
+            kind,
+            mood,
+            beat: beat + idx,
+            name: cv.dataset.name || '',
+            job: cv.dataset.job || 'cad',
+            cert: cv.dataset.cert || 0,
+            hat: cv.dataset.hat || '#f8fafc',
+            col: cv.dataset.col || '#2f74d0',
+            gl: cv.dataset.gl || '#1e293b'
+          });
         } else if (kind === 'award_stage') {
+          c.clearRect(0, 0, w, h);
           const won = cv.dataset.win === '1';
           c.fillStyle = '#1e3a8a'; c.fillRect(0, 0, w, h);
-          c.fillStyle = '#312e81'; c.fillRect(0, 22, w, 10);
-          c.fillStyle = '#f5b324'; c.fillRect(0, 22, w, 1);
-          const sp1 = Math.round(35 + Math.sin(t * 2.4) * 22);
-          const sp2 = Math.round(95 + Math.cos(t * 2.1) * 22);
+          c.fillStyle = '#312e81'; c.fillRect(0, 28, w, 12);
+          c.fillStyle = '#f5b324'; c.fillRect(0, 28, w, 1);
+          const sp1 = Math.round(44 + Math.sin(t * 2.4) * 28);
+          const sp2 = Math.round(116 + Math.cos(t * 2.1) * 28);
           c.fillStyle = 'rgba(254,240,138,0.16)';
-          c.beginPath(); c.moveTo(20, 0); c.lineTo(sp1 - 12, 24); c.lineTo(sp1 + 12, 24); c.fill();
-          c.beginPath(); c.moveTo(110, 0); c.lineTo(sp2 - 12, 24); c.lineTo(sp2 + 12, 24); c.fill();
-          c.fillStyle = '#92400e'; c.fillRect(58, 19, 14, 7);
-          c.fillStyle = '#f5b324'; c.fillRect(62, 11, 6, 5);
-          c.fillStyle = '#fef08a'; c.fillRect(63, 12, 2, 3);
-          c.fillStyle = '#d97706'; c.fillRect(64, 16, 2, 3); c.fillRect(61, 18, 8, 1);
+          c.beginPath(); c.moveTo(26, 0); c.lineTo(sp1 - 15, 30); c.lineTo(sp1 + 15, 30); c.fill();
+          c.beginPath(); c.moveTo(134, 0); c.lineTo(sp2 - 15, 30); c.lineTo(sp2 + 15, 30); c.fill();
+          c.fillStyle = '#92400e'; c.fillRect(72, 24, 16, 8);
+          c.fillStyle = '#f5b324'; c.fillRect(76, 14, 8, 6);
+          c.fillStyle = '#fef08a'; c.fillRect(77, 15, 2, 4);
+          c.fillStyle = '#d97706'; c.fillRect(79, 20, 2, 3); c.fillRect(75, 22, 10, 2);
           const cast = G.staff.slice(0, 4);
-          const xs = [26, 44, 86, 104];
+          const xs = [26, 50, 110, 134];
           cast.forEach((st, ci) => {
             const jump = won ? ((beat + ci) % 2 === 0 ? 3 : 0) : ((beat + ci) % 4 === 0 ? 1 : 0);
-            const pal = { K: '#1f1a16', H: st.job === 'micron' ? '#ffd43b' : (st.hat || '#fff'), L: '#fef08a', S: '#ffdfb8', M: '#7c2d12', G: st.glass || '#1e293b', U: st.color || '#2f74d0', B: '#1e3a8a', Y: '#facc15', W: '#fff', P: '#2c3e50', D: '#0f172a' };
-            drawSprite(c, (beat + ci) % 2 === 0 ? sp.SPR_WORKER_A : sp.SPR_WORKER_B, pal, xs[ci], 27 - jump, 0.9);
+            const wcv = sp.getWorkerCanvas({
+              name: st.name,
+              job: st.job,
+              hat: st.hat || '#f8fafc',
+              color: st.color || '#2f74d0',
+              glass: st.glass || '#1e293b',
+              certLv: st.certLv || 0,
+              dir: ci < 2 ? 'se' : 'sw',
+              pose: won ? ((beat + ci) % 2 === 0 ? 'work1' : 'walk1') : ((beat + ci) % 2 === 0 ? 'walk0' : 'walk2')
+            });
+            if (wcv.canvas) c.drawImage(wcv.canvas, xs[ci] - wcv.anchorX, 35 - jump - wcv.anchorY);
           });
           const confCols = ['#fde047', '#f472b6', '#38bdf8', '#4ade80', '#ffffff'];
-          for (let k = 0; k < (won ? 18 : 8); k++) {
-            const cx = (k * 19 + Math.floor(t * 16 * (k % 2 ? 1 : -1)) + 260) % w;
-            const cy = (k * 11 + Math.floor(t * (14 + (k % 3) * 5))) % (h - 2);
+          for (let k = 0; k < (won ? 22 : 10); k++) {
+            const cx = (k * 23 + Math.floor(t * 18 * (k % 2 ? 1 : -1)) + 320) % w;
+            const cy = (k * 13 + Math.floor(t * (16 + (k % 3) * 5))) % (h - 2);
             c.fillStyle = confCols[k % confCols.length]; c.fillRect(cx, cy, 2, 2);
           }
         }
