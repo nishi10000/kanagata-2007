@@ -1,0 +1,42 @@
+name: Publish Kanagata beta
+on:
+  push:
+    branches: [develop]
+permissions:
+  contents: read
+concurrency:
+  group: kanagata-beta
+  cancel-in-progress: true
+jobs:
+  publish:
+    if: github.repository == 'nishi10000/kanagata-2007'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build
+        run: |
+          for file in kanagata-story/*.js; do node --check "$file"; done
+          node kanagata-story/sim.test.cjs
+          node scripts/build-beta.mjs "$RUNNER_TEMP/site" "$GITHUB_SHA"
+          node -e "require('node:assert/strict').equal(require(process.env.RUNNER_TEMP + '/site/kanagata-story/sim.js').SAVE_KEY, 'kanagata_story_beta_v5')"
+      - name: Publish only to the beta repository
+        env:
+          BETA_KEY: ${{ secrets.KANAGATA_BETA_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          key="$RUNNER_TEMP/kanagata-key"
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$BETA_KEY" > "$key"
+          unset BETA_KEY
+          curl -fsSL --retry 3 https://api.github.com/meta | jq -er '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github-hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/github-hosts"
+          git clone --depth 1 --branch main git@github.com:nishi10000/kanagata-2007-dev.git "$RUNNER_TEMP/beta"
+          cd "$RUNNER_TEMP/beta"
+          cp -R "$RUNNER_TEMP/site/." .
+          git add -- .nojekyll index.html kanagata-story
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "Publish beta $GITHUB_SHA" || git diff --cached --quiet
+          git push origin HEAD:main
