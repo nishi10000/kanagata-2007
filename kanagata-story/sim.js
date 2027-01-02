@@ -2483,13 +2483,34 @@
     const stored = G.dies[h.dieId].state==='stored';
     const mod = h.reworkCost>=100;
     return {kind:stored?'補給品製作':mod?'再改修':'修理', pay:stored?185:mod?240:155,
-      cost:stored?55:mod?65:30, outside:stored?135:mod?175:115,
+      cost:stored?90:mod?105:65, outside:stored?135:mod?175:115,
       weeks:(mod?4:3)-(familiar || G.manual?1:0), basis:familiar?'経験者・後任あり':G.manual?'標準書あり':'記録の読解が必要'};
   }
   function closeOrder(G,o,state) {
     o.state=state;
     o.settledWeek=weekIndex(G);
     G.dies[o.dieId].lastServiceWeek=o.settledWeek;
+  }
+  // Run the same scheduler twice on disposable jobs. Never reserve people in a preview.
+  function previewService(G,o) {
+    function allocation(extra) {
+      const projects=G.projects.map(p=>({...p}));
+      if (extra) projects.push({id:G.nextProjId,type:'spot',weeksLeft:o.terms.weeks,priority:'normal'});
+      return resolveWeeklyAssignments({...G,projects}).projStaffMap;
+    }
+    const current=allocation(false), proposed=allocation(true);
+    const staff=proposed.get(G.nextProjId) || [];
+    const affected=[];
+    for (const p of G.projects) {
+      const before=current.get(p.id)?.length || 0, after=proposed.get(p.id)?.length || 0;
+      if (after<before) affected.push({name:p.title||p.name,before,after,
+        left:p.type==='main'?p.deadlineWeeks-p.elapsedWeeks:null});
+    }
+    return {staff:staff.length,affected};
+  }
+  function serviceBalance(G,dieId) {
+    return G.serviceOrders.reduce((total,o)=>o.state==='settled' && (!dieId || o.dieId===dieId)
+      ? total+o.terms.pay-o.cost : total,0);
   }
   function answerService(G,id,mode,rng=Math.random) {
     const o=G.serviceOrders.find(x=>x.id===id && x.state==='offered');
@@ -2601,7 +2622,7 @@
 
   KG.sim = {
     weekIndex, buyer, vendors, variance, previousDie, workedOn, knows, personnel,
-    contracted, answerService, routes, moveDie,
+    contracted, answerService, previewService, serviceBalance, routes, moveDie,
     SAVE_KEY, SCHEMA_VERSION,
     getFacility, getFactory, getFloorType, getAddon, getRdTech, getJob, getTrait, getCertLevel,
     getStaffTraits, staffHasTrait, getEffectiveSize, getClientRankInfo, isSeriesOrderEligible,

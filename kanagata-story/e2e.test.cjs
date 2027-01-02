@@ -960,16 +960,20 @@ async function runE2E() {
     };
     for (const width of [320,375,412]) {
       await send('Emulation.setDeviceMetricsOverride',{width,height:667,deviceScaleFactor:1,mobile:true},sessionId);
-      await seedLife();
+      await seedLife('g.speed=4;');
+      assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
       await press('#dock-new'); await press('#negotiate'); await press('#previous summary');
       assert.ok(await evalJs('document.querySelector("#previous").innerText.includes("205万")'));
       const fits = () => evalJs('document.querySelector("#modal-body").scrollWidth <= document.querySelector("#modal-body").clientWidth+1');
       assert.ok(await fits(),'quote '+width);
       await press('#modal-close'); await press('#inbox');
       assert.ok(await fits(),'service '+width);
+      assert.ok(await evalJs('document.querySelector("[data-service=internal]").innerText.includes("支払後")'));
+      assert.ok(await evalJs('document.querySelector(".allocation").innerText.includes("次週")'));
       await saveShot('service-'+width+'.png');
       await press('[data-service=internal]');
       await reloadGame(); await press('#btn-title-continue');
+      assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'4x');
       assert.strictEqual((await saved()).projects[0].serviceOrderId,1);
       await press('#dock-info'); await press('[data-it=hist]'); await press('.ops summary');
       assert.ok(await fits(),'ledger '+width);
@@ -1021,6 +1025,17 @@ async function runE2E() {
     await reloadGame(); await press('#btn-title-continue');
     await press('#dock-info'); await press('[data-it=hist]');
     assert.strictEqual(await evalJs('document.querySelectorAll("#modal-body .item-info > details.ops").length'),timings[1].count);
+    const countVisible=async(text,filter='')=>evalJs(`(()=>{
+      const input=document.querySelector('#die-search'),select=document.querySelector('#die-filter');
+      input.value=${JSON.stringify(text)}; select.value=${JSON.stringify(filter)};
+      input.dispatchEvent(new Event('input'));
+      return document.querySelectorAll('#die-list > :not([hidden])').length;
+    })()`);
+    assert.strictEqual(await countVisible('Ｄ０００１'),1);
+    assert.strictEqual(await countVisible('存在しない型'),0);
+    assert.strictEqual(await countVisible('','loss'),(await saved()).history.filter(h=>h.profit<0).length);
+    assert.strictEqual(await countVisible(''),timings[1].count);
+    await saveShot('ledger-filter.png');
     console.log('PASS E2E 19: 1440-week ledger load');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);

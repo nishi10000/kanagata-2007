@@ -363,6 +363,18 @@
 
   /* ==================== HUD & MULTI-PROJECT QCD COCKPIT ==================== */
   let projBarCollapsed = false;
+  // Keep the four-week deadline, but allow time to notice new mail at high speed.
+  function slowForOffer() {
+    const latest=G.serviceOrders.at(-1);
+    return G.speed>1 && latest?.state==='offered' && !latest.seen;
+  }
+  function readOffer() {
+    const latest=G.serviceOrders.at(-1);
+    if (latest?.state==='offered' && !latest.seen) {
+      latest.seen=true;
+      tickAcc=0;
+    }
+  }
   function updateHUD() {
     const fac = sim.getFactory(G);
     const layout = sim.computeLayoutBonuses(G);
@@ -381,13 +393,15 @@
     moneyWrap.classList.toggle('debt', G.money < 0);
     document.getElementById('hud-rp').textContent = Math.floor(G.rp).toLocaleString();
     const spdBtn = document.getElementById('btn-speed');
-    spdBtn.textContent = buildMode ? '⏸' : G.speed + 'x';
+    spdBtn.textContent = buildMode ? '⏸' : slowForOffer() ? '1x' : G.speed + 'x';
+    spdBtn.title=slowForOffer()?'依頼を開くまで等速。タップで元の速度へ':'進行速度を変更';
+    inbox.classList.toggle('urgent',active?.state==='offered' && active.expiresWeek-sim.weekIndex(G)<=1);
     const pause = document.getElementById('btn-pause');
     pause.textContent = isPausedEffective ? '▶' : 'Ⅱ';
     pause.title = buildMode ? '配置中は停止' : G.paused ? '再開' : '一時停止';
     pause.setAttribute('aria-label', pause.title);
     pause.classList.toggle('active', isPausedEffective);
-    spdBtn.classList.toggle('active', G.speed > 1 && !isPausedEffective);
+    spdBtn.classList.toggle('active', G.speed > 1 && !slowForOffer() && !isPausedEffective);
     document.getElementById('btn-bgm').classList.toggle('active', SFX.bgmOn);
     document.getElementById('btn-mute').textContent = SFX.muted ? '🔇' : '🔊';
     document.getElementById('rank-badge').textContent = `🏭 ${G.companyName || '浜風金型工業'} (${fac.grid}×${fac.grid})`;
@@ -834,6 +848,20 @@
     updateHUD();
     again();
   }
+  function serviceChoices(o,spare,cap) {
+    const t=o.terms, preview=cap?sim.previewService(G,o):null;
+    const changes=preview?.affected.map(p=>`<div>${escHtml(p.name)} ${p.before}→${p.after}人
+      ${p.left==null?'':p.left<0?'遅延'+(-p.left)+'週':'納期まで'+p.left+'週'}</div>`).join('');
+    const row=(mode,label,cost,reason)=>`<button class="btn full ${mode==='internal'?'green':'orange'}" data-service="${mode}" data-order="${o.id}" ${reason?'disabled':''}>
+      <span>${label}</span><strong>差引 ${signed(t.pay-cost)}</strong>
+      <small>支出 −${cost}万 ／ 支払後 ${G.money-cost}万${reason?'（'+reason+'）':''}</small></button>`;
+    return `<div class="allocation ${!preview?.staff||changes?'warn':''}">${!cap?'社内枠が満杯です':!preview.staff?
+      '次週は担当0人。社内で受ける場合は社員の割当を変更してください。':
+      '次週の社内作業 '+preview.staff+'人・1枠使用'+(changes||' ／ 他案件の減員なし')}</div>
+      ${row('internal','社内 '+t.weeks+'作業週',t.cost,!cap?'満枠':spare<t.cost?'資金不足':'')}
+      ${row('external','外注 2週・20%で4週',t.outside,spare<t.outside?'資金不足':'')}
+      <div class="item-sub">差引は報酬から今回の支出を引いた額です。給与・維持費は別途かかります。</div>`;
+  }
   function servicePanel() {
     const spare=G.money-sim.getFactory(G).creditLimit;
     return G.serviceOrders.filter(o=>['offered','accepted'].includes(o.state)).map(o=>{
@@ -843,10 +871,8 @@
       return `<div class="ops"><b>${t.kind} ${o.dieId} ／ 完了時 ＋${t.pay}万</b><br>${escHtml(h.title)}
         ${o.state==='accepted'?`<div>${o.mode==='external'?'外注':'社内'} 残り${left}週 ／ 支払済 ${o.cost}万</div>`:
         `<div>回答まで${o.expiresWeek-sim.weekIndex(G)}週 ・ ${t.basis}</div>
-        <div class="item-sub">競合案件 ${G.projects.map(p=>escHtml(p.title||p.name)+' 残'+(p.type==='main'?p.deadlineWeeks-p.elapsedWeeks:p.weeksLeft)+'週').join('、')||'なし'}</div>
         <details><summary>前回の記録を見る</summary>${dieReport(h)}</details>
-        <button class="btn green full" data-service="internal" data-order="${o.id}" ${!cap||spare<t.cost?'disabled':''}>社内 −${t.cost}万 ／ ${t.weeks}作業週・1枠${!cap?'（満枠）':spare<t.cost?'（資金不足）':''}</button>
-        <button class="btn orange full" data-service="external" data-order="${o.id}" ${spare<t.outside?'disabled':''}>外注 −${t.outside}万 ／ 2週・20%で4週${spare<t.outside?'（資金不足）':''}</button>
+        ${serviceChoices(o,spare,cap)}
         <button class="btn gray full" data-service="decline" data-order="${o.id}">断る（辞退・失効のペナルティなし）</button>`}</div>`;
     }).join('');
   }
@@ -860,6 +886,7 @@
       (sim.weekIndex(G)-t.started<2?'船便で輸送中':'現地トライ中')+' 残り'+(4-sim.weekIndex(G)+t.started)+'週'}</div>`:'';
     const available=['active','stored'].includes(d.state);
     return `<details class="ops"><summary>${id} ・ ${dieStates[d.state]} ／ 型台帳</summary>
+      <b>修理・補給の精算済差引 ${signed(sim.serviceBalance(G,id))}</b>
       ${dieReport(h)}${d.storageCost?'保管費 −20万':''}${logs}${transfer}
       ${!available?'':sim.contracted(G,id)?'保全・量産契約中は移動できません':`
       <details><summary>保管・海外移管・廃型を検討</summary>
@@ -896,11 +923,12 @@
   }
 
   function openProjectList() {
+    readOffer();
     const rows = G.projects.map(p => {
       const main = p.type === 'main';
       const left = main ? p.deadlineWeeks - p.elapsedWeeks : p.weeksLeft;
       const due = left < 0 ? '遅延' + -left + '週' : '残り' + left + '週';
-      const status = main ? Math.floor(p.progress) + '% ・ 粗利 ' + signed(sim.computeProjectQCD(G, p).estProfit) : 'スポット ' + p.pay + '万';
+      const status = main ? Math.floor(p.progress) + '% ・ 粗利 ' + signed(sim.computeProjectQCD(G, p).estProfit) : (p.serviceOrderId?'完了時 ＋':'スポット ') + p.pay + '万';
       return `<button class="item-card full project-choice ${p.id === G.activeProjId ? 'selected' : ''}" data-project="${p.id}">
         <span>${escHtml(p.title || p.name)}<br>${status} ${p.priority === 'hold' ? '保留' : ''}</span>
         <strong class="${left < 0 ? 'late' : ''}">${due}</strong></button>`;
@@ -1622,7 +1650,12 @@
         }).join('') + `</div><div class="sec-title" style="margin-top:8px;">年末アワード受賞基準</div><div class="card-list">` +
         data.AWARD_BENCHMARKS.map(b => `<div class="item-card"><div class="item-info"><div class="item-name">${b.label} ${b.prize ? `(+${b.prize}万)` : ''}</div><div class="item-sub">基準：${b.reqText}</div></div></div>`).join('') + `</div>`;
     } else if (infoTab === 'hist') {
-      content = G.history.length ? `<div class="card-list">` + G.history.map(h => {
+      content = G.history.length ? `<div class="ledger-tools">
+        <input type="search" id="die-search" placeholder="型番号・客先・部品で検索" aria-label="型台帳を検索">
+        <select id="die-filter" aria-label="型台帳の絞り込み"><option value="">すべて</option><option value="loss">赤字</option><option value="late">遅延</option>
+        ${Object.entries(dieStates).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div>
+        <div class="item-sub" id="die-count" aria-live="polite"></div>
+        <div class="card-list" id="die-list">` + G.history.map(h => {
         const pTxt = typeof h.profit === 'number' ? `${h.profit >= 0 ? '+' : ''}${h.profit}万` : '-';
         const dTxt = h.delayed ? `遅延${h.delayWeeks}週` : '納期OK';
         return `<div class="item-card ${h.isHof ? 'selected' : ''}"><div class="item-info"><div class="item-name">${h.isRush ? '🔥' : ''}${escHtml(h.title)} ${h.isHof ? '<span class="tag tag-s">優秀認定</span>' : ''}</div><div class="item-sub">${h.year}年${h.month}月 / Q:${h.total}点 / ${dTxt} / 粗利:<b>${pTxt}</b></div>${h.dieId?dieActions(h):incidentDetails(h)}</div></div>`;
@@ -1644,10 +1677,32 @@
         </div>`;
     }
     openModal('図鑑・目標・履歴・記録', tabs + content);
+    const search=document.getElementById('die-search'), filter=document.getElementById('die-filter');
+    if (search) {
+      const cards=Array.from(document.getElementById('die-list').children);
+      const normalize=v=>v.normalize('NFKC').toLowerCase().replace(/[\s-]/g,'');
+      const apply=()=>{
+        const query=normalize(search.value), key=filter.value;
+        let count=0;
+        G.history.forEach((h,i)=>{
+          const match=!key || (key==='loss'?h.profit<0:key==='late'?h.delayed:G.dies[h.dieId]?.state===key);
+          const visible=match && normalize([h.dieId,h.oem,h.title].join(' ')).includes(query);
+          cards[i].hidden=!visible;
+          if (visible) count++;
+        });
+        document.getElementById('die-count').textContent=`該当 ${count} / ${cards.length}件 ／ 全社の修理・補給差引 ${signed(sim.serviceBalance(G))}（精算済）`;
+      };
+      search.oninput=filter.onchange=apply;
+      apply();
+    }
     mBody.querySelectorAll('[data-move]').forEach(b=>b.onclick=()=>{
       const scroll=mBody.scrollTop;
       commitOps(g=>sim.moveDie(g,b.dataset.die,b.dataset.move),()=>{
-        openInfoModal(); mBody.scrollTop=scroll; showToast('型台帳を更新しました');
+        openInfoModal();
+        document.getElementById('die-search').value=search.value;
+        const restored=document.getElementById('die-filter');
+        restored.value=filter.value; restored.onchange();
+        mBody.scrollTop=scroll; showToast('型台帳を更新しました');
       });
     });
     mBody.querySelectorAll('[data-it]').forEach(b => b.addEventListener('click', () => { SFX.tap(); infoTab = b.dataset.it; openInfoModal(); }));
@@ -2417,7 +2472,9 @@
   });
   document.getElementById('btn-speed').addEventListener('click', () => {
     if (buildMode) return showToast('設備配置中は時間が停止しています');
-    SFX.tap(); G.speed = G.speed === 1 ? 2 : G.speed === 2 ? 4 : 1;
+    SFX.tap();
+    if (slowForOffer()) readOffer();
+    else G.speed = G.speed === 1 ? 2 : G.speed === 2 ? 4 : 1;
     saveGame(); updateHUD();
   });
   document.getElementById('btn-bgm').addEventListener('click', () => { SFX.toggleBgm(); updateHUD(); });
@@ -2468,6 +2525,8 @@
     res.popups.forEach(pp => renderer.addPopup(pp.text, pp.color, pp.c, pp.r));
     res.sparks.forEach(sk => renderer.addSparks(sk.c, sk.r, sk.count));
     res.triggers.forEach(msg => setTicker(msg));
+    if (slowForOffer() && G.serviceOrders.at(-1).expiresWeek-sim.weekIndex(G)===4)
+      showToast('修理・補給の依頼です。確認まで一時的に等速になります');
     res.completedSpots.forEach(spot => {
       SFX.coin();
       setTicker(`✅ スポット「${spot.name}」完了！+${spot.pay}万 / 研究+${spot.rp}P`);
@@ -2508,7 +2567,7 @@
     lastTs = ts;
     const onTitle = !document.getElementById('title-screen').classList.contains('hidden');
     if (!G.paused && !modalOpen && !buildMode && !onTitle) {
-      const weekDur = 2.0 / G.speed;
+      const weekDur = slowForOffer() ? 2 : 2 / G.speed;
       tickAcc += dt;
       while (tickAcc >= weekDur) {
         tickAcc -= weekDur;

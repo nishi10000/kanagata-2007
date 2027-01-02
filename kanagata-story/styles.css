@@ -577,3 +577,16 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 .ops .ops { border:none; margin:0; padding:2px; }
 .ops button, #succession { width:100%; margin:4px 0; white-space:normal; height:auto; min-height:36px; line-height:1.4; }
 .ops button:disabled { opacity:.65; }
+#inbox.urgent { background:#a73217; color:white; }
+.allocation { background:#e1f3eb; color:#164936; padding:5px; margin:3px 0; }
+.allocation.warn { background:#ffebcc; color:#703408; }
+.ops [data-service]:not([data-service=decline]) {
+  display:grid; grid-template-columns:1fr auto; gap:3px; padding:7px; text-align:left; font-size:12px;
+}
+.ops [data-service] small { grid-column:1/-1; font-size:11px; }
+.ledger-tools { display:flex; gap:5px; margin:6px 0; }
+.ledger-tools input,.ledger-tools select {
+  color:#16345c; background:white; border:2px solid #6689af; padding:6px 3px; font-size:13px; min-height:38px;
+}
+.ledger-tools input { flex:1; min-width:0; }
+#die-list > [hidden] { display:none; }

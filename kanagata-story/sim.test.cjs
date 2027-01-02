@@ -1134,3 +1134,34 @@ test('海外移管は1件、輸送・現地トライ後だけ入金。再読込�
     assert.ok(!sim.moveDie(g,'D-0001','visit'));
   }
 });
+
+test('社内修理の人員見通しは実配分に一致し、受注前の状態を変えない',()=>{
+  const g=dieShop();
+  advanceLife(g,12);
+  const p=sim.startMainProject(g).project, o=g.serviceOrders[0];
+  const before=JSON.stringify(g);
+  const preview=sim.previewService(g,o);
+  assert.strictEqual(JSON.stringify(g),before);
+  assert.strictEqual(preview.staff,1);
+  assert.deepStrictEqual(preview.affected,[{name:p.title,before:2,after:1,left:p.deadlineWeeks}]);
+  g.staff.forEach(s=>s.assignedProjId=p.id);
+  assert.strictEqual(sim.previewService(g,o).staff,0);
+  g.staff.forEach(s=>s.assignedProjId=null);
+  assert.ok(sim.answerService(g,o.id,'internal'));
+  sim.resolveWeeklyAssignments(g);
+  assert.strictEqual(g.projects.at(-1).assignedStaffIds.length,preview.staff);
+});
+
+test('旧料金の依頼を再開しても見積を維持。修理の差引は精算後のみ合算',()=>{
+  const g=dieShop();
+  advanceLife(g,12);
+  g.serviceOrders[0].terms.cost=30;
+  const saved=reloadLedger(g);
+  const money=saved.money;
+  assert.ok(sim.answerService(saved,1,'internal'));
+  assert.strictEqual(saved.money,money-30);
+  assert.strictEqual(sim.serviceBalance(saved),0);
+  advanceLife(saved,3);
+  assert.strictEqual(sim.serviceBalance(saved),125);
+  assert.strictEqual(sim.serviceBalance(saved,'D-0002'),0);
+});
