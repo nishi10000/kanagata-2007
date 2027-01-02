@@ -2507,12 +2507,16 @@
       score:0,orders:0,onTime:0};
     c.orders++;
     const before=c.score;
-    c.score=Math.max(0,Math.min(5,c.score+(h.delayed?-1:1)));
+    // Use the buyer at order time, even when the contact has since rotated.
+    const expedited = q.negotiatedBy && b.weeks < 0;
+    const change = h.delayed ? -1 : expedited ? 2 : 1;
+    c.score=Math.max(0,Math.min(5,c.score+change));
     if (!h.delayed) {
       c.onTime++;
       c.source=h.dieId;
     }
     let note=b.name+'氏の信頼 '+before+' → '+c.score+' / 5';
+    if (expedited && !h.delayed) note+=' ／ 短納期達成';
     if (c.score>=2 && !c.promoted && weekIndex(G)<c.until) {
       c.promoted=true;
       note+=' ／ 購買課長に昇進！ 交渉時の単価補正＋5ポイント';
@@ -2854,11 +2858,15 @@
       if (o.state==='offered' && now>=o.expiresWeek) closeOrder(G,o,'expired');
       if (o.state==='accepted' && o.mode==='external' && --o.weeksLeft<=0) settleService(G,o.id,res);
     }
-    if (G.serviceOrders.some(o=>o.state==='offered') || now<(G.nextRequestWeek||0)) return;
+    // Saves keep the normal 12-week deadline. Apply the current cycle at evaluation
+    // time so the extra work starts and stops with the fiscal year.
+    const {serviceGap, repeatGap}=market(G);
+    if (G.serviceOrders.some(o=>o.state==='offered') ||
+        now < (G.nextRequestWeek || 0) - 12 + serviceGap) return;
     const h=G.history.find(h=>{
       const d=G.dies[h.dieId];
       return d && ['active','stored'].includes(d.state) && now-h.deliveredWeek>=12 &&
-        (d.lastServiceWeek==null || now-d.lastServiceWeek>=48) && !contracted(G,h.dieId);
+        (d.lastServiceWeek==null || now-d.lastServiceWeek>=repeatGap) && !contracted(G,h.dieId);
     });
     if (h) {
       G.serviceOrders.push({id:G.serviceOrders.length+1,dieId:h.dieId,state:'offered',
@@ -2983,7 +2991,8 @@
   function market(G) {
     const year=G.year-(G.month<4?1:0);
     const i=Math.max(0,year-1)%cycle.length;
-    return {...cycle[i],next:cycle[(i+1)%cycle.length],weeks:48-((weekIndex(G)+36)%48)};
+    const downturn = cycle[i].percent < 0;
+    return {...cycle[i],serviceGap:downturn?6:12,repeatGap:downturn?24:48,next:cycle[(i+1)%cycle.length],weeks:48-((weekIndex(G)+36)%48)};
   }
   function marketPay(G,rush) {
     return rush?1:1+market(G).percent/100;

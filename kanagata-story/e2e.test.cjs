@@ -941,10 +941,10 @@ async function runE2E() {
     }
     console.log('PASS E2E 15: v8 backup, ledger migration, audit resume and overwrite protection');
 
-    const seedLife = async (extra='') => {
+    const seedLife = async (extra='', year=1) => {
       await evalJs(`(()=>{
         const s=KG.sim, g=s.createInitialState();
-        g.money=30000; g.introShown=true; g.tutDone=true; g.rp=100;
+        g.year=${year}; g.money=30000; g.introShown=true; g.tutDone=true; g.rp=100;
         const p=s.startMainProject(g).project;
         s.assignPhaseLead(g,p,'design',g.staff[0].id);
         p.phase='tryout'; p.progress=100; p.bugs=2;
@@ -962,7 +962,9 @@ async function runE2E() {
       await send('Emulation.setDeviceMetricsOverride',{width,height:667,deviceScaleFactor:1,mobile:true},sessionId);
       await seedLife('g.speed=4;');
       assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
+      assert.ok(await evalJs('document.querySelector("#inbox").innerText.includes("等速中")'));
       await press('#dock-new'); await press('#negotiate'); await press('#previous summary');
+      assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("個人信頼＋2")'));
       assert.ok(await evalJs('document.querySelector("#previous").innerText.includes("205万")'));
       const fits = () => evalJs('document.querySelector("#modal-body").scrollWidth <= document.querySelector("#modal-body").clientWidth+1');
       assert.ok(await fits(),'quote '+width);
@@ -984,7 +986,10 @@ async function runE2E() {
     await press('#dock-staff'); await press('#succession');
     await press('[data-hr=mentor]'); await press('[data-hr=owner]'); await press('[data-hr=manual]');
     await press('[data-hr=notice]'); await press('#modal-close');
-    await press('#dock-info'); await press('[data-it=hist]'); await press('[data-move=visit]');
+    await press('#dock-info'); await press('[data-it=hist]');
+    await press('.ops summary'); await press('.ops details:has([data-move=visit]) > summary');
+    assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("1プレイにつき1件限り")'));
+    await press('[data-move=visit]');
     const moved=await saved();
     assert.ok(moved.manual && moved.departure && moved.handoffs.length===1);
     assert.strictEqual(moved.transfer.route,'visit');
@@ -1099,6 +1104,7 @@ async function runE2E() {
     await advanceSaved(1);
     await reloadGame(); await press('#btn-title-continue');
     assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
+    assert.ok(await evalJs('document.querySelector("#inbox").innerText.includes("等速中")'));
     const offer=(await saved()).referral;
     assert.strictEqual(offer.draft.oemId,'g2');
     await press('#inbox');
@@ -1261,6 +1267,36 @@ async function runE2E() {
     await press('#modal-close'); await press('#cam-reset');
     assert.ok(await evalJs('document.querySelector("#toast.show").getBoundingClientRect().top>=document.querySelector("#hud").getBoundingClientRect().bottom'));
     console.log('PASS E2E 29: report notice, meeting shortcut and toast below HUD');
+
+    await seedLife(`g.speed=4;
+      g.vendorStats[0]={orders:4,state:'raised',late:0,incorrect:0,bugs:0};
+      const job=s.startMainProject(g).project;job.progress=25;g.milestoneQueue=[];`,3);
+    await press('#btn-speed');
+    assert.ok(await evalJs('!document.querySelector("#inbox").innerText.includes("等速中")'));
+    await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector(".market-strip").innerText.includes("最短6週")'));
+    await press('#modal-close');await press('#btn-procure');await press('[data-pt=out]');
+    await evalJs(`(()=>{const rng=Math.random;Math.random=()=>0.99;
+      try {document.querySelector('[data-out=local_rough]').click()} finally {Math.random=rng}})()`);
+    assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("あと24週")'));
+    await saveShot('vendor-crisis.png');
+    const afterFifth=await saved();
+    await press('#vendor-meeting');
+    assert.ok(await evalJs('!!document.querySelector("[data-supply=support]")'));
+    await press('#modal-close');await sleep(200);
+    assert.ok(await evalJs('!!document.querySelector("[data-evch]")'),'DR after vendor meeting');
+    await press('[data-evch="0"]');await press('[data-assign]');
+    await reloadGame();await press('#btn-title-continue');
+    assert.ok(await evalJs('!document.querySelector("#vendor-meeting")'));
+    assert.strictEqual((await saved()).vendorStats[0].orders,5);
+    assert.strictEqual((await saved()).money,afterFifth.money);
+    await seedLife(`g.vendorStats[0]={orders:4,state:'raised',late:0,incorrect:0,bugs:0};
+      const job=s.startMainProject(g).project;job.progress=0;g.milestoneQueue=[];`);
+    await press('#btn-procure');await press('[data-pt=out]');await press('[data-out=local_rough]');
+    await press('#vendor-later');
+    assert.strictEqual((await saved()).vendorStats[0].state,'crisis');
+    assert.ok(await evalJs('!document.querySelector("#vendor-later") || !document.querySelector("#modal-backdrop.open")'));
+    console.log('PASS E2E 30: downturn, speed override, supplier crisis and queued review');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

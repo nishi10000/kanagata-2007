@@ -1039,8 +1039,10 @@ test('連鎖イベントの定義・保存失敗時の再試行・二重決済�
   assert.ok(!sim.previousDie(done,{...g.draft,partId:'door'}));
 });
 
-test('修理は契約終了後・12週以降、失効・辞退から48週、信用不変',()=>{
+test('不況以外の修理は契約終了後・12週以降、失効・辞退から48週、信用不変',()=>{
   const g=dieShop(), trust=g.trust;
+  g.year=4; // 4年4月から6年夏まで、不況をまたがない期間で確認
+  g.history[0].deliveredWeek=sim.weekIndex(g);
   g.royalties=[{dieId:'D-0001',weeksLeft:14,perWeek:1}];
   advanceLife(g,13); assert.strictEqual(g.serviceOrders.length,0);
   advanceLife(g,1); assert.strictEqual(g.serviceOrders.length,1);
@@ -1556,4 +1558,44 @@ test('与信超過から初期費用のないスポット仕事で通常受注�
     assert.ok(g.money > before);
   }
   assert.ok(sim.startMainProject(g).ok);
+});
+
+test('短納期交渉は納期厳守で個人信頼＋2、通常・納期延長は＋1、遅延は−1',()=>{
+  let g=sim.createInitialState();
+  g.money=30000;
+  function deliver(negotiated,late=false) {
+    const p=sim.startMainProject(g,{...g.draft,negotiated}).project;
+    p.phase='tryout';p.progress=100;p.elapsedWeeks=p.deadlineWeeks+Number(late);
+    g.milestoneQueue=[];
+    return sim.finishProject(g,p,()=>0.99).record;
+  }
+  assert.match(deliver(true).buyerNote,/短納期達成/);
+  g=reloadLedger(g);
+  assert.equal(sim.buyer(g,'g1').score,2);
+  assert.equal(sim.buyer(g,'g1').role,'購買課長');
+  deliver(true,true);assert.equal(sim.buyer(g,'g1').score,1);
+  deliver(false);assert.equal(sim.buyer(g,'g1').score,2);
+  deliver(true);deliver(true);assert.equal(sim.buyer(g,'g1').score,5);
+  g.year=5;
+  assert.ok(sim.buyer(g,'g1').weeks>0);
+  deliver(true);assert.equal(sim.buyer(g,'g1').score,1);
+});
+
+test('不況だけ修理・補給の間隔を短縮。保存復帰後も初回12週、同一型は対応後24週',()=>{
+  let g=veteranShop(2);
+  g.year=3;g.month=4;g.week=1;
+  for(const h of g.history) h.deliveredWeek=sim.weekIndex(g);
+  assert.ok(sim.moveDie(g,g.history[0].dieId,'store'));
+  advanceLife(g,11);assert.equal(g.serviceOrders.length,0);
+  advanceLife(g,1);assert.equal(g.serviceOrders[0].terms.kind,'補給品製作');
+  assert.ok(sim.answerService(g,1,'decline'));
+  g=reloadLedger(g);
+  advanceLife(g,5);assert.equal(g.serviceOrders.length,1);
+  advanceLife(g,1);assert.equal(g.serviceOrders.length,2);
+  assert.notEqual(g.serviceOrders[0].dieId,g.serviceOrders[1].dieId);
+  assert.ok(sim.answerService(g,2,'decline'));
+  advanceLife(g,17);assert.equal(g.serviceOrders.length,2);
+  advanceLife(g,1);assert.equal(g.serviceOrders[2].dieId,g.serviceOrders[0].dieId);
+  advanceLife(g,12);assert.equal(sim.market(g).serviceGap,12);
+  assert.equal(sim.market(g).repeatGap,48);
 });

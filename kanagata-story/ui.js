@@ -397,6 +397,12 @@
     inbox.hidden=!active && !G.departure && !call && !G.referral && !crisis;
     inbox.textContent=crisis && !G.referral && active?.state!=='offered'?'外注先 '+crisis.remaining+'週':G.referral ? (active?.state==='offered'?'修理＋指名':'指名 あと'+(G.referral.expires-sim.weekIndex(G))+'週') : active ? (active.state==='offered'?'依頼 あと'+(active.expiresWeek-sim.weekIndex(G))+'週':'修理・補給中') :
       call?'☎ 経営相談':G.departure?(G.departure.independent?'独立':'退職')+' あと'+(G.departure.week-sim.weekIndex(G))+'週':'';
+    if (slowForOffer() && !buildMode) {
+      const reason=document.createElement('small');
+      reason.style.display='block';
+      reason.textContent='依頼で等速中';
+      inbox.append(reason);
+    }
     inbox.onclick=crisis && !G.referral && active?.state!=='offered'?()=>openDesk('supply'):active||G.referral?openProjectList:()=>openSuccession();
     const isPausedEffective = G.paused || !!buildMode;
 
@@ -869,6 +875,7 @@
   function marketSummary() {
     const m=sim.market(G);
     return `<div class="market-strip"><b>${m.name}</b>　新規単価 ${m.percent>0?'+':''}${m.percent}% ／ ${m.weeks}週後に${m.next.name}
+      ${m.serviceGap<12?`<div>修理・補給の依頼増 ／ 最短${m.serviceGap}週ごと・同じ型は対応後${m.repeatGap}週から</div>`:''}
       ${G.activeTrend?`<div>${escHtml(G.activeTrend.name)}　${escHtml(G.activeTrend.desc)}</div>`:''}</div>`;
   }
   function qualityCards(items) {
@@ -954,6 +961,7 @@
       <b>同額の手戻りが再発した場合 ${signed(forecast.estProfit-h.reworkCost)}</b><br>参考試算です。今回の原価には含みません。
       ${dieReport(h)}</details>`:''}
       <div class="ops">${buyerLine(d.oemId)}交渉時の受注額${b.pay>1?'+':''}${Math.round((b.pay-1)*100)}% ／ 納期${b.weeks>0?'+':''}${b.weeks}週
+      <div class="item-sub">${b.weeks<0?'短納期で交渉して納期厳守なら個人信頼＋2（通常＋1）':'納期厳守で個人信頼＋1'} ／ 遅延−1</div>
       <button class="pick-btn full ${d.negotiated?'selected':''}" id="negotiate">${d.negotiated?'交渉済み・通常条件に戻す':'この条件で交渉する'}</button></div>`;
   }
   function commitOps(change,again) {
@@ -1048,9 +1056,11 @@
       ${!available?'':sim.contracted(G,id)?'保全・量産契約中は移動できません':`
       <details><summary>保管・海外移管・廃型を検討</summary>
       保管すると補給品の依頼対象になります。移管・廃型後は修理できません。変更時は未回答の依頼が失効します。
-      ${t?'海外移管は1社1件までです。':'海外移管は4週。現地トライ合格で＋260万、錆が出ると再処理後＋110万。'}
+      <b>海外移管は全ルート合計で1プレイにつき1件限りです。</b>
+      ${t?'移管枠は使用済みです。':'海外移管は4週。現地トライ合格で＋260万、錆が出ると再処理後＋110万。'}
       ${Object.entries(sim.routes).filter(([k,r])=>!(r.risk&&t||k==='store'&&d.state==='stored')).map(([k,r])=>
         `<details><summary>${r.name} −${r.cost}万 ${r.risk?'／ 錆リスク'+r.risk+'%':''}</summary>
+        ${r.risk?'<div class="allocation warn">この型を移管すると、今周回は他の型を海外移管できません。</div>':''}
         <button class="btn orange full" data-move="${k}" data-die="${id}" ${G.money-r.cost<sim.getFactory(G).creditLimit?'disabled':''}>${G.money-r.cost<sim.getFactory(G).creditLimit?'資金不足':r.name+'を確定（取消不可）'}</button></details>`).join('')}
       </details>`}</details>`;
   }
@@ -1414,7 +1424,7 @@
       }).join('');
       const canOut = p.phase !== 'tryout' && !p.waitWeeks && sim.vendorInfo(G,G.vendorIndex).state!=='closed';
       const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
-      content = `<div class="ops">${supplier}<button id="supplier-desk" class="pick-btn">外注先の経営状況・買収</button>残工程があると、未加工分を完了と報告されることがあります。立会でリスクを低減。${G.supportUntil>sim.weekIndex(G)?'保守費＋10万込み':''}</div><div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b><br>${p.waitWeeks ? '外注待ち 残り' + p.waitWeeks + '週' : '誤報時は2週停止か特急費85万'}${G.office?.access ? ' ／ Access割引適用中' : ''}</div><div class="card-list">` +
+      content = `<div class="ops">${supplier}<button id="supplier-desk" class="pick-btn">外注先の経営状況・買収</button>同じ外注先に5回発注すると承継の相談が届きます。<br>残工程があると、未加工分を完了と報告されることがあります。立会でリスクを低減。${G.supportUntil>sim.weekIndex(G)?'保守費＋10万込み':''}</div><div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b><br>${p.waitWeeks ? '外注待ち 残り' + p.waitWeeks + '週' : '誤報時は2週停止か特急費85万'}${G.office?.access ? ' ／ Access割引適用中' : ''}</div><div class="card-list">` +
         data.OUTSOURCE_OPTS.map(op => {
           const cost = sim.outsourceCost(G, op);
           const effBugPct = Math.round((hasCmm ? op.bugChance * 0.5 : op.bugChance) * 100);
@@ -1445,7 +1455,23 @@
       let msg = `🚚 外注納品！${p.title} 進捗+${res.opt.prog}%`;
       if (res.bugAdded) { msg += '（⚠寸法ズレ+1）'; SFX.bug(); } else SFX.coin();
       renderer.addPopup(`外注+${res.opt.prog}%`, '#1e8a42', 2.2, 2.0);
-      setTicker(res.news||msg); showToast(res.news||msg);
+      setTicker(res.news||msg);
+      const vendor=sim.vendorInfo(G,G.vendorIndex);
+      if (res.news && vendor.state==='crisis') {
+        saveGame();
+        updateHUD();
+        openModal('外注先から承継の相談',
+          `<div class="ops"><b>${escHtml(vendor.name)}が後継者不足で資金難です。</b>
+          <div class="allocation warn">あと${vendor.remaining}週で倒産し、発注できなくなります。</div>
+          後継者の育成支援は120万、事業買収は380万。期限までは経営会議の「外注先」から判断できます。</div>`,
+          '<button class="btn green full" id="vendor-meeting">経営会議で検討する</button><button class="btn gray full" id="vendor-later">あとで判断する</button>',
+          false, '外注加工は完了済みです。ここでは費用は発生しません。');
+        mFoot.classList.add('stack');
+        document.getElementById('vendor-meeting').onclick=()=>openDesk('supply');
+        document.getElementById('vendor-later').onclick=()=>closeModal();
+        return;
+      }
+      showToast(res.news||msg);
       saveGame(); closeModal(true);
     }));
   }
