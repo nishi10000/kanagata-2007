@@ -22,6 +22,12 @@ jobs:
           node kanagata-story/sim.test.cjs
           node scripts/build-beta.mjs "$RUNNER_TEMP/site" "$GITHUB_SHA"
           node -e "require('node:assert/strict').equal(require(process.env.RUNNER_TEMP + '/site/kanagata-story/sim.js').SAVE_KEY, 'kanagata_story_beta_v5')"
+      - name: Read GitHub SSH host keys
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api /meta | jq -er '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github-hosts"
       - name: Publish only to the beta repository
         env:
           BETA_KEY: ${{ secrets.KANAGATA_BETA_DEPLOY_KEY }}
@@ -32,7 +38,6 @@ jobs:
           trap 'rm -f "$key"' EXIT
           printf '%s\n' "$BETA_KEY" > "$key"
           unset BETA_KEY
-          curl -fsSL --retry 3 https://api.github.com/meta | jq -er '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/github-hosts"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/github-hosts"
           git clone --depth 1 --branch main git@github.com:nishi10000/kanagata-2007-dev.git "$RUNNER_TEMP/beta"
           cd "$RUNNER_TEMP/beta"
