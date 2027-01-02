@@ -366,10 +366,11 @@
   // Keep the four-week deadline, but allow time to notice new mail at high speed.
   function slowForOffer() {
     const latest=G.serviceOrders.at(-1);
-    return G.speed>1 && latest?.state==='offered' && !latest.seen;
+    return G.speed>1 && ((latest?.state==='offered' && !latest.seen) || (G.referral && !G.referral.seen));
   }
   function readOffer() {
     const latest=G.serviceOrders.at(-1);
+    if (G.referral && !G.referral.seen) { G.referral.seen=true; tickAcc=0; }
     if (latest?.state==='offered' && !latest.seen) {
       latest.seen=true;
       tickAcc=0;
@@ -381,10 +382,10 @@
     const inbox=document.getElementById('inbox');
     const active=G.serviceOrders.findLast(o=>o.state==='offered') || G.serviceOrders.findLast(o=>o.state==='accepted');
     const call=G.retirees.some(r=>r.called && !r.decision);
-    inbox.hidden=!active && !G.departure && !call;
-    inbox.textContent=active ? (active.state==='offered'?'依頼 あと'+(active.expiresWeek-sim.weekIndex(G))+'週':'修理・補給中') :
+    inbox.hidden=!active && !G.departure && !call && !G.referral;
+    inbox.textContent=G.referral ? (active?.state==='offered'?'修理＋指名':'指名 あと'+(G.referral.expires-sim.weekIndex(G))+'週') : active ? (active.state==='offered'?'依頼 あと'+(active.expiresWeek-sim.weekIndex(G))+'週':'修理・補給中') :
       call?'☎ 経営相談':G.departure?(G.departure.independent?'独立':'退職')+' あと'+(G.departure.week-sim.weekIndex(G))+'週':'';
-    inbox.onclick=active?openProjectList:()=>openSuccession();
+    inbox.onclick=active||G.referral?openProjectList:()=>openSuccession();
     const isPausedEffective = G.paused || !!buildMode;
 
     document.getElementById('hud-date').textContent = `${G.year}年 ${G.month}月 ${G.week}週`;
@@ -396,7 +397,7 @@
     const spdBtn = document.getElementById('btn-speed');
     spdBtn.textContent = buildMode ? '⏸' : slowForOffer() ? '1x' : G.speed + 'x';
     spdBtn.title=slowForOffer()?'依頼を開くまで等速。タップで元の速度へ':'進行速度を変更';
-    inbox.classList.toggle('urgent',active?.state==='offered' && active.expiresWeek-sim.weekIndex(G)<=1);
+    inbox.classList.toggle('urgent',(active?.state==='offered' && active.expiresWeek-sim.weekIndex(G)<=1) || G.referral?.expires-sim.weekIndex(G)<=2);
     const pause = document.getElementById('btn-pause');
     pause.textContent = isPausedEffective ? '▶' : 'Ⅱ';
     pause.title = buildMode ? '配置中は停止' : G.paused ? '再開' : '一時停止';
@@ -827,6 +828,8 @@
       <details class="variance"><summary>差額 ${signed(h.profit-q.profit)} ／ ${rows[0][1]<0?'最大の減益要因は'+rows[0][0]:'減益要因なし'}</summary>
       ${rows.map(([k,v])=>`<div class="ledger-line">${k}による増減<b>${signed(v)}</b></div>`).join('')}
       ${incidentDetails(h)}</details>`:'受注時の見積記録なし'}
+      ${h.buyerNote?`<div class="item-sub">${escHtml(h.buyerNote)}</div>`:''}
+      ${q?.referredBy?`<div>${escHtml(q.referredBy)}氏の紹介 ／ 元の型 ${escHtml(q.sourceDie)}</div>`:''}
       <details><summary>${escHtml(h.dieId)} 工程・担当記録</summary>
       ${escHtml(sim.getPolicy(h.policyId).name)} ／ ${escHtml(sim.getTreatment(h.treatmentId).name)}
       ${q?`／ 納期${q.deadlineWeeks}週 ${q.negotiatedBy?escHtml(q.negotiatedBy)+'氏と交渉':''}`:''}
@@ -838,7 +841,7 @@
     return `${h?`<details class="ops" id="previous"><summary>前回 ${h.dieId} ／ 手戻り${h.reworkCost}万 ${escHtml(h.incidentLog?.at(-1)?.title||'')}</summary>
       <b>同額の手戻りが再発した場合 ${signed(forecast.estProfit-h.reworkCost)}</b><br>参考試算です。今回の原価には含みません。
       ${dieReport(h)}</details>`:''}
-      <div class="ops">購買・${b.name}氏（${b.want}） 受注額${b.pay>1?'+':''}${Math.round((b.pay-1)*100)}% ／ 納期${b.weeks>0?'+':''}${b.weeks}週
+      <div class="ops">${buyerLine(d.oemId)}交渉時の受注額${b.pay>1?'+':''}${Math.round((b.pay-1)*100)}% ／ 納期${b.weeks>0?'+':''}${b.weeks}週
       <button class="pick-btn full ${d.negotiated?'selected':''}" id="negotiate">${d.negotiated?'交渉済み・通常条件に戻す':'この条件で交渉する'}</button></div>`;
   }
   function commitOps(change,again) {
@@ -848,6 +851,44 @@
     G=next;
     updateHUD();
     again();
+  }
+  function buyerLine(id) {
+    const b=sim.buyer(G,id);
+    return `<b>${b.role}・${b.name}氏</b>　個人信頼 ${b.score}/5
+      <div class="item-sub">${b.want} ／ 交代まで${b.until-sim.weekIndex(G)}週${b.role==='購買課長'?' ／ 交渉優遇中':''}</div>`;
+  }
+  function contactsPanel() {
+    const rows=Object.values(G.contacts).filter(c=>c.moved).reverse().map(c=>{
+      const status=c.outcome?({accept:'受注 '+c.orderId,decline:'辞退',expire:'期限満了'})[c.outcome]:
+        G.referral?.key===c.key?'指名案件あり':c.destination?
+          (G.unlockedOems[c.destination]?'紹介待ち':'転職先の認定が必要'):c.score>=2?'異動後の近況待ち':'社内異動';
+      return `<div class="buyer-history"><b>${escHtml(c.name)}氏 ・ 信頼${c.score}/5</b>　納期内${c.onTime}/${c.orders}件<br>
+        ${sim.getOem(c.origin).makerName}${c.destination?' → '+sim.getOem(c.destination).makerName:''}
+        <div class="item-sub">${escHtml(status)}</div></div>`;
+    }).join('');
+    return `<details class="ops" id="buyers"><summary>取引先の人脈 ／ 歴代の担当者</summary>
+      納期内で個人信頼＋1、遅延で−1。信頼2で購買課長に昇進すると、交渉時の単価補正が5ポイント上がります。
+      信頼2以上で異動した担当者から、12週後以降に転職先の指名案件が届きます。転職先の認定が必要です。
+      ${rows||'<p>異動した担当者はまだいません。</p>'}</details>`;
+  }
+  function referralPanel() {
+    const a=G.referral;
+    if (!a) return '';
+    const c=G.contacts[a.key], t=a.terms, d=a.draft;
+    const {cash,reason,forecast}=sim.referralQuote(G);
+    return `<section class="ops referral">
+      <div class="referral-title">指名案件 ／ 回答まで${a.expires-sim.weekIndex(G)}週</div>
+      <b>${sim.getOem(d.oemId).makerName} ・ ${escHtml(c.name)}氏</b>
+      <p>「${sim.getOem(c.origin).makerName}でお世話になった${escHtml(c.name)}です。${escHtml(a.source)}の時と同じ型を、転職先でもお願いできませんか？」</p>
+      <b>${sim.getMethod(d.methodId).name} × ${sim.getPart(d.partId).name}</b>
+      <div class="item-sub">${sim.getOem(d.oemId).materialLabel} ／ 標準方針・処理なし ／ 通常枠1件</div>
+      <div class="ledger-line">契約額（指名＋15%込み）<b>${t.baseContractPay}万</b></div>
+      <div class="ledger-line">納期 ${t.deadlineWeeks}週<b>${forecast?'所要予想 '+forecast.estRemWeeks+'週':'満枠'}</b></div>
+      <div class="ledger-line">着手金 ＋${t.upfrontPay}万<b>材料 −${t.materialCost}万</b></div>
+      <div class="ledger-line">受注後 ${cash}万${forecast?`<b>予想粗利 ${signed(forecast.estProfit)}</b>`:''}</div>
+      <button class="btn green full" data-refer="accept" ${reason?'disabled':''}>${reason||'指定条件で受注・設計へ'}</button>
+      <button class="btn gray full" data-refer="decline">見送る（信用低下なし）</button>
+    </section>`;
   }
   function serviceChoices(o,spare,cap) {
     const shop=sim.partner(G,o.dieId);
@@ -911,7 +952,7 @@
     const rows=person?all.filter(e=>e.ids.includes(person)):all;
     openModal(person?'社員の歩み':'会社の歩み',`<div class="story-head">
       <b>${escHtml(personName||G.companyName)}</b><br>${person?'担当した納品と人材記録':`創業${G.year}年目 ／ 納品${G.history.length}件 ／ 在籍${G.staff.length}人`}</div>
-      <div class="tabs-bar" id="story-filters">${['すべて','人材','会社','納品'].map((k,i)=>`<button class="tab-btn ${!i?'active':''}" data-category="${k}">${k}</button>`).join('')}</div>
+      <div class="tabs-bar" id="story-filters">${['すべて','人材','会社','顧客','納品'].map((k,i)=>`<button class="tab-btn ${!i?'active':''}" data-category="${k}">${k}</button>`).join('')}</div>
       <div id="story-rows"></div>`,'<button class="btn full" id="story-back">戻る</button>',!G.activeEnding,'記録のある出来事を新しい順に表示します');
     const filter=key=>{
       document.getElementById('story-rows').innerHTML=rows.filter(e=>key==='すべて'||e.category===key).map(e=>
@@ -996,7 +1037,14 @@
         <span>${escHtml(p.title || p.name)}<br>${status} ${p.priority === 'hold' ? '保留' : ''}</span>
         <strong class="${left < 0 ? 'late' : ''}">${due}</strong></button>`;
     }).join('');
-    openModal('進行中の案件', servicePanel() + (rows || '進行中の社内案件なし'), '', true, '案件を選ぶと工場画面で確認できます');
+    const key=G.referral?.key;
+    const panels=G.serviceOrders.at(-1)?.state==='offered'?servicePanel()+referralPanel():referralPanel()+servicePanel();
+    openModal('進行中の案件', panels + (rows || '進行中の社内案件なし'), '', true, '案件を選ぶと工場画面で確認できます');
+    mBody.querySelectorAll('[data-refer]').forEach(b=>b.onclick=()=>commitOps(
+      g=>sim.answerReferral(g,key,b.dataset.refer),()=>{
+        if (b.dataset.refer==='accept') { SFX.coin(); closeModal(true); }
+        else openProjectList();
+      }));
     mBody.querySelectorAll('[data-service]').forEach(b=>b.onclick=()=>commitOps(
       g=>sim.answerService(g,+b.dataset.order,b.dataset.service),openProjectList));
     mBody.querySelectorAll('[data-project]').forEach(btn => btn.onclick = () => {
@@ -1484,12 +1532,13 @@
       content = `<div class="quote-box"><b>🎨 床塗装の工場動線ボーナス</b>（現在発動中）<br>安全通路連携:<b>${layout.safetyLinkedCount}設備</b>（速度+${Math.min(16, layout.safetyLinkedCount * 2)}%）｜防塵エポキシ:<b>${layout.epoxyLinkedCount}設備</b>｜検査室床:<b>${layout.cleanLinkedCount}設備</b></div><div class="card-list">` +
         data.FLOOR_TYPES.map(fl => `<div class="item-card"><div class="item-info"><div class="item-name"><span style="display:inline-block;width:14px;height:14px;background:${fl.a};border:2px solid ${fl.line};vertical-align:middle;margin-right:6px;"></span>${fl.name}</div><div class="item-sub">${fl.desc || ''}</div></div><button class="btn green" data-floor="${fl.id}">${fl.cost === 0 ? '無料' : fl.cost + '万'}</button></div>`).join('') + `</div>`;
     } else if (equipTab === 'oem') {
-      content = `<div class="card-list">` + data.OEMS.map(o => {
+      content = contactsPanel()+`<div class="card-list">` + data.OEMS.map(o => {
         const owned = !!G.unlockedOems[o.id], timeOk = G.year >= o.year;
         const rk = sim.getClientRankInfo(G, o.id);
         const pct = rk.nextMin ? Math.min(100, Math.round((rk.rep / rk.nextMin) * 100)) : 100;
         return `<div class="item-card ${owned ? 'selected' : (!timeOk ? 'locked' : '')}"><div class="item-info"><div class="item-name">${o.name} ${owned ? `<span class="tag ${rk.cls}">Rank ${rk.rank}</span>` : ''}</div>
-          <div class="item-sub">${o.desc}<br>${timeOk ? `単価:${o.basePay}万(×${rk.payMult}) / 納期:${o.deadlineWeeks}週 / 親密度:${rk.rep}${rk.nextMin ? `/${rk.nextMin}` : '(MAX)'}` : `${o.year}年目から解禁`}</div>
+          <div class="item-sub">${o.desc}<br>${timeOk ? `単価:${o.basePay}万(×${rk.payMult}) / 納期:${o.deadlineWeeks}週 / 会社評価:${rk.rep}${rk.nextMin ? `/${rk.nextMin}` : '(MAX)'}` : `${o.year}年目から解禁`}</div>
+          ${owned?`<div class="buyer-history">${buyerLine(o.id)}</div>`:''}
           ${owned ? `<div class="meter-wrap"><div class="meter-fill xp" style="width:${pct}%;"></div></div>` : ''}</div>
           ${owned ? '' : `<button class="btn orange" data-buyoem="${o.id}" ${!timeOk || G.money < o.fee ? 'disabled' : ''}>${o.fee.toLocaleString()}万</button>`}</div>`;
       }).join('') + `</div>`;
@@ -1973,6 +2022,7 @@
          <div class="summary-box"><div class="item-sub">コンボ / 専門</div><div class="summary-val">${Object.keys(G.discoveredCombos).length} / ${Object.keys(G.discoveredSpecs).length}</div></div>
        </div>
        <button class="pick-btn story-link" id="ending-story">15年間の社史を見る</button>
+       <div class="item-sub">購買担当との取引 ${Object.keys(G.contacts).length}人 ／ 指名受注 ${Object.values(G.contacts).filter(c=>c.outcome==='accept').length}件</div>
        <div class="ops">修理・補給完了 ${G.serviceOrders.filter(o=>o.state==='settled').length}件 ／ 継承 ${G.handoffs.length}件 ／ 海外移管 ${G.transfer?.finished?'完了':G.transfer?'輸送・トライ中':'なし'}</div>
        ${best ? `<div class="quote-box"><b>🏆 代表作金型：</b>${escHtml(best.title)}（${best.total}点 / 粗利${best.profit}万）</div>` : ''}`,
       `<button class="btn green full" id="end-cont">このまま続ける</button><button class="btn orange full" id="end-ng">引き継ぎ周回する</button>`,
@@ -2594,7 +2644,9 @@
     res.popups.forEach(pp => renderer.addPopup(pp.text, pp.color, pp.c, pp.r));
     res.sparks.forEach(sk => renderer.addSparks(sk.c, sk.r, sk.count));
     res.triggers.forEach(msg => setTicker(msg));
-    if (slowForOffer() && G.serviceOrders.at(-1).expiresWeek-sim.weekIndex(G)===4)
+    if (slowForOffer() && G.referral?.expires-sim.weekIndex(G)===12)
+      showToast('転職した担当者から指名案件です。確認まで等速になります');
+    else if (slowForOffer() && G.serviceOrders.at(-1)?.expiresWeek-sim.weekIndex(G)===4)
       showToast('修理・補給の依頼です。確認まで一時的に等速になります');
     res.completedSpots.forEach(spot => {
       SFX.coin();

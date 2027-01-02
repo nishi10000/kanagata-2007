@@ -1258,3 +1258,108 @@ test('旧社員の不明な年齢を補わず、旧退職者のIDを予約。年
   assert.strictEqual(sim.chronicle(old).filter(e=>e.category==='納品').length,1);
   assert.strictEqual(sim.chronicle(sim.createInitialState(old)).length,1);
 });
+
+function referralShop() {
+  const g=veteranShop(2);
+  g.unlockedOems.g2=true;
+  advanceLife(g,96);
+  return reloadLedger(g);
+}
+
+test('個人信頼と購買課長の交渉優遇は会社評価と独立。受注時の担当を交代後も保持',()=>{
+  const g=veteranShop(2), b=sim.buyer(g,'g1');
+  assert.strictEqual(b.score,2);
+  assert.strictEqual(b.role,'購買課長');
+  const d={...g.draft,negotiated:true};
+  const q=sim.previewNewProjectQuote(g,d);
+  const normal=sim.previewNewProjectQuote(g,g.draft);
+  assert.ok(Math.abs(q.baseContractPay-normal.baseContractPay*1.17)<=1);
+  const rep=g.clientRep.g1;
+  g.year=2;g.month=12;g.week=4;
+  const p=sim.startMainProject(g,d).project;
+  assert.strictEqual(p.baseContractPay,q.baseContractPay);
+  advanceLife(g,1);
+  assert.strictEqual(g.clientRep.g1,rep);
+  assert.strictEqual(sim.buyer(g,'g1').score,0);
+  assert.notStrictEqual(sim.buyer(g,'g1').name,b.name);
+  p.phase='tryout';p.elapsedWeeks=p.deadlineWeeks+1;
+  const h=sim.finishProject(g,p).record;
+  assert.strictEqual(h.quoteAtOrder.buyerName,b.name);
+  assert.strictEqual(g.contacts[b.key].score,1);
+  assert.strictEqual(sim.buyer(g,'g1').score,0);
+  advanceLife(g,12);
+  assert.ok(!g.contacts[b.key].destination);
+});
+
+test('異動後12週で転職し、認定取得後に一度だけ提示。見積プレビューは状態を変えない',()=>{
+  const g=veteranShop(2);
+  advanceLife(g,95);
+  assert.ok(!g.contacts['g1-0'].destination);
+  advanceLife(g,1);
+  assert.strictEqual(g.contacts['g1-0'].destination,'g2');
+  assert.ok(!g.referral);
+  g.unlockedOems.g2=true;
+  advanceLife(g,1);
+  const a=g.referral,before=JSON.stringify(g);
+  const q=sim.previewNewProjectQuote(g,a.draft);
+  assert.strictEqual(a.terms.baseContractPay,Math.round(q.baseContractPay*1.15));
+  for(let i=0;i<20;i++)assert.ok(sim.referralQuote(g).forecast);
+  assert.strictEqual(JSON.stringify(g),before);
+  const preview=sim.referralQuote(g);
+  assert.ok(sim.answerReferral(g,a.key,'accept'));
+  assert.strictEqual(g.money,preview.cash);
+  assert.strictEqual(g.projects[0].initialProfit,preview.forecast.estProfit);
+  assert.strictEqual(g.projects[0].quoteAtOrder.referredBy,g.contacts[a.key].name);
+  assert.strictEqual(g.projects[0].oemId,'g2');
+  const saved=reloadLedger(g);
+  assert.ok(!sim.answerReferral(saved,a.key,'accept'));
+  assert.strictEqual(saved.projects.length,1);
+  const p=saved.projects[0];
+  p.phase='tryout';p.bugs=0;
+  const h=sim.finishProject(saved,p).record;
+  assert.strictEqual(h.quoteAtOrder.sourceDie,a.source);
+  assert.strictEqual(saved.contacts[h.quoteAtOrder.buyerKey].origin,'g2');
+  assert.strictEqual(saved.contacts[a.key].orders,2);
+});
+
+test('指名の満枠・認定なし・資金不足・古い回答を拒否し、期限内の条件を固定',()=>{
+  for(const block of ['capacity','money','locked','wrongKey']) {
+    const g=referralShop(), a=g.referral;
+    if(block==='capacity'){sim.startMainProject(g);sim.startMainProject(g);}
+    if(block==='money')g.money=-10000;
+    if(block==='locked')g.unlockedOems.g2=false;
+    const before=JSON.stringify(g);
+    assert.ok(!sim.answerReferral(g,block==='wrongKey'?'wrong':a.key,'accept'));
+    assert.strictEqual(JSON.stringify(g),before);
+  }
+  const g=referralShop(), a=g.referral;
+  const frozen=JSON.stringify(a.terms);
+  g.clientRep.g2+=100;
+  advanceLife(g,11);
+  assert.strictEqual(JSON.stringify(g.referral.terms),frozen);
+  assert.ok(sim.answerReferral(g,a.key,'accept'));
+  assert.strictEqual(g.projects[0].baseContractPay,a.terms.baseContractPay);
+});
+
+test('指名の辞退と失効は信用不変で再発なし。旧セーブから担当を推測せず周回で履歴を初期化',()=>{
+  for(const choice of ['decline','expire']){
+    const g=referralShop(), a=g.referral,rep={...g.clientRep},trust=g.trust;
+    if(choice==='decline')assert.ok(sim.answerReferral(g,a.key,choice));
+    else advanceLife(g,12);
+    assert.strictEqual(g.contacts[a.key].outcome,choice);
+    assert.deepStrictEqual(g.clientRep,rep);
+    assert.strictEqual(g.trust,trust);
+    assert.ok(!sim.answerReferral(g,a.key,'accept'));
+    advanceLife(g,50);
+    assert.strictEqual(g.referral,null);
+    assert.deepStrictEqual(sim.createInitialState(g).contacts,{});
+  }
+  const g=dieShop();
+  delete g.contacts; delete g.referral; delete g.history[0].quoteAtOrder.buyerKey;
+  const old=reloadLedger(g);
+  assert.deepStrictEqual(old.contacts,{});
+  assert.strictEqual(old.referral,null);
+  const broken=referralShop();
+  broken.referral.terms.upfrontPay++;
+  assert.throws(()=>reloadLedger(broken),/Invalid referral/);
+});

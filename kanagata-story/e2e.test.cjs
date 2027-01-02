@@ -1082,6 +1082,45 @@ async function runE2E() {
     await saveShot('chronicle.png');
     console.log('PASS E2E 20: promotion, mentorship, spin-off, repair partner, eight-year call, rehire and chronicle');
 
+    await seedLife(`const job=s.startMainProject(g).project;
+      job.phase='tryout';job.progress=100;job.bugs=0;
+      s.finishProject(g,job);
+      g.milestoneQueue=[];g.speed=4;`);
+    await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("購買課長")'));
+    await press('#modal-close');
+    await advanceSaved(84);
+    await reloadGame(); await press('#btn-title-continue');
+    assert.ok(!(await saved()).referral);
+    await press('#dock-equip'); await press('[data-et=oem]'); await press('#buyers summary');
+    assert.ok(await evalJs('document.querySelector("#buyers").innerText.includes("認定が必要")'));
+    await saveShot('buyers.png');
+    await press('[data-buyoem=g2]'); await press('#modal-close');
+    await advanceSaved(1);
+    await reloadGame(); await press('#btn-title-continue');
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
+    const offer=(await saved()).referral;
+    assert.strictEqual(offer.draft.oemId,'g2');
+    await press('#inbox');
+    assert.ok(await evalJs('document.querySelector(".referral").innerText.includes("D-0002")'));
+    assert.ok(await evalJs('document.querySelector("#modal-body").scrollWidth<=document.querySelector("#modal-body").clientWidth+1'));
+    await saveShot('referral.png');
+    await evalJs('window.saveRef=Storage.prototype.setItem; Storage.prototype.setItem=()=>{throw Error("quota")}');
+    await press('[data-refer=accept]');
+    assert.strictEqual((await saved()).projects.length,0);
+    await evalJs('Storage.prototype.setItem=window.saveRef');
+    await press('[data-refer=accept]'); await press('[data-assign]');
+    await reloadGame(); await press('#btn-title-continue');
+    const ordered=await saved();
+    assert.strictEqual(ordered.referral,null);
+    assert.strictEqual(ordered.projects.length,1);
+    assert.strictEqual(ordered.projects[0].baseContractPay,offer.terms.baseContractPay);
+    assert.strictEqual(ordered.projects[0].quoteAtOrder.sourceDie,'D-0002');
+    await press('#dock-info'); await press('[data-it=hist]'); await press('#chronicle'); await press('[data-category="顧客"]');
+    assert.ok(await evalJs('document.querySelector("#story-rows").innerText.includes("指名案件を受注")'));
+    await saveShot('referral-story.png');
+    console.log('PASS E2E 21: promotion, transfer, certification, referral, storage retry and customer timeline');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

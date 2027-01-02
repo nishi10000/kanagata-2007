@@ -600,3 +600,11 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 .story-entry::before { content:''; position:absolute; left:-7px; top:10px; width:7px; height:7px; border:2px solid #214c80; background:#ffcd68; }
 .story-entry small { font-weight:bold; color:#305882; }
 .career-bio { padding:5px; background:white; border-bottom:1px solid #bdd0e7; }
+
+/* 購買担当と転職先からの指名 */
+.buyer-history { margin-top:6px; padding:6px 0; border-top:1px dashed #90a9c5; color:#193c64; font-size:12px; }
+.ops.referral { border-left-color:#97601d; background:#fff9e8; }
+.referral-title { background:#244e79; color:#fff; padding:5px 8px; margin-bottom:5px; font-weight:bold; }
+.referral p { border-left:3px solid #d5a448; margin:6px 0; padding:4px 7px; background:#fff; }
+.referral .ledger-line { flex-wrap:wrap; font-size:12px; }
+#story-filters button { padding-inline:2px; min-width:0; }

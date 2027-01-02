@@ -155,6 +155,7 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       journal: [{week:12,category:'会社',text:'町工場で創業',ids:[1,2]}],
+      contacts: {}, referral: null,
       serviceOrders: [], handoffs: [], retirees: [], vendorStats: {}, vendorIndex: 0,
       dies: {}, nextEventSeq: 1,
       companyName: '浜風金型工業',
@@ -606,6 +607,7 @@
           (['shipping','transferred'].includes(state) && G.transfer?.dieId!==id)) throw new Error('Invalid die state');
     }
 
+    checkContacts(G);
     // Migration to v8 difficulty system: small 4x4 shops start at ★1 small parts (unless actively working on outer panels)
     if (prevSchema < 8 && G.factoryLv === 0) {
       const activeOuter = new Set(G.projects.filter(p => p.type === 'main').map(p => p.partId));
@@ -1290,6 +1292,7 @@
     if (opts.previewOnly) return { ok: true, forecast };
     p.dieId = dieNumber(p.id);
     p.quoteAtOrder = {
+      buyerKey: buyer(G,d.oemId).key, buyerName: buyer(G,d.oemId).name,
       negotiatedBy: deal?.name || null,
       orderWeek: weekIndex(G), deadlineWeeks, baseContractPay, upfrontPay,
       policyId: p.policyId, treatmentId: p.treatmentId, dirs: { ...p.dirs },
@@ -1780,6 +1783,7 @@
       comboRank: p.comboRank
     };
     G.dies[p.dieId] = { sourceProjectId: p.id, state: 'active', lastServiceWeek: null };
+    recordBuyer(G,record);
     G.history.unshift(record);
     G.projects = G.projects.filter(x => x.id !== p.id);
     if (G.activeProjId === p.id) G.activeProjId = G.projects[0]?.id ?? null;
@@ -2444,13 +2448,122 @@
     {name:'立会加工所', rate:1.25, risk:3},
     {name:'共同加工便', rate:0.85, risk:30}
   ];
-  function buyer(G, id) {
-    const i = (Math.floor(weekIndex(G)/96) + id.charCodeAt(id.length-1)) % 3;
-    return [
-      {name:'林', want:'価格重視', pay:0.92, weeks:3},
-      {name:'西野', want:'短納期', pay:1.12, weeks:-2},
-      {name:'森', want:'早期立上げ', pay:1.06, weeks:-1}
-    ][i];
+  // A buyer is identified by the employer and posting at the time of the order.
+  // Corporate rank stays with the OEM even after the buyer leaves.
+  const buyerNames = ['西野','森','林','三宅','藤井','原田','安田','大橋','関','矢野','村瀬','水野'];
+  function buyer(G,id,week=weekIndex(G)) {
+    const term=Math.floor(week/96), office=getOem(id).tier-1;
+    const key=id+'-'+term, person=G.contacts[key];
+    const profile=[
+      {want:'価格重視',pay:0.92,weeks:3},
+      {want:'短納期',pay:1.12,weeks:-2},
+      {want:'早期立上げ',pay:1.06,weeks:-1}
+    ][(term+office+1)%3];
+    const name=buyerNames[(term*5+office)%buyerNames.length];
+    return {...profile,key,name,until:(term+1)*96,score:person?.score||0,
+      role:person?.promoted?'購買課長':'購買担当',pay:profile.pay+(person?.promoted?0.05:0)};
+  }
+  function recordBuyer(G,h) {
+    const q=h.quoteAtOrder;
+    if (!q?.buyerKey) return;
+    const b=buyer(G,h.oemId,q.orderWeek);
+    const c=G.contacts[b.key] ||= {key:b.key,name:b.name,origin:h.oemId,until:b.until,
+      score:0,orders:0,onTime:0};
+    c.orders++;
+    const before=c.score;
+    c.score=Math.max(0,Math.min(5,c.score+(h.delayed?-1:1)));
+    if (!h.delayed) {
+      c.onTime++;
+      c.source=h.dieId;
+    }
+    let note=b.name+'氏の信頼 '+before+' → '+c.score+' / 5';
+    if (c.score>=2 && !c.promoted && weekIndex(G)<c.until) {
+      c.promoted=true;
+      note+=' ／ 購買課長に昇進！ 交渉時の単価補正＋5ポイント';
+      remember(G,'顧客',getOem(c.origin).makerName+'の'+c.name+'氏が購買課長に昇進');
+    }
+    h.buyerNote=note;
+  }
+  function tickBuyers(G,res) {
+    const now=weekIndex(G);
+    if (G.referral && now>=G.referral.expires) answerReferral(G,G.referral.key,'expire');
+    for (const c of Object.values(G.contacts)) {
+      if (c.outcome || now<c.until) continue;
+      if (!c.moved) {
+        c.moved=true;
+        const message=getOem(c.origin).makerName+'の'+c.name+'氏が社内異動。後任は'+buyer(G,c.origin,c.until).name+'氏';
+        remember(G,'顧客',message);
+        res.triggers.push(message);
+      }
+      if (now<c.until+12 || c.score<2 || !c.source) continue;
+      if (!c.destination) {
+        const candidates=OEMS.filter(o=>o.id!==c.origin && o.year<=G.year);
+        const dest=candidates.find(o=>G.unlockedOems[o.id]) || candidates[0];
+        if (!dest) continue;
+        c.destination=dest.id;
+        const message=c.name+'氏が'+dest.makerName+'に転職'+(G.unlockedOems[dest.id]?'':'。認定取得で紹介案件の候補に');
+        remember(G,'顧客',message);
+        res.triggers.push(message);
+      }
+      if (G.referral || !G.unlockedOems[c.destination] || now<(G.nextReferralWeek||0)) continue;
+      const source=G.history.find(h=>h.dieId===c.source);
+      if (!source || !G.unlockedParts[source.partId] || !G.unlockedMethods[source.methodId]) continue;
+      const draft={oemId:c.destination,methodId:source.methodId,partId:source.partId,
+        policyId:'normal',treatmentId:'none',dirs:{...source.quoteAtOrder.dirs}};
+      const q=previewNewProjectQuote(G,draft);
+      const pay=Math.round(q.baseContractPay*1.15);
+      G.referral={key:c.key,source:c.source,draft,expires:now+12,terms:{baseContractPay:pay,
+        upfrontPay:Math.round(pay*0.25),materialCost:q.materialCost,deadlineWeeks:q.deadlineWeeks}};
+      const msg=c.name+'氏から転職先の指名案件。'+c.source+'の実績で単価＋15%';
+      remember(G,'顧客',msg);
+      res.triggers.push(msg);
+    }
+  }
+  function referralQuote(G) {
+    const a=G.referral;
+    if (!a) return null;
+    const result=startMainProject(G,a.draft,{...a.terms,previewOnly:true,ignoreFunds:true});
+    const cash=G.money+a.terms.upfrontPay-a.terms.materialCost;
+    const reason=!G.unlockedOems[a.draft.oemId]?'認定が必要':!result.ok?result.reason:
+      cash<getFactory(G).creditLimit?'与信限度額を超えます':'';
+    return {cash,reason,forecast:result.forecast};
+  }
+  function answerReferral(G,key,choice) {
+    const a=G.referral;
+    if (!a || a.key!==key || (weekIndex(G)>=a.expires)!==(choice==='expire')) return false;
+    const c=G.contacts[key];
+    if (choice==='accept') {
+      if (referralQuote(G).reason) return false;
+      const result=startMainProject(G,a.draft,a.terms);
+      if (!result.ok) return false;
+      const p=result.project;
+      p.title='【指名】'+p.title;
+      p.quoteAtOrder.referredBy=c.name;
+      p.quoteAtOrder.sourceDie=a.source;
+      c.orderId=p.dieId;
+    } else if (!['decline','expire'].includes(choice)) return false;
+    c.outcome=choice;
+    remember(G,'顧客',c.name+'氏の指名案件を'+(choice==='accept'?'受注 '+c.orderId:choice==='decline'?'辞退':'期限満了で終了'));
+    G.referral=null;
+    G.nextReferralWeek=weekIndex(G)+8;
+    return true;
+  }
+  function checkContacts(G) {
+    if (!G.contacts || typeof G.contacts!=='object' || Array.isArray(G.contacts)) throw new Error('Invalid contacts');
+    for (const [key,c] of Object.entries(G.contacts)) {
+      if (!OEMS.some(o=>o.id===c.origin) || !Number.isSafeInteger(c.until) || c.until<96 ||
+          buyer(G,c.origin,c.until-1).key!==key || key!==c.key || !Number.isInteger(c.score) ||
+          c.score<0 || c.score>5 || (c.destination && !OEMS.some(o=>o.id===c.destination && o.id!==c.origin)))
+        throw new Error('Invalid buyer');
+    }
+    const a=G.referral;
+    if (!a) return;
+    const c=G.contacts[a.key],h=G.history.find(x=>x.dieId===a.source);
+    if (!c || c.outcome || c.destination!==a.draft.oemId || !G.unlockedOems[c.destination] ||
+        !h || h.oemId!==c.origin || h.partId!==a.draft.partId || h.methodId!==a.draft.methodId ||
+        ![a.expires,a.terms.baseContractPay,a.terms.upfrontPay,a.terms.deadlineWeeks,a.terms.materialCost]
+          .every(n=>Number.isSafeInteger(n)&&n>=0) || a.terms.upfrontPay!==Math.round(a.terms.baseContractPay*0.25))
+      throw new Error('Invalid referral');
   }
   function variance(h) {
     const q = h.quoteAtOrder;
@@ -2662,6 +2775,7 @@
   }
   function tickOperations(G,res) {
     const now=weekIndex(G);
+    tickBuyers(G,res);
     if (G.departure && now>=G.departure.week) {
       const s=G.staff.find(x=>x.id===G.departure.id);
       if (s && G.staff.length>1) {
@@ -2730,6 +2844,7 @@
 
   KG.sim = {
     career, canTeach, alumni, partner, partnerCost, rehireReason, remember, chronicle,
+    referralQuote, answerReferral,
     weekIndex, buyer, vendors, variance, previousDie, workedOn, knows, personnel,
     contracted, answerService, previewService, serviceBalance, routes, moveDie,
     SAVE_KEY, SCHEMA_VERSION,
