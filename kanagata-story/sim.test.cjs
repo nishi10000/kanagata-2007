@@ -913,3 +913,94 @@ test('新しい版、重複ID、不正な収支、履歴と台帳の不一致は
   g.history[0].profit++;
   assert.throws(() => reloadLedger(g));
 });
+
+test('工程の指名と実際の配属を区別し、同じ社員を複数案件に二重計上しない', () => {
+  const g = sim.createInitialState();
+  const a = sim.startMainProject(g).project, b = sim.startMainProject(g).project;
+  const [lead, worker] = g.staff;
+  assert.ok(sim.assignPhaseLead(g, a, 'design', lead.id));
+  assert.strictEqual(a.leadMult, 1.25);
+  assert.ok(sim.assignPhaseLead(g, b, 'design', lead.id));
+  assert.strictEqual(b.leadMult, 0.7);
+  lead.assignedProjId = b.id;
+  worker.assignedProjId = a.id;
+  sim.stepWeek(g, {rng: () => 0.9});
+  assert.deepStrictEqual(a.phaseLeads.design, {staffId: lead.id, name: lead.name});
+  assert.deepStrictEqual(a.workByPhase.design.byStaff, {[worker.id]: {name: worker.name, weeks: 1}});
+  assert.strictEqual(b.workByPhase.design.byStaff[lead.id].weeks, 1);
+  assert.strictEqual(a.workByPhase.design.personWeeks + b.workByPhase.design.personWeeks, 2);
+});
+
+test('40%境界は設計週。外注で40%と80%を飛び越えても架空の人週を作らない', () => {
+  const g = sim.createInitialState();
+  const p = sim.startMainProject(g).project;
+  p.progress = 39;
+  sim.stepWeek(g, {rng: () => 0.9});
+  assert.strictEqual(p.phase, 'machining');
+  assert.deepStrictEqual(Object.keys(p.workByPhase), ['design']);
+  assert.strictEqual(p.workByPhase.design.workedWeeks, 1);
+  assert.strictEqual(p.workByPhase.design.personWeeks, 2);
+
+  const other = sim.createInitialState();
+  const q = sim.startMainProject(other).project;
+  q.progress = 35;
+  for (let i = 0; i < 2; i++) assert.ok(sim.applyOutsource(other, q.id, 'pro_5ax', () => 0.99).ok);
+  assert.strictEqual(q.phase, 'finishing');
+  assert.deepStrictEqual(q.workByPhase, {});
+  sim.assignPhaseLead(other, q, 'machining', other.staff[0].id);
+  sim.assignPhaseLead(other, q, 'finishing', other.staff[1].id);
+  const restored = reloadLedger(other).projects[0];
+  assert.strictEqual(restored.phaseLeads.machining.name, other.staff[0].name);
+  assert.strictEqual(restored.phaseLeads.finishing.name, other.staff[1].name);
+  assert.deepStrictEqual(restored.workByPhase, {});
+});
+
+test('外注待ち・保留・人員不足を別々に数え、停止中は記録しない', () => {
+  const g = sim.createInitialState();
+  const p = sim.startMainProject(g).project;
+  g.paused = true;
+  sim.stepWeek(g);
+  assert.deepStrictEqual(p.workByPhase, {});
+  g.paused = false;
+  p.priority = 'hold'; p.waitWeeks = 1;
+  sim.stepWeek(g); sim.stepWeek(g);
+  p.priority = 'normal'; g.staff = [];
+  sim.stepWeek(g);
+  assert.deepStrictEqual(p.workByPhase.design, {workedWeeks:0, personWeeks:0, byStaff:{},
+    holdWeeks:1, vendorWaitWeeks:1, unstaffedWeeks:1});
+  assert.strictEqual(p.elapsedWeeks, 3);
+});
+
+test('旧版9は過去の指名を推定せず、再開後のトライ人週を納品時に独立保存', () => {
+  const old = sim.createInitialState();
+  const p = sim.startMainProject(old).project;
+  p.phase = 'tryout'; p.progress = 100; p.bugs = 2; p.elapsedWeeks = 7;
+  p.leadId = old.staff[0].id;
+  delete p.phaseLeads; delete p.workByPhase; delete p.workStartElapsed;
+  let g = reloadLedger(old);
+  sim.stepWeek(g, {rng: () => 0.9});
+  g = reloadLedger(g);
+  const active = g.projects[0], worker = g.staff[0];
+  const {record} = sim.stepWeek(g, {rng: () => 0.9}).completedMains[0];
+  assert.strictEqual(record.workStartElapsed,7);
+  assert.strictEqual(record.elapsedWeeks,9);
+  assert.deepStrictEqual(record.phaseLeads,{});
+  assert.strictEqual(record.workByPhase.tryout.workedWeeks,2);
+  assert.strictEqual(record.workByPhase.tryout.personWeeks,4);
+  const name = worker.name;
+  worker.name = '変更後';
+  active.workByPhase.tryout.byStaff[worker.id].weeks++;
+  assert.deepStrictEqual(reloadLedger(g).history[0].workByPhase.tryout.byStaff[worker.id],{name,weeks:2});
+});
+
+test('強行出荷では未作業のトライを加算せず、退職した指名者の氏名を保持', () => {
+  const g = sim.createInitialState(), p = sim.startMainProject(g).project;
+  const staff = g.staff[0], name = staff.name;
+  sim.assignPhaseLead(g,p,'finishing',staff.id);
+  p.phase = 'tryout'; p.progress = 100; p.bugs = 3;
+  const {record} = sim.finishProject(g,p);
+  p.phaseLeads.finishing.name = '変更後';
+  g.staff.shift();
+  assert.strictEqual(record.workByPhase.tryout, undefined);
+  assert.strictEqual(reloadLedger(g).history[0].phaseLeads.finishing.name,name);
+});

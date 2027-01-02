@@ -698,9 +698,8 @@
     openModal(title, `<div class="card-list">${list}</div>`, '', false);
     mBody.querySelectorAll('[data-assign]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap();
-      const id = parseInt(btn.dataset.assign, 10), isPrev = id === G.lastAssignedId;
-      p.leadId = id; p.leadMult = isPrev ? 0.7 : 1.25;
-      G.lastAssignedId = id;
+      const id = parseInt(btn.dataset.assign, 10);
+      if (!sim.assignPhaseLead(G, p, phase, id)) return;
       saveGame();
       const st = G.staff.find(x => x.id === id);
       if (st) { st.fire = 2.5; st.bubble = 'まかせろ!'; st.bubbleT = 2.0; }

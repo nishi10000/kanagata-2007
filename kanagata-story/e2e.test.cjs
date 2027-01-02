@@ -229,6 +229,13 @@ async function runE2E() {
     assert.ok(assignTitle.includes('機械加工担当'), `expected machining assign modal after DR, got ${assignTitle}`);
     await evalJs(`document.querySelector('[data-assign]').click()`);
     await sleep(200);
+    const leads = await evalJs(`(() => {
+      const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
+      const p = g.projects.find(x => x.id === g.activeProjId);
+      return p.phaseLeads;
+    })()`);
+    assert.ok(leads.design?.name && leads.machining?.name, 'design and machining leads must survive assignment');
+    assert.notStrictEqual(leads.design.staffId, leads.machining.staffId);
     console.log('PASS E2E 4: 外注ジャンプ40%跨ぎでのDR→加工担当指名連鎖');
 
     // 5. Rush offer badge -> modal -> accept overflow 3rd project
@@ -478,6 +485,9 @@ async function runE2E() {
     await evalJs("document.getElementById('btn-title-continue').click()");
     assert.strictEqual(await evalJs("document.getElementById('modal-title').textContent"), auditTitle);
     assert.strictEqual(await evalJs("JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)).history.length"), 1);
+    const trial = await evalJs('JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)).history[0].workByPhase.tryout');
+    assert.strictEqual(trial.workedWeeks, 1);
+    assert.strictEqual(trial.personWeeks, 2);
     // Wait for audit scoring animation to enable OK button (4 * 280ms = 1120ms)
     await sleep(1350);
     await saveShot('audit_gauges_375.png');
@@ -896,6 +906,7 @@ async function runE2E() {
       g.introShown = true; g.paused = true; g.tutDone = true;
       const p = KG.sim.startMainProject(g).project;
       g.schemaVersion = 8; delete g.dies; delete g.nextEventSeq;
+      delete p.workByPhase; delete p.phaseLeads; delete p.workStartElapsed;
       delete p.quoteAtOrder; delete p.dieId; delete p.partialRecord;
       p.phase='tryout'; p.progress=100; p.bugs=1;
       g.milestoneQueue=[];
@@ -913,6 +924,7 @@ async function runE2E() {
     assert.deepStrictEqual(Object.keys(delivered.dies),['D-0001']);
     assert.strictEqual(delivered.history[0].quoteAtOrder,null);
     assert.ok(delivered.history[0].partialRecord);
+    assert.deepStrictEqual(delivered.history[0].workByPhase, {}, 'shipping immediately adds no fictitious trial work');
     await reloadGame(); await press('#btn-title-continue');
     const resumed = await saved();
     assert.strictEqual(resumed.history.length,1);

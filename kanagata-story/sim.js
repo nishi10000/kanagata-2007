@@ -250,6 +250,51 @@
       throw new Error('Invalid order estimate');
   }
 
+  // The phase in a queued assignment can differ from p.phase after an outsource jump.
+  function assignPhaseLead(G, p, phase, staffId) {
+    const staff = G.staff.find(s => s.id === staffId);
+    if (!staff || !G.projects.includes(p) || p.type !== 'main' ||
+        !['design', 'machining', 'finishing'].includes(phase)) return false;
+    p.phaseLeads[phase] = { staffId, name: staff.name };
+    p.leadId = staffId;
+    p.leadMult = staffId === G.lastAssignedId ? 0.7 : 1.25;
+    G.lastAssignedId = staffId;
+    return true;
+  }
+
+  // Store aggregates only. Older saves have no evidence of who worked in earlier weeks.
+  function copyWorkRecord(p) {
+    const phaseLeads = {}, workByPhase = {};
+    for (const phase of ['design', 'machining', 'finishing', 'tryout']) {
+      const lead = p.phaseLeads?.[phase];
+      if (lead) phaseLeads[phase] = { staffId: lead.staffId, name: lead.name };
+      const row = p.workByPhase?.[phase];
+      if (!row) continue;
+      workByPhase[phase] = {
+        ...row,
+        byStaff: Object.fromEntries(Object.entries(row.byStaff).map(([id, entry]) => [id, { ...entry }]))
+      };
+    }
+    return { phaseLeads, workByPhase, workStartElapsed: p.workStartElapsed ?? (p.elapsedWeeks || 0) };
+  }
+
+  function recordWorkWeek(p, assigned) {
+    const row = p.workByPhase[p.phase] ||= {
+      workedWeeks: 0, personWeeks: 0, byStaff: {},
+      holdWeeks: 0, vendorWaitWeeks: 0, unstaffedWeeks: 0
+    };
+    // Match stepWeek's precedence so each elapsed week is counted exactly once.
+    if (p.waitWeeks > 0) { row.vendorWaitWeeks++; return; }
+    if (p.priority === 'hold') { row.holdWeeks++; return; }
+    if (!assigned.length) { row.unstaffedWeeks++; return; }
+    row.workedWeeks++;
+    row.personWeeks += assigned.length;
+    for (const staff of assigned) {
+      const member = row.byStaff[staff.id] ||= { name: staff.name, weeks: 0 };
+      member.weeks++;
+    }
+  }
+
   function normalizeProject(raw, fallbackId) {
     const id = raw.id || fallbackId || 1;
     if (raw.type === 'spot') {
@@ -301,6 +346,7 @@
         form: raw.stats?.form || 0
       },
       bugs: raw.bugs || 0,
+      ...copyWorkRecord(raw),
       leadId: raw.leadId || null,
       leadMult: raw.leadMult || 1.0,
       challengeDone: !!raw.challengeDone,
@@ -459,6 +505,9 @@
         fire: s.fire || 0, bubble: s.bubble || '', bubbleT: s.bubbleT || 0
       };
     });
+
+    // Legacy hires must not reuse an ID already held by another employee.
+    for (const staff of G.staff) G.nextStaffId = Math.max(G.nextStaffId, staff.id + 1);
 
     // Migrate legacy single G.project -> G.projects[]
     const rawProjects = Array.isArray(parsed.projects) ? parsed.projects.filter(Boolean) :
@@ -1662,6 +1711,7 @@
 
     const record = {
       projectId: p.id, dieId: p.dieId, deliveredWeek: weekIndex(G),
+      elapsedWeeks: p.elapsedWeeks, ...copyWorkRecord(p),
       partId: p.partId, methodId: p.methodId, policyId: p.policyId, treatmentId: p.treatmentId,
       quoteAtOrder: copyQuote(p.quoteAtOrder), partialRecord: p.partialRecord,
       year: G.year, month: G.month, title: p.title, oemId: p.oemId, oem: oem.name,
@@ -2090,6 +2140,8 @@
       }
 
       // Main project: deadline always advances (even when held!)
+      const assigned = projStaffMap.get(p.id) || [];
+      recordWorkWeek(p, assigned);
       p.elapsedWeeks = (p.elapsedWeeks || 0) + 1;
       if (p.waitWeeks > 0) {
         p.waitWeeks--;
@@ -2099,7 +2151,6 @@
       }
       if (p.priority === 'hold') return;
 
-      const assigned = projStaffMap.get(p.id) || [];
       p.laborCostAcc = (p.laborCostAcc || 0) + Math.max(4, Math.round(weeklyFixedShare / activeCount));
       if (assigned.length === 0) return;
 
@@ -2301,7 +2352,7 @@
     computeAuditPillars, estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource, outsourceCost, officeUpgrades, installOfficeUpgrade,
-    resolveWeeklyAssignments, trainStaff, checkUnlocks, checkMissions,
+    resolveWeeklyAssignments, assignPhaseLead, trainStaff, checkUnlocks, checkMissions,
     finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, pickContextualEvent, stepWeek, calcClearScore
   };
 
