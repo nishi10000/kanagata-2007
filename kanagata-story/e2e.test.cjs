@@ -1497,6 +1497,80 @@ async function runE2E() {
     assert.strictEqual(automatic.staff[0].leadRun.count,4);
     console.log('PASS E2E 39: automatic assignment weighs personal streak and energy');
 
+    // E2E 40: 玉成（製品測定5項目→調整→承認出荷→型台帳→次回見積の前回実績＆ノウハウ予測）
+    for (const width of [375, 320]) {
+      await send('Emulation.setDeviceMetricsOverride', { width, height: 667, deviceScaleFactor: 1, mobile: true }, sessionId);
+      await seedLife(`
+        g.factoryLv = 1; g.money = 12000; g.unlockedOems.g3 = true; g.unlockedParts.door = true;
+        g.unlockedMethods.tandem = true;
+        g.placed.push({ id: 50, type: 'press', c: 0, r: 4, rot: 0, lv: 1, cond: 100, addons: [] });
+        g.placed.push({ id: 51, type: 'cmm', c: 2, r: 4, rot: 0, lv: 1, cond: 100, addons: [] });
+        const d = { oemId: 'g3', methodId: 'tandem', partId: 'door', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs };
+        const door = s.startMainProject(g, d, { ignoreFunds: true }).project;
+        door.phase = 'tryout'; door.progress = 100; door.bugs = 0; door.gatesDone = { dr40: true, fin80: true, shot100: true };
+        s.ensureMaturation(g, door);
+        door.maturation.items.forEach(it => { it.acc = 80; });
+        door.maturation.acc = 80;
+        g.milestoneQueue = [];
+      `, 4);
+      await press('#btn-maturation');
+      await sleep(160);
+      const matInfo = await evalJs(`(() => {
+        const mb = document.getElementById('modal-body');
+        const rows = document.querySelectorAll('.meas-table tbody tr').length;
+        const methods = document.querySelectorAll('[data-mat-method]').length;
+        return {
+          title: document.getElementById('modal-title').textContent,
+          rows, methods,
+          overflowX: mb.scrollWidth > mb.clientWidth + 1,
+          hasReq: mb.textContent.includes('要求')
+        };
+      })()`);
+      assert.ok(matInfo.title.includes('製品測定・玉成'), matInfo.title);
+      assert.strictEqual(matInfo.rows, 5, 'must show 5 measurement items');
+      assert.strictEqual(matInfo.methods, 6, 'must show 6 maturation methods');
+      assert.strictEqual(matInfo.overflowX, false, 'maturation modal must not overflow at ' + width + 'px');
+      if (width === 375) {
+        await saveShot('gyokusei_modal_375.png');
+        const beforeAcc = await evalJs(`document.querySelector('.mat-acc-big').textContent`);
+        await press('[data-mat-method="hand_spot"]');
+        await sleep(120);
+        const afterAcc = await evalJs(`document.querySelector('.mat-acc-big').textContent`);
+        assert.notStrictEqual(afterAcc, beforeAcc, 'hand_spot must change product accuracy');
+        await press('[data-mat-method="shim"]');
+        await sleep(120);
+        // 仕上げて承認出荷 → 次回見積りの前回実績表示を確認
+        await evalJs(`(() => {
+          const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
+          const p = g.projects[0];
+          p.maturation.items.forEach(it => { it.acc = 96; });
+          p.maturation.acc = 96; p.maturation.busyWeeks = 0; p.maturation.pendingEffect = null;
+          localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
+        })()`);
+        await reloadGame(); await press('#btn-title-continue');
+        await press('#btn-maturation');
+        await sleep(120);
+        await press('#btn-mat-approve');
+        await sleep(1400);
+        await press('#btn-audit-ok');
+        await sleep(160);
+        await evalJs(`(() => {
+          const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
+          g.draft.oemId = 'g3'; g.draft.methodId = 'tandem'; g.draft.partId = 'door';
+          localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
+        })()`);
+        await reloadGame(); await press('#btn-title-continue');
+        await press('#dock-new');
+        await sleep(150);
+        await press('#previous summary');
+        const prevTxt = await evalJs(`document.getElementById('previous').textContent`);
+        assert.ok(prevTxt.includes('前回玉成') && prevTxt.includes('今回予測') && prevTxt.includes('玉成費'), prevTxt);
+        await saveShot('gyokusei_prev_quote_375.png');
+      }
+      await press('#modal-close');
+    }
+    console.log('PASS E2E 40: 玉成（製品測定5項目・6手法・承認出荷・前回実績＆ノウハウ予測・320/375px）');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

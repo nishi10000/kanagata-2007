@@ -138,4 +138,15 @@
 
 段階1C以降の追加項目も版9の初期値と統合する。修理は serviceOrders、継承は handoffs、退職予定は departure、外注実績は vendorStats、移管は transfer に記録する。tickOperations は週末に退職・移管・修理依頼を処理する。社内修理の精算は作業完了時に行う。履歴は新しい順に参照し、比較や一覧表示は該当画面を開いたときに行う。
 
+### 玉成（製品精度・測定・見込みノウハウ）実装仕様
+
+セーブ互換維持のため `SCHEMA_VERSION` は `9` のままとし、`p.matMode`・`p.maturation`・`h.maturation`・`G.dies[id].matQuality` はオプショナル正規化する。
+
+- **マスター定義（`data.js`）**: `MATURATION_TIERS`（★1〜5の基準精度・納期/単価/予算織り込み・初期モード）、`MEASUREMENT_SPECS`（カテゴリ別5測定項目と要求精度）、`MATURATION_METHODS`（6手法の費用・期間・軽微枠フラグ・効果）。
+- **コアAPI（`sim.js`）**: `computeMaturationKnowhow`、`computeTargetAccuracy`、`computeInitialAccuracy`、`getWeeklyTryThroughput`、`ensureMaturation`、`inspectMeasurements`、`getMaturationMethodQuote`、`applyMaturationMethod`、`setMaturationMode`、`approveMaturationDelivery`。
+- **収支恒等式の維持**: 玉成手法の直接費用は `p.reworkCost` に合算しつつ `p.maturation.matCost` に独立記録し、`quoteAtOrder` の整数恒等式（`revenue - material - extra - rework - labor === profit`）を厳守する。`quoteAtOrder.matBudget` には標準玉成予算目安を参考記録する。
+- **CMM連携**: `cmm` 未導入かつ★3以上では測定値にノイズ（±3%）が乗り、境界出荷時に客先差し戻しが発生し得る。`cmm` 導入で誤差ゼロ＆項目別推奨工法ヒントを表示する。
+- **玉成リーダー**: `validLeadRun` / `assignPhaseLead` の対象に `'tryout'` を含め、連続指名・気質倍率（`leadStyles`）をそのまま手仕上げ調整・週次当たり出しへ接続する。
+- **対策書・アフター連携**: 玉成副作用（焼き硬化・割れ再発）は `eventId: 'mat_drift'` として `incidentLog` に記録し、`writeReport` による対策書作成で副作用半減＆退職時の形式知保持+30%が働く。★3以上で高精度完全玉成した型は納品後に `設変・増産改修`（報酬260万）として帰ってくる。
+
 コード変更時はREADMEの構文検査・単体・E2Eを実行し、変更した配信ファイルのキャッシュ更新も確認する。

@@ -1704,3 +1704,152 @@ test('旧セーブの全社共通IDは捨て、進行中の補正と担当者は
   assert.strictEqual(r.projects[0].phaseLeads.design.staffId,1);
   assert.ok(r.staff.every(s=>sim.previewLead(s,'finishing').mult===1.25));
 });
+
+test('玉成：5項目測定・ノウハウ蓄積カーブ(1→2→3→10型目)と退職時の暗黙知喪失・継承保全', () => {
+  const g = sim.createInitialState();
+  g.money = 50000; g.rp = 200; g.factoryLv = 2;
+  g.unlockedOems.g3 = true; g.unlockedParts.door = true; g.unlockedMethods.tandem = true;
+  const draft = { oemId: 'g3', methodId: 'tandem', partId: 'door', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs };
+
+  // 1型目（未経験）
+  const accList = [];
+  for (let i = 1; i <= 10; i++) {
+    const pred = sim.computeInitialAccuracy(g, { ...draft, comboRank: 'S', stats: {} });
+    accList.push(pred.acc0);
+    const p = sim.startMainProject(g, draft, { ignoreFunds: true }).project;
+    sim.assignPhaseLead(g, p, 'tryout', g.staff[0].id);
+    p.phase = 'tryout'; p.progress = 100; p.bugs = 0;
+    const m = sim.ensureMaturation(g, p);
+    m.knowhowExtra = 0.25;
+    m.items.forEach(it => { it.acc = 96; });
+    sim.finishProject(g, p, () => 0.99);
+    g.milestoneQueue = [];
+  }
+  assert.ok(accList[0] <= 60, `1st door mold acc0 should start low, got ${accList[0]}`);
+  assert.ok(accList[1] > accList[0] + 10, `2nd mold should jump significantly: ${accList[0]} -> ${accList[1]}`);
+  assert.ok(accList[2] > accList[1], `3rd mold should improve further: ${accList[1]} -> ${accList[2]}`);
+  assert.ok(accList[9] >= 92, `10th mold should approach one-shot pass: ${accList[9]}`);
+
+  // 5測定項目チェック
+  const sample = sim.startMainProject(g, draft, { ignoreFunds: true }).project;
+  sample.phase = 'tryout'; sample.progress = 100;
+  const meas = sim.inspectMeasurements(g, sample);
+  assert.strictEqual(meas.items.length, 5);
+  assert.ok(meas.items.every(it => ['ok', 'warn', 'ng'].includes(it.status) && it.valueText.length > 0));
+
+  // 未継承退職で暗黙知が喪失し初回精度が低下、標準書・OJTで回復する
+  const beforeRetire = sim.computeMaturationKnowhow(g, 'door', 'g3', 'tandem');
+  assert.strictEqual(beforeRetire.lostTacitCount, 0);
+  g.staff = [{ id: 99, name: '新人', job: 'cad', jobLv: { cad: 1 }, des: 15, mac: 15, fin: 15, adj: 15, sal: 16, energy: 100, c: 1, r: 1, tc: 1, tr: 1 }];
+  const afterRetire = sim.computeMaturationKnowhow(g, 'door', 'g3', 'tandem');
+  assert.ok(afterRetire.lostTacitCount >= 1);
+  assert.ok(afterRetire.effectiveK < beforeRetire.effectiveK * 0.5);
+  assert.ok(afterRetire.knowhowBonus < beforeRetire.knowhowBonus);
+
+  // 標準書(0.35+0.20=0.55) → 対策書(0.35+0.30=0.65) → 両方(0.85) で段階的に保全
+  g.manual = true;
+  const withManual = sim.computeMaturationKnowhow(g, 'door', 'g3', 'tandem');
+  assert.ok(withManual.effectiveK > afterRetire.effectiveK);
+
+  g.manual = false;
+  g.reports['tandem:door:mat_drift'] = { dieId: g.history[0].dieId, week: 12, uses: 0 };
+  const withReport = sim.computeMaturationKnowhow(g, 'door', 'g3', 'tandem');
+  assert.ok(withReport.effectiveK > withManual.effectiveK);
+
+  g.manual = true;
+  const withBoth = sim.computeMaturationKnowhow(g, 'door', 'g3', 'tandem');
+  assert.ok(withBoth.effectiveK > withReport.effectiveK);
+});
+
+test('玉成：6手法・トライ回転数・特採交渉・CMM誤差差し戻し・玉成リーダー気質', () => {
+  const g = sim.createInitialState();
+  g.money = 10000; g.factoryLv = 1;
+  g.unlockedOems.g2 = true; g.unlockedParts.inner_panel = true;
+  // 外部プレス借用は週1回、自社プレスは週2回、スポッティング併設で週3回
+  assert.strictEqual(sim.getWeeklyTryThroughput(g), 1);
+  g.placed.push({ id: 50, type: 'press', c: 0, r: 4, rot: 0, lv: 1, cond: 100, addons: [] });
+  assert.strictEqual(sim.getWeeklyTryThroughput(g), 2);
+  g.placed.push({ id: 51, type: 'spotting_press', c: 2, r: 4, rot: 0, lv: 1, cond: 100, addons: [] });
+  assert.strictEqual(sim.getWeeklyTryThroughput(g), 3);
+
+  // ★2インナパネルは納期・単価に玉成織り込みあり
+  const q1 = sim.previewNewProjectQuote(g, { oemId: 'g1', methodId: 'single', partId: 'bracket', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs });
+  const q2 = sim.previewNewProjectQuote(g, { oemId: 'g1', methodId: 'single', partId: 'inner_panel', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs });
+  assert.ok(q2.deadlineWeeks >= q1.deadlineWeeks + 3);
+
+  // 玉成リーダー（tryout）連続指名・気質倍率
+  const p = sim.startMainProject(g, { oemId: 'g2', methodId: 'single', partId: 'inner_panel', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs }, { ignoreFunds: true }).project;
+  assert.ok(sim.assignPhaseLead(g, p, 'tryout', g.staff[0].id));
+  assert.strictEqual(p.phaseLeads.tryout.staffId, g.staff[0].id);
+  p.phase = 'tryout'; p.progress = 100; p.bugs = 0;
+  const m = sim.ensureMaturation(g, p);
+  m.items.forEach(it => { it.acc = 72; it.noise = 0; });
+  m.busyWeeks = 0;
+  const money0 = g.money;
+
+  // シム調整 & 手仕上げ調整は軽微枠で即時反映（週3回まで）
+  const rShim = sim.applyMaturationMethod(g, p.id, 'shim', () => 0.99);
+  assert.strictEqual(rShim.ok, true);
+  assert.strictEqual(rShim.instant, true);
+  assert.strictEqual(p.reworkCost, 3);
+  assert.strictEqual(m.matCost, 3);
+  assert.strictEqual(g.money, money0 - 3);
+  const rHand = sim.applyMaturationMethod(g, p.id, 'hand_spot', () => 0.99);
+  assert.strictEqual(rHand.ok, true);
+  assert.strictEqual(rHand.instant, true);
+  assert.ok(m.acc > 72);
+
+  // 肉盛り再加工は複数週→stepWeek消化で完了反映
+  const rWeld = sim.applyMaturationMethod(g, p.id, 'weld_rework', () => 0.99);
+  assert.strictEqual(rWeld.ok, true);
+  assert.strictEqual(rWeld.queued, true);
+  const accBeforeWeld = m.acc;
+  for (let w = 0; w < rWeld.weeks; w++) sim.stepWeek(g, { rng: () => 0.99 });
+  assert.ok(m.acc > accBeforeWeld);
+
+  // 特採交渉（🔴なし・不具合0で承認 → 売上-4%・優秀認定対象外）
+  const pConc = sim.startMainProject(g, { oemId: 'g2', methodId: 'single', partId: 'inner_panel', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs }, { ignoreFunds: true }).project;
+  pConc.phase = 'tryout'; pConc.progress = 100; pConc.bugs = 0;
+  pConc.stats = { prec: 120, prod: 120, dura: 120, form: 120 };
+  const mc = sim.ensureMaturation(g, pConc);
+  mc.items.forEach(it => { it.acc = mc.reqAcc - 3; it.noise = 0; });
+  const rConc = sim.applyMaturationMethod(g, pConc.id, 'concession', () => 0.01);
+  assert.strictEqual(rConc.concessionApproved, true);
+  assert.strictEqual(mc.effReqAcc, mc.reqAcc - 5);
+  const doneConc = sim.finishProject(g, pConc, () => 0.99);
+  assert.strictEqual(doneConc.record.isHof, false);
+  assert.strictEqual(doneConc.record.maturation.concession, true);
+
+  // CMM未導入×★3以上で真の精度が要求未満だと客先測定差し戻し
+  g.unlockedParts.floor = true;
+  const pBounce = sim.startMainProject(g, { oemId: 'g2', methodId: 'single', partId: 'floor', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs }, { ignoreFunds: true }).project;
+  pBounce.phase = 'tryout'; pBounce.progress = 100; pBounce.bugs = 0;
+  const mb = sim.ensureMaturation(g, pBounce);
+  mb.items.forEach(it => { it.acc = mb.reqAcc - 1; it.noise = 3; });
+  const bounced = sim.approveMaturationDelivery(g, pBounce.id, () => 0.5);
+  assert.strictEqual(bounced.ok, false);
+  assert.strictEqual(bounced.bounced, true);
+  assert.strictEqual(mb.cmmChecked, true);
+
+  // CMM導入後は測定誤差ゼロで差し戻しなし
+  g.placed.push({ id: 52, type: 'cmm', c: 4, r: 4, rot: 0, lv: 1, cond: 100, addons: [] });
+  assert.strictEqual(sim.inspectMeasurements(g, pBounce).hasCmm, true);
+  assert.strictEqual(sim.inspectMeasurements(g, pBounce).items[0].shownAcc, mb.items[0].acc);
+});
+
+test('玉成：通常承認時の二重減点なし＆収支恒等式の厳守・版9セーブ互換', () => {
+  const g = sim.createInitialState();
+  g.money = 10000; g.unlockedOems.g2 = true; g.unlockedParts.inner_panel = true;
+  const draft = { oemId: 'g2', methodId: 'single', partId: 'inner_panel', policyId: 'normal', treatmentId: 'none', dirs: g.draft.dirs };
+  const p = sim.startMainProject(g, draft, { ignoreFunds: true }).project;
+  p.phase = 'tryout'; p.progress = 100; p.bugs = 0;
+  const m = sim.ensureMaturation(g, p);
+  m.items.forEach(it => { it.acc = m.reqAcc; });
+  sim.applyMaturationMethod(g, p.id, 'shim', () => 0.99);
+  const saved = reloadLedger(g);
+  assert.strictEqual(saved.projects[0].maturation.matCost, 3);
+  const { record } = sim.finishProject(saved, saved.projects[0], () => 0.99);
+  assert.strictEqual(record.profit, record.revenue - record.materialCost - record.extraCost - record.reworkCost - record.laborCostAcc);
+  assert.strictEqual(record.maturation.matCost, 3);
+  assert.ok(record.quoteAtOrder.matBudget >= 25);
+});

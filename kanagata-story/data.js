@@ -347,13 +347,88 @@
   const BUG_NAMES = ['スプリングバック', '割れ', 'シワ', 'バリ発生', 'かじり', '面ひずみ'];
   const BUBBLES = ['いいかんじ', '見込みOK!', '削るぜ!', 'ひらめいた!', 'バッチリ!', '精度よし!'];
 
+  // 難易度別 玉成（ぎょくせい）織り込み設定
+  // ★1小物は既存バランスと互換維持のため契約納期・単価補正なし（完全自動玉成）
+  const MATURATION_TIERS = {
+    1: { baseAcc: 78, deadlineAdd: 0, payMult: 1.00, stdBudget: 0, stdWeeks: 1, defaultMode: 'auto' },
+    2: { baseAcc: 66, deadlineAdd: 2, payMult: 1.10, stdBudget: 25, stdWeeks: 2, defaultMode: 'semi' },
+    3: { baseAcc: 58, deadlineAdd: 3, payMult: 1.14, stdBudget: 65, stdWeeks: 3, defaultMode: 'semi' },
+    4: { baseAcc: 55, deadlineAdd: 4, payMult: 1.18, stdBudget: 110, stdWeeks: 4, defaultMode: 'manual' },
+    5: { baseAcc: 50, deadlineAdd: 5, payMult: 1.22, stdBudget: 160, stdWeeks: 5, defaultMode: 'manual' }
+  };
+
+  // カテゴリ別 製品測定規格（5項目・ゲーム用仮設定）
+  const MEASUREMENT_SPECS = {
+    small: {
+      reqAcc: 80,
+      items: [
+        { id: 'hole', name: '基準穴ピッチ', spec: '±0.20mm', tol: 0.20, unit: 'mm', kind: 'pos', offset: 4 },
+        { id: 'trim', name: '外形トリム', spec: '±0.40mm', tol: 0.40, unit: 'mm', kind: 'trim', offset: 2 },
+        { id: 'angle', name: '曲げ角度', spec: '±0.50°', tol: 0.50, unit: '°', kind: 'spring', offset: -4 },
+        { id: 'flat', name: '平面度', spec: '±0.30mm', tol: 0.30, unit: 'mm', kind: 'surf', offset: -2 },
+        { id: 'burr', name: 'バリ高さ', spec: '0.08mm以下', tol: 0.08, unit: 'mm', kind: 'trim', absOnly: true, offset: 0 }
+      ]
+    },
+    inner: {
+      reqAcc: 85,
+      items: [
+        { id: 'hole', name: '基準穴位置', spec: '±0.30mm', tol: 0.30, unit: 'mm', kind: 'pos', offset: 6 },
+        { id: 'outer', name: '外周形状', spec: '±0.50mm', tol: 0.50, unit: 'mm', kind: 'spring', offset: -6 },
+        { id: 'flange', name: 'フランジ角度', spec: '±0.50°', tol: 0.50, unit: '°', kind: 'spring', offset: -5 },
+        { id: 'surf', name: '面精度', spec: '±0.50mm', tol: 0.50, unit: 'mm', kind: 'surf', offset: 4 },
+        { id: 'trim', name: 'トリムライン', spec: '±0.50mm', tol: 0.50, unit: 'mm', kind: 'trim', offset: 1 }
+      ]
+    },
+    frame: {
+      reqAcc: 88,
+      items: [
+        { id: 'hole', name: '取付穴位置', spec: '±0.30mm', tol: 0.30, unit: 'mm', kind: 'pos', offset: 5 },
+        { id: 'spring', name: 'スプリングバック角', spec: '±0.50°', tol: 0.50, unit: '°', kind: 'spring', offset: -8 },
+        { id: 'twist', name: 'ねじれ・反り', spec: '±0.60mm', tol: 0.60, unit: 'mm', kind: 'spring', offset: -5 },
+        { id: 'flange', name: 'フランジ幅', spec: '±0.50mm', tol: 0.50, unit: 'mm', kind: 'trim', offset: 4 },
+        { id: 'sect', name: '断面寸法', spec: '±0.40mm', tol: 0.40, unit: 'mm', kind: 'surf', offset: 4 }
+      ]
+    },
+    outer: {
+      reqAcc: 92,
+      items: [
+        { id: 'distort', name: 'Aクラス面ひずみ', spec: '±0.15mm', tol: 0.15, unit: 'mm', kind: 'surf', offset: -6 },
+        { id: 'gap', name: 'チリ建付隙間', spec: '±0.30mm', tol: 0.30, unit: 'mm', kind: 'trim', offset: 3 },
+        { id: 'hem', name: 'ヘムフランジ角', spec: '±0.40°', tol: 0.40, unit: '°', kind: 'spring', offset: -7 },
+        { id: 'char_r', name: 'キャラクターR', spec: '±0.20mm', tol: 0.20, unit: 'mm', kind: 'surf', offset: 4 },
+        { id: 'hole', name: '基準穴位置', spec: '±0.25mm', tol: 0.25, unit: 'mm', kind: 'pos', offset: 6 }
+      ]
+    },
+    mega: {
+      reqAcc: 94,
+      items: [
+        { id: 'warp', name: '全体熱歪み', spec: '±0.40mm', tol: 0.40, unit: 'mm', kind: 'spring', offset: -8 },
+        { id: 'seal', name: 'シール面精度', spec: '±0.20mm', tol: 0.20, unit: 'mm', kind: 'surf', offset: -5 },
+        { id: 'boss', name: '締結ボス位置', spec: '±0.25mm', tol: 0.25, unit: 'mm', kind: 'pos', offset: 5 },
+        { id: 'thick', name: '薄肉部肉厚偏差', spec: '±0.30mm', tol: 0.30, unit: 'mm', kind: 'surf', offset: 4 },
+        { id: 'profile', name: '外周輪郭度', spec: '±0.50mm', tol: 0.50, unit: 'mm', kind: 'trim', offset: 4 }
+      ]
+    }
+  };
+
+  // 玉成（製品精度追い込み）6手法
+  const MATURATION_METHODS = [
+    { id: 'shim', name: 'シム調整', cost: 3, weeks: 1, lightSlot: true, gain: 5, targets: 2, desc: '安価・副作用なし。軽微なズレ向け（大ズレは効果半減）' },
+    { id: 'hand_spot', name: '手仕上げ調整', cost: 5, weeks: 1, lightSlot: true, gain: 7, targets: 2, desc: '職人の仕上・調整力と玉成リーダー倍率が効く。不具合-1' },
+    { id: 'weld_rework', name: '肉盛り再加工', cost: 35, weeks: 2, lightSlot: false, gain: 14, targets: 2, desc: '大ズレを大幅修正（溶接ブースで25万・1週）。焼き硬化リスク' },
+    { id: 'comp_cam', name: '見込み形状変更', cost: 60, weeks: 3, lightSlot: false, gain: 20, targets: 3, khBonus: 0.25, desc: 'スプリングバック根本対策（CAE+5軸で2週）。知見+0.25' },
+    { id: 'proc_redesign', name: '工程再検討', cost: 120, weeks: 4, lightSlot: false, gain: 28, targets: 5, khBonus: 0.45, desc: '抜本改善＆全不具合解消（生技/工場長で3週）。知見+0.45' },
+    { id: 'concession', name: '客先特採交渉', cost: 0, weeks: 1, lightSlot: false, gain: 0, targets: 0, desc: '🔴なし・不具合0で交渉可。承認時 要求-5%（売上-4%・認定外）' }
+  ];
+
   KG.data = {
     FLOOR_TYPES, FACILITIES, FACILITY_SYNERGIES, SPECIALTY_AREAS, FACILITY_ADDONS, RD_TECHS,
     CLIENT_RANKS, CERT_LEVELS, TRENDS,
     OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, PART_BUG_POOLS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
-    SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES
+    SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES,
+    MATURATION_TIERS, MEASUREMENT_SPECS, MATURATION_METHODS
   };
 
   if (typeof module !== 'undefined' && module.exports) {

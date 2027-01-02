@@ -13,7 +13,8 @@
     OEMS, TOOL_BREAK_BY_OEM, METHODS, PARTS, PART_BUG_POOLS, COMBO_TABLE, POLICIES,
     TREATMENTS, STD_PARTS, OUTSOURCE_OPTS, DIRECTIONS, JOBS, PHASE_JOB_MAP,
     STAFF_TRAITS, TRAININGS, FACTORIES, INITIAL_STAFF_DEFS, HIRE_POOL,
-    SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES
+    SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES,
+    MATURATION_TIERS, MEASUREMENT_SPECS, MATURATION_METHODS
   } = data;
 
   const SCHEMA_VERSION = 9;
@@ -33,6 +34,15 @@
   function getPart(id) { return PARTS.find(p => p.id === id) || PARTS[0]; }
   function getPolicy(id) { return POLICIES.find(p => p.id === id) || POLICIES[0]; }
   function getTreatment(id) { return TREATMENTS.find(t => t.id === id) || TREATMENTS[0]; }
+  function getMaturationTier(part) {
+    const s = Math.max(1, Math.min(5, (part && part.stars) || 1));
+    return (MATURATION_TIERS && MATURATION_TIERS[s]) || { baseAcc: 78, deadlineAdd: 0, payMult: 1.0, stdBudget: 0, stdWeeks: 1, defaultMode: 'auto' };
+  }
+  function getMeasurementSpec(part) {
+    const cat = (part && part.category) || 'small';
+    return (MEASUREMENT_SPECS && MEASUREMENT_SPECS[cat]) || MEASUREMENT_SPECS.small;
+  }
+  function getMaturationMethod(id) { return (MATURATION_METHODS || []).find(m => m.id === id) || null; }
   function getComboRank(m, p) { return COMBO_TABLE[`${m}:${p}`] || 'B'; }
 
   function getStaffTraits(s) {
@@ -267,7 +277,7 @@
     return Object.hasOwn(leadStyles,staff.leadStyle) ? leadStyles[staff.leadStyle] : leadStyles.normal;
   }
   function validLeadRun(run) {
-    return ['design','machining','finishing'].includes(run?.phase) &&
+    return ['design','machining','finishing','tryout'].includes(run?.phase) &&
       Number.isSafeInteger(run.count) && run.count>0 && run.count<Number.MAX_SAFE_INTEGER;
   }
   // Preview, automatic selection and actual assignment must use the same rates.
@@ -284,7 +294,7 @@
   function assignPhaseLead(G, p, phase, staffId) {
     const staff = G.staff.find(s => s.id === staffId);
     if (!staff || !G.projects.includes(p) || p.type !== 'main' ||
-        !['design', 'machining', 'finishing'].includes(phase)) return false;
+        !['design', 'machining', 'finishing', 'tryout'].includes(phase)) return false;
     if (p.phaseLeads[phase]) return false;
     const {count,mult}=previewLead(staff,phase);
     staff.leadRun={phase,count};
@@ -378,6 +388,8 @@
         form: raw.stats?.form || 0
       },
       bugs: raw.bugs || 0,
+      matMode: ['auto', 'semi', 'manual'].includes(raw.matMode) ? raw.matMode : null,
+      maturation: raw.maturation ? copyMaturationState(raw.maturation) : null,
       ...copyWorkRecord(raw),
       leadId: raw.leadId || null,
       leadMult: raw.leadMult || 1.0,
@@ -1104,6 +1116,451 @@
     return { ok: true, passed: true, staff: s, next: info.next, gainedSubTrait, passRate: info.passRate };
   }
 
+  /* ==================== 玉成（製品精度・測定・見込みノウハウ蓄積） ==================== */
+  function clampNum(lo, hi, v) { return Math.max(lo, Math.min(hi, v)); }
+
+  function copyMaturationState(m) {
+    if (!m || typeof m !== 'object') return null;
+    return {
+      ...m,
+      items: Array.isArray(m.items) ? m.items.map(it => ({ ...it })) : [],
+      logs: Array.isArray(m.logs) ? m.logs.map(l => ({ ...l })) : [],
+      pendingEffect: m.pendingEffect ? { ...m.pendingEffect } : null
+    };
+  }
+
+  function computeTargetAccuracy(oem, part) {
+    const spec = getMeasurementSpec(part);
+    const tier = (oem && oem.tier) || 1;
+    const oemAdd = tier <= 1 ? 0 : tier === 2 ? 1 : tier <= 4 ? 2 : 3;
+    return Math.min(96, spec.reqAcc + oemAdd);
+  }
+
+  // 見込みノウハウ蓄積：経験者・OJT継承で100%発揮。未継承退職時は形式知(基本35%+対策書30%+標準書20%)のみ残存
+  function computeMaturationKnowhow(G, partId, oemId, methodId = null) {
+    const part = getPart(partId);
+    const hist = G.history || [];
+    let effectiveK = 0;
+    let rawK = 0;
+    let sameCount = 0;
+    let lostTacitCount = 0;
+    let hasReport = false;
+    const reports = G.reports || {};
+    const reportKeys = Object.keys(reports);
+    const manualBonus = G.manual ? 0.20 : 0;
+
+    for (const h of hist) {
+      if (!h || !h.partId) continue;
+      let baseW = 0;
+      if (h.partId === partId && h.oemId === oemId) {
+        sameCount++;
+        const extra = (h.maturation && typeof h.maturation.knowhowExtra === 'number')
+          ? h.maturation.knowhowExtra
+          : ((h.maturation && h.maturation.tryCount > 0) ? 0.15 : 0.10);
+        baseW = 1.0 + extra;
+      } else if (h.partId === partId) {
+        baseW = 0.45;
+      } else if (getPart(h.partId).category === part.category && h.oemId === oemId) {
+        baseW = 0.15;
+      }
+      if (baseW <= 0) continue;
+
+      rawK += baseW;
+      const hMethod = h.methodId || methodId || '';
+      const matchedReport = reportKeys.some(k => {
+        const parts = k.split(':');
+        return parts[1] === h.partId && (!hMethod || parts[0] === hMethod);
+      });
+      if (matchedReport && h.partId === partId) hasReport = true;
+
+      let retention = 1.0;
+      if (h.dieId && !(G.staff || []).some(s => knows(G, h, s))) {
+        retention = Math.min(0.85, 0.35 + (matchedReport ? 0.30 : 0) + manualBonus);
+        if (h.partId === partId) lostTacitCount++;
+      }
+      effectiveK += baseW * retention;
+    }
+
+    const knowhowBonus = Math.round(36 * (1 - Math.exp(-0.42 * effectiveK)));
+    return {
+      effectiveK: Math.round(effectiveK * 100) / 100,
+      rawK: Math.round(rawK * 100) / 100,
+      knowhowBonus,
+      sameCount,
+      lostTacitCount,
+      hasReport
+    };
+  }
+
+  function computeInitialAccuracy(G, p) {
+    const oem = getOem(p.oemId);
+    const part = getPart(p.partId);
+    const tier = getMaturationTier(part);
+    const kh = computeMaturationKnowhow(G, p.partId, p.oemId, p.methodId);
+    const scale = oem.mult * Math.max(0.96, part.qualReqMult || 1.0);
+    let dirMatch = 0;
+    part.pref.forEach(k => { dirMatch += (p.dirs?.[k] || 0); });
+    const dirBonus = Math.min(1.25, 1 + dirMatch * 0.02);
+    const upstreamSum = (p.stats?.prec || 0) + (p.stats?.form || 0) + (p.stats?.prod || 0) + (p.stats?.dura || 0);
+    let upstreamMod = 1.0;
+    if (upstreamSum > 0) {
+      const eff = ((p.stats?.prec || 0) * 0.65 + (p.stats?.form || 0) * 0.35) * dirBonus;
+      upstreamMod = clampNum(0.82, 1.15, 0.85 + 0.15 * (eff / Math.max(1, 44 * scale)));
+    }
+    const layout = computeLayoutBonuses(G);
+    const hasType = (ids) => (G.placed || []).some(pl => ids.includes(pl.type));
+    const hasAddon = (id) => (G.placed || []).some(pl => (pl.addons || []).includes(id));
+    let equipCaeBonus = 0;
+    if (layout.counts.cae_soft) equipCaeBonus += 5;
+    if (hasAddon('ai_spring')) equipCaeBonus += 3;
+    if ((G.staff || []).some(s => s.job === 'cae')) equipCaeBonus += 3;
+    if (hasType(['mc5', 'gantry_mc', 'smart_line'])) equipCaeBonus += 3;
+    if (hasAddon('laser_probe')) equipCaeBonus += 2;
+    if (layout.counts.spotting_press) equipCaeBonus += 2;
+    if (p.comboRank === 'S') equipCaeBonus += 2;
+    else if (p.comboRank === 'A') equipCaeBonus += 1;
+    else if (p.comboRank === 'E') equipCaeBonus -= 5;
+    equipCaeBonus = Math.min(16, equipCaeBonus);
+
+    const acc0 = Math.round(clampNum(38, 98, tier.baseAcc * upstreamMod + equipCaeBonus + kh.knowhowBonus));
+    return { acc0, kh, equipCaeBonus, upstreamMod };
+  }
+
+  function getWeeklyTryThroughput(G) {
+    const hasType = (ids) => (G.placed || []).some(pl => ids.includes(pl.type));
+    if (hasType(['spotting_press', 'servo', 'tandem_press', 'giga_cast'])) return 3;
+    if (computeMachineCapacities(G).hasOwnPress) return 2;
+    return 1;
+  }
+
+  function recalcMaturationAvg(m) {
+    if (!m.items || !m.items.length) return m.acc;
+    const sum = m.items.reduce((s, it) => s + it.acc, 0);
+    m.acc = Math.round(clampNum(30, 99, sum / m.items.length));
+    return m.acc;
+  }
+
+  function ensureMaturation(G, p) {
+    if (p.maturation && Array.isArray(p.maturation.items) && p.maturation.items.length === 5) {
+      p.maturation.effReqAcc = Math.max(60, p.maturation.reqAcc - (p.maturation.relaxAcc || 0));
+      recalcMaturationAvg(p.maturation);
+      return p.maturation;
+    }
+    const oem = getOem(p.oemId);
+    const part = getPart(p.partId);
+    const tier = getMaturationTier(part);
+    const spec = getMeasurementSpec(part);
+    const reqAcc = computeTargetAccuracy(oem, part);
+    const { acc0 } = computeInitialAccuracy(G, p);
+    const seed = (p.id || 1) * 17 + (part.stars || 1) * 31;
+    const rawItems = spec.items.map((def, i) => {
+      const jitter = ((seed + i * 7) % 5) - 2; // -2..+2
+      const noise = ((seed + i * 11) % 7) - 3; // -3..+3 (CMM未導入時のみ表示に反映)
+      const val = Math.round(clampNum(34, 98, acc0 + (def.offset || 0) + jitter));
+      return {
+        id: def.id,
+        name: def.name,
+        spec: def.spec,
+        tol: def.tol,
+        unit: def.unit,
+        kind: def.kind,
+        absOnly: !!def.absOnly,
+        sign: ((seed + i * 3) % 2 === 0) ? 1 : -1,
+        acc: val,
+        noise
+      };
+    });
+    // 平均を acc0 に揃える
+    const diff = acc0 - Math.round(rawItems.reduce((s, it) => s + it.acc, 0) / rawItems.length);
+    if (diff !== 0) {
+      const step = diff > 0 ? 1 : -1;
+      for (let i = 0; i < Math.abs(diff); i++) {
+        const idx = i % rawItems.length;
+        rawItems[idx].acc = Math.round(clampNum(34, 98, rawItems[idx].acc + step));
+      }
+    }
+    const m = {
+      acc0,
+      acc: acc0,
+      reqAcc,
+      relaxAcc: 0,
+      effReqAcc: reqAcc,
+      tryCount: 0,
+      matWeeks: 0,
+      matCost: 0,
+      matBudget: tier.stdBudget,
+      slotsUsed: 0,
+      busyWeeks: 0,
+      busyLabel: '',
+      pendingEffect: null,
+      mode: p.matMode || tier.defaultMode,
+      concession: false,
+      concessionTried: false,
+      cmmChecked: false,
+      knowhowExtra: 0,
+      items: rawItems,
+      logs: []
+    };
+    recalcMaturationAvg(m);
+    p.maturation = m;
+    return m;
+  }
+
+  function formatMeasDeviation(it, shownAcc, effReqAcc) {
+    let ratio;
+    if (shownAcc >= effReqAcc) {
+      ratio = Math.max(0.18, 0.90 - (shownAcc - effReqAcc) * 0.045);
+    } else if (shownAcc >= effReqAcc - 10) {
+      ratio = 1.05 + ((effReqAcc - shownAcc) / 10) * 0.45;
+    } else {
+      ratio = 1.55 + Math.min(1.25, ((effReqAcc - 10 - shownAcc) / 25) * 1.25);
+    }
+    const raw = it.tol * ratio;
+    const dec = it.tol < 0.1 ? 3 : 2;
+    const numStr = raw.toFixed(dec);
+    if (it.absOnly) return `${numStr}${it.unit}`;
+    return `${it.sign >= 0 ? '+' : '-'}${numStr}${it.unit}`;
+  }
+
+  function recommendMethodForItem(kind, status) {
+    if (status === 'ok') return '';
+    if (status === 'warn') return kind === 'spring' ? 'シム/見込' : 'シム/手仕上';
+    if (kind === 'spring') return '見込変更';
+    if (kind === 'surf') return '手仕上/肉盛';
+    return '肉盛再加工';
+  }
+
+  function inspectMeasurements(G, p) {
+    const m = ensureMaturation(G, p);
+    const hasCmm = computeLayoutBonuses(G).hasCmm;
+    const exact = hasCmm || !!m.cmmChecked;
+    const items = m.items.map(it => {
+      const shownAcc = exact ? it.acc : Math.round(clampNum(30, 99, it.acc + (it.noise || 0)));
+      const status = shownAcc >= m.effReqAcc ? 'ok' : (shownAcc >= m.effReqAcc - 10 ? 'warn' : 'ng');
+      return {
+        ...it,
+        shownAcc,
+        status,
+        valueText: formatMeasDeviation(it, shownAcc, m.effReqAcc),
+        hint: hasCmm ? recommendMethodForItem(it.kind, status) : ''
+      };
+    });
+    const shownAvg = Math.round(items.reduce((s, it) => s + it.shownAcc, 0) / Math.max(1, items.length));
+    const ngCount = items.filter(it => it.status === 'ng').length;
+    const warnCount = items.filter(it => it.status === 'warn').length;
+    const okCount = items.filter(it => it.status === 'ok').length;
+    const realNgCount = m.items.filter(it => it.acc < m.effReqAcc - 10).length;
+    return { items, shownAcc: shownAvg, realAcc: m.acc, reqAcc: m.reqAcc, effReqAcc: m.effReqAcc, hasCmm, exact, ngCount, warnCount, okCount, realNgCount };
+  }
+
+  function boostMaturationItems(m, totalGain, targetCount, halfOnSevere = false, preferKinds = null) {
+    const before = m.acc;
+    const sorted = [...m.items].sort((a, b) => {
+      const aPref = preferKinds && preferKinds.includes(a.kind) ? -8 : 0;
+      const bPref = preferKinds && preferKinds.includes(b.kind) ? -8 : 0;
+      return (a.acc + aPref) - (b.acc + bPref);
+    });
+    const targets = sorted.slice(0, Math.max(1, Math.min(m.items.length, targetCount)));
+    targets.forEach((it, idx) => {
+      const severe = it.acc < m.effReqAcc - 10;
+      let delta = idx === 0 ? Math.ceil(totalGain * 1.15) : totalGain;
+      if (halfOnSevere && severe) delta = Math.max(1, Math.round(delta * 0.5));
+      it.acc = Math.round(clampNum(34, 99, it.acc + delta));
+    });
+    recalcMaturationAvg(m);
+    return m.acc - before;
+  }
+
+  function getMaturationMethodQuote(G, p, methodId) {
+    const def = getMaturationMethod(methodId);
+    if (!def) return null;
+    const m = ensureMaturation(G, p);
+    const layout = computeLayoutBonuses(G);
+    const hasMcHi = (G.placed || []).some(pl => ['mc5', 'gantry_mc', 'smart_line'].includes(pl.type));
+    const hasDirChief = (G.staff || []).some(s => s.job === 'dir' || s.job === 'chief');
+    let cost = def.cost;
+    let weeks = def.weeks;
+    let successProb = 1.0;
+    if (methodId === 'weld_rework' && layout.counts.weld) {
+      cost = 25;
+      weeks = 1;
+    } else if (methodId === 'comp_cam' && layout.counts.cae_soft && hasMcHi) {
+      weeks = 2;
+    } else if (methodId === 'proc_redesign' && hasDirChief) {
+      weeks = 3;
+    } else if (methodId === 'concession') {
+      const b = buyer(G, p.oemId);
+      const rk = getClientRankInfo(G, p.oemId);
+      const rkBonus = { C: 0, B: 0.05, A: 0.10, S: 0.15 }[rk.rank] || 0;
+      successProb = clampNum(0.30, 0.88, 0.35 + Math.min(0.20, (G.trust || 0) * 0.004) + b.score * 0.06 + rkBonus);
+    }
+    const tp = getWeeklyTryThroughput(G);
+    const instant = !!(def.lightSlot && m.slotsUsed < tp && m.busyWeeks === 0);
+    return { ...def, cost, weeks, instant, successProb, throughput: tp };
+  }
+
+  function applyMaturationEffect(G, p, eff, rng = Math.random) {
+    const m = ensureMaturation(G, p);
+    const def = getMaturationMethod(eff.methodId);
+    const layout = computeLayoutBonuses(G);
+    const hasMatReport = Object.keys(G.reports || {}).some(k => k.endsWith(':mat_drift') && k.startsWith(`${p.methodId}:${p.partId}:`));
+    const sideMult = hasMatReport ? 0.5 : 1.0;
+    let gainApplied = 0;
+    let sideEffect = '';
+
+    if (eff.methodId === 'shim') {
+      gainApplied = boostMaturationItems(m, eff.gain, 2, true, ['pos', 'trim']);
+      m.tryCount++;
+    } else if (eff.methodId === 'hand_spot') {
+      gainApplied = boostMaturationItems(m, eff.gain, 2, false, ['surf', 'trim']);
+      if (p.bugs > 0) p.bugs--;
+      m.tryCount++;
+      if (rng() < 0.12 * sideMult) {
+        const best = [...m.items].sort((a, b) => b.acc - a.acc)[0];
+        if (best) best.acc = Math.round(clampNum(34, 99, best.acc - 2));
+        recalcMaturationAvg(m);
+        sideEffect = `隣接部(${best?.name || ''})が-2%ズレ`;
+      }
+    } else if (eff.methodId === 'weld_rework') {
+      gainApplied = boostMaturationItems(m, eff.gain, 2, false, ['surf', 'pos', 'trim']);
+      m.tryCount++;
+      const heatRisk = (layout.hasHeatFurnace ? 0.09 : 0.18) * sideMult;
+      if (rng() < heatRisk) {
+        p.stats.dura = Math.max(0, (p.stats.dura || 0) - 5);
+        sideEffect = '肉盛り部に焼きが入り加工硬化（型寿命-5）';
+        p.incidentLog = p.incidentLog || [];
+        p.incidentLog.push({ week: p.elapsedWeeks || 0, eventId: 'mat_drift', phase: 'tryout', title: '玉成時の焼き硬化・再調整', action: def.name, cost: eff.cost || 0 });
+      }
+    } else if (eff.methodId === 'comp_cam') {
+      gainApplied = boostMaturationItems(m, eff.gain, 3, false, ['spring', 'surf']);
+      m.knowhowExtra = Math.round(((m.knowhowExtra || 0) + (def.khBonus || 0.25)) * 100) / 100;
+      m.tryCount++;
+      const crackRisk = (layout.counts.cae_soft ? 0.07 : 0.15) * sideMult;
+      if (rng() < crackRisk) {
+        p.bugs++;
+        sideEffect = '精度追込で材料流入が変わり割れ発生（不具合+1）';
+        p.incidentLog = p.incidentLog || [];
+        p.incidentLog.push({ week: p.elapsedWeeks || 0, eventId: 'mat_drift', phase: 'tryout', title: '見込み変更後の割れ再発', action: def.name, cost: eff.cost || 0 });
+      }
+    } else if (eff.methodId === 'proc_redesign') {
+      gainApplied = boostMaturationItems(m, eff.gain, 5, false);
+      p.bugs = 0;
+      m.knowhowExtra = Math.round(((m.knowhowExtra || 0) + (def.khBonus || 0.45)) * 100) / 100;
+      m.tryCount++;
+    }
+
+    m.logs = m.logs || [];
+    m.logs.push({
+      week: p.elapsedWeeks || 0,
+      methodId: eff.methodId,
+      name: def?.name || eff.methodId,
+      cost: eff.cost || 0,
+      accAfter: m.acc,
+      note: sideEffect
+    });
+    return { gainApplied, sideEffect, acc: m.acc };
+  }
+
+  function applyMaturationMethod(G, projId, methodId, rng = Math.random, opts = {}) {
+    const p = (G.projects || []).find(x => x.id === projId && x.type === 'main');
+    if (!p || p.phase !== 'tryout') return { ok: false, reason: '現在は玉成工程ではありません' };
+    const m = ensureMaturation(G, p);
+    if (m.busyWeeks > 0 && !opts.fromAuto) return { ok: false, reason: `${m.busyLabel || '改修'}の完了待ち（残${m.busyWeeks}週）` };
+    const q = getMaturationMethodQuote(G, p, methodId);
+    if (!q) return { ok: false, reason: '不明な玉成方法です' };
+    if (G.money - q.cost < getFactory(G).creditLimit) return { ok: false, reason: '与信限度額を超えるため実行できません' };
+
+    if (methodId === 'concession') {
+      if (p.bugs > 0) return { ok: false, reason: '成形不具合を0件にしてから交渉してください' };
+      const meas = inspectMeasurements(G, p);
+      if (meas.ngCount > 0) return { ok: false, reason: '🔴要改修項目が残っているため特採交渉できません' };
+      if (m.concession) return { ok: false, reason: 'すでに客先特採が承認されています' };
+      m.concessionTried = true;
+      m.slotsUsed = q.throughput;
+      m.busyWeeks = Math.max(m.busyWeeks, 1);
+      m.busyLabel = '特採回答待ち';
+      const ok = rng() < q.successProb;
+      if (ok) {
+        m.concession = true;
+        m.relaxAcc = 5;
+        m.effReqAcc = Math.max(60, m.reqAcc - 5);
+        m.logs.push({ week: p.elapsedWeeks || 0, methodId, name: q.name, cost: 0, accAfter: m.acc, note: '承認(要求-5%/売上-4%)' });
+        return { ok: true, concessionApproved: true, prob: q.successProb, effReqAcc: m.effReqAcc };
+      }
+      G.trust = Math.max(0, G.trust - 1);
+      m.logs.push({ week: p.elapsedWeeks || 0, methodId, name: q.name, cost: 0, accAfter: m.acc, note: '却下(信頼-1)' });
+      return { ok: true, concessionApproved: false, prob: q.successProb, reason: '客先品質保証に却下されました（信頼-1）' };
+    }
+
+    // 費用計上（reworkCost に合算しつつ maturation.matCost にも独立集計）
+    G.money -= q.cost;
+    p.reworkCost = (p.reworkCost || 0) + q.cost;
+    m.matCost = (m.matCost || 0) + q.cost;
+
+    let gain = q.gain;
+    if (methodId === 'hand_spot') {
+      const staffPool = (p.assignedStaffIds?.length ? G.staff.filter(s => p.assignedStaffIds.includes(s.id)) : G.staff);
+      const bestStaff = staffPool.reduce((best, s) => (!best || (s.fin + s.adj) > (best.fin + best.adj) ? s : best), null);
+      const skill = bestStaff ? (bestStaff.fin + bestStaff.adj) : 30;
+      const lead = p.leadId ? G.staff.find(s => s.id === p.leadId) : null;
+      const lMult = lead ? (p.leadMult || 1.0) : 1.0;
+      gain = Math.max(5, Math.round((4 + skill / 10) * lMult));
+    }
+
+    const eff = { methodId, gain, cost: q.cost };
+    if (q.lightSlot) {
+      const res = applyMaturationEffect(G, p, eff, rng);
+      m.slotsUsed++;
+      if (!opts.fromAuto && m.slotsUsed >= q.throughput) {
+        m.busyWeeks = 1;
+        m.busyLabel = '今週の試打枠完了';
+      }
+      return { ok: true, instant: true, cost: q.cost, gainApplied: res.gainApplied, sideEffect: res.sideEffect, acc: m.acc };
+    }
+
+    // 複数週改修：期間消化後に結果反映
+    m.busyWeeks = q.weeks;
+    m.busyLabel = q.name;
+    m.pendingEffect = eff;
+    return { ok: true, instant: false, queued: true, weeks: q.weeks, cost: q.cost };
+  }
+
+  function setMaturationMode(G, projId, mode) {
+    if (!['auto', 'semi', 'manual'].includes(mode)) return false;
+    const p = (G.projects || []).find(x => x.id === projId && x.type === 'main');
+    if (!p) return false;
+    p.matMode = mode;
+    if (p.maturation) p.maturation.mode = mode;
+    return true;
+  }
+
+  function approveMaturationDelivery(G, projId, rng = Math.random) {
+    const p = (G.projects || []).find(x => x.id === projId && x.type === 'main' && x.phase === 'tryout');
+    if (!p) return { ok: false, reason: '対象案件が見つかりません' };
+    if (p.bugs > 0) return { ok: false, reason: `不具合が残っています（残${p.bugs}件）` };
+    const m = ensureMaturation(G, p);
+    if (m.busyWeeks > 0 && m.pendingEffect) return { ok: false, reason: `${m.busyLabel}が完了するまでお待ちください` };
+    const hasCmm = computeLayoutBonuses(G).hasCmm;
+    const part = getPart(p.partId);
+    // CMM未導入かつ★3以上：真の精度が要求未満、または境界ギリギリ時に客先測定差し戻し
+    if (!hasCmm && (part.stars || 1) >= 3 && !m.cmmChecked) {
+      if (m.acc < m.effReqAcc || (m.acc < m.effReqAcc + 2 && rng() < 0.25)) {
+        m.cmmChecked = true;
+        if (m.acc >= m.effReqAcc) {
+          const worst = [...m.items].sort((a, b) => a.acc - b.acc)[0];
+          if (worst) worst.acc = Math.round(clampNum(34, 99, worst.acc - 4));
+          recalcMaturationAvg(m);
+        }
+        m.busyWeeks = 1;
+        m.busyLabel = '客先測定差戻し';
+        m.logs.push({ week: p.elapsedWeeks || 0, methodId: 'cmm_bounce', name: '客先測定不一致', cost: 0, accAfter: m.acc, note: 'CMMなし・再玉成' });
+        return { ok: false, bounced: true, reason: `客先三次元測定と誤差が判明！（実測 ${m.acc}% / 要求 ${m.effReqAcc}%）再玉成が必要です` };
+      }
+    }
+    const done = finishProject(G, p, rng);
+    return { ok: true, done };
+  }
+
   /* ==================== QCD CALCULATION ==================== */
   function computeAuditPillars(stats, oem, part, dirs, comboRank, bugs = 0) {
     const scale = oem.mult * Math.max(0.96, part.qualReqMult || 1.0);
@@ -1245,7 +1702,7 @@
   }
 
   function standardDeadline(G, oem, part, policy) {
-    return Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (policy.deadlineDelta || 0)) +
+    return Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + getMaturationTier(part).deadlineAdd + (policy.deadlineDelta || 0)) +
       (G.office?.schedule ? 1 : 0) + (G.mode==='easy'?2:G.mode==='hard' && weekIndex(G)>=60?-1:0);
   }
 
@@ -1271,7 +1728,8 @@
     const deadlineWeeks = standardDeadline(G, oem, part, pol)+(deal?.weeks || 0);
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = draft.isRush ? (draft.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,draft.isRush));
+    const matTier = getMaturationTier(part);
+    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * matTier.payMult * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,draft.isRush));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
     const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
@@ -1296,12 +1754,13 @@
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const materialCost = opts.materialCost ?? (Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost);
     const deal = d.negotiated && !isRush ? buyer(G,d.oemId) : null;
+    const matTier = getMaturationTier(part);
     const deadlineWeeks = opts.deadlineWeeks ?? (isRush
-      ? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) - 3)
+      ? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + Math.floor(matTier.deadlineAdd / 2) + (pol.deadlineDelta || 0) - 3)
       : standardDeadline(G, oem, part, pol)+(deal?.weeks || 0));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = isRush ? (opts.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,isRush));
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * matTier.payMult * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,isRush));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
     const initProg = initialProgress(G, seriesOrder)+designReuse(G,d);
 
@@ -1354,7 +1813,8 @@
       policyId: p.policyId, treatmentId: p.treatmentId, dirs: { ...p.dirs },
       revenue: forecast.estRevenue, material: p.materialCost, extra: p.extraCost,
       labor: forecast.totalCost - forecast.spentCost + p.laborCostAcc,
-      rework: p.reworkCost, profit: forecast.estProfit
+      rework: p.reworkCost, profit: forecast.estProfit,
+      matBudget: matTier.stdBudget
     };
     G.money = G.money - materialCost + upfrontPay;
     G.nextProjId++;
@@ -1379,9 +1839,10 @@
     const candParts = tpl.partPool.filter(pid => G.unlockedParts[pid]);
     const partId = candParts[Math.floor(rng() * candParts.length)] || 'bracket';
     const part = getPart(partId);
+    const matTier = getMaturationTier(part);
     const rk = getClientRankInfo(G, oem.id);
-    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + tpl.deadlineDelta);
-    const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * rk.payMult * tpl.payMult);
+    const deadlineWeeks = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + Math.floor(matTier.deadlineAdd / 2) + tpl.deadlineDelta);
+    const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * matTier.payMult * rk.payMult * tpl.payMult);
     const offer = {
       id: Date.now() + Math.floor(rng() * 1000),
       tplId: tpl.id,
@@ -1487,6 +1948,7 @@
       if (layout.spottingBugCut > 0 && p.bugs > 0) {
         p.bugs = Math.max(0, p.bugs - layout.spottingBugCut);
       }
+      ensureMaturation(G, p);
       const gate = { type: 'shot100', projId: p.id };
       enqueueGate(G, gate);
       triggered.push(gate);
@@ -1737,8 +2199,26 @@
     const oem = getOem(p.oemId), part = getPart(p.partId), cMeta = comboMeta(p.comboRank);
     const { scores: rawScores, dirMatch } = estimateProjectScore(p);
     const scores = rawScores.slice();
+    const m = p.maturation ? copyMaturationState(p.maturation) : null;
+    // 二重減点防止：客先要求を満たして通常承認出荷した場合は減点ゼロ。
+    // 十分に追い込んだ高精度型のみ +1（特採や創業初期の無強化1発目では付与しない）。
+    let matMult = 1.0;
+    let matQuality = 'standard';
+    if (m) {
+      if (m.concession) {
+        matMult = 0.96;
+        matQuality = 'concession';
+      } else if (m.acc < m.effReqAcc) {
+        matMult = Math.max(0.68, 1 - (m.effReqAcc - m.acc) * 0.015);
+        matQuality = 'unapproved';
+      } else if (m.acc >= Math.min(98, m.reqAcc + 6) && (m.matWeeks >= 1 || m.tryCount >= 1 || computeMaturationKnowhow(G, p.partId, p.oemId, p.methodId).sameCount >= 1)) {
+        matQuality = 'high';
+        if (scores[0] < 10) scores[0]++;
+        else if (scores[3] < 10) scores[3]++;
+      }
+    }
     const total = scores.reduce((a, b) => a + b, 0);
-    const isHof = total >= 32;
+    const isHof = total >= 32 && !m?.concession;
 
     const weeksLeft = p.deadlineWeeks - p.elapsedWeeks;
     const delayed = weeksLeft < 0;
@@ -1751,7 +2231,7 @@
     const qualityMult = Math.max(0.65, total / 25);
     const lowballMult = p.isLowball ? 0.72 : 1.0;
 
-    const revenue = Math.max(40, Math.round(p.baseContractPay * qualityMult * cMeta.mult * trendMult * timeMult * bugMult * lowballMult * (isHof ? 1.15 : 1.0)));
+    const revenue = Math.max(40, Math.round(p.baseContractPay * qualityMult * cMeta.mult * trendMult * timeMult * bugMult * matMult * lowballMult * (isHof ? 1.15 : 1.0)));
     const settlement = revenue - (p.upfrontPay || 0);
     const totalCost = Math.round((p.materialCost || 0) + (p.extraCost || 0) + (p.reworkCost || 0) + (p.laborCostAcc || 0));
     const profit = revenue - totalCost;
@@ -1839,9 +2319,23 @@
       profit, delayed, delayWeeks, earlyBonus,
       isRush: !!p.isRush,
       stats: { ...p.stats },
-      comboRank: p.comboRank
+      comboRank: p.comboRank,
+      maturation: m ? {
+        acc0: m.acc0,
+        accFinal: m.acc,
+        reqAcc: m.reqAcc,
+        effReqAcc: m.effReqAcc,
+        tryCount: m.tryCount,
+        matWeeks: m.matWeeks,
+        matCost: m.matCost,
+        matBudget: m.matBudget,
+        concession: !!m.concession,
+        knowhowExtra: m.knowhowExtra || 0,
+        matQuality,
+        logs: (m.logs || []).slice(-12)
+      } : null
     };
-    G.dies[p.dieId] = { sourceProjectId: p.id, state: 'active', lastServiceWeek: null };
+    G.dies[p.dieId] = { sourceProjectId: p.id, state: 'active', lastServiceWeek: null, matQuality };
     recordBuyer(G,record);
     G.history.unshift(record);
     G.projects = G.projects.filter(x => x.id !== p.id);
@@ -2456,7 +2950,12 @@
           res.events.push({ type: 'challenge', projId: p.id });
         }
       } else {
-        // Tryout phase
+        // Tryout & Maturation (玉成) phase
+        const m = ensureMaturation(G, p);
+        const assignedNow = projStaffMap.get(p.id) || [];
+        m.matWeeks = (m.matWeeks || 0) + 1;
+        m.slotsUsed = 0;
+
         if (!hasOwnPress) {
           // External press rental!
           G.money -= 15;
@@ -2470,7 +2969,52 @@
           const rpGain = fixed * 3; G.rp += rpGain;
           res.popups.push({ text: `💾+${rpGain}`, color: '#1a56b0', c: 2.5, r: 2.0 });
         }
-        if (p.bugs <= 0) {
+
+        if (m.busyWeeks > 0) {
+          m.busyWeeks--;
+          if (m.busyWeeks === 0) {
+            const pend = m.pendingEffect;
+            const prevLbl = m.busyLabel;
+            m.busyLabel = '';
+            m.pendingEffect = null;
+            if (pend) {
+              const effRes = applyMaturationEffect(G, p, pend, rng);
+              res.popups.push({ text: `玉成+${effRes.gainApplied}%`, color: '#0f766e', c: 2.5, r: 1.8 });
+              res.triggers.push(`📐 ${p.title}：${prevLbl}完了（製品精度 ${m.acc}% / 要求 ${m.effReqAcc}%）`);
+              if (effRes.sideEffect) res.triggers.push(`⚠ ${effRes.sideEffect}`);
+              if (m.mode !== 'auto' && !(p.bugs <= 0 && m.acc >= m.effReqAcc)) {
+                res.events.push({ type: 'maturation', projId: p.id });
+              }
+            }
+          }
+        } else if (m.acc < m.effReqAcc) {
+          // 現場スタッフによる週次当たり出し（追加キャッシュ0万）
+          const tp = getWeeklyTryThroughput(G);
+          const avgSkill = assignedNow.length
+            ? assignedNow.reduce((s, st) => s + (st.fin || 12) + (st.adj || 12), 0) / assignedNow.length
+            : 24;
+          const lMult = (p.leadId && assignedNow.some(s => s.id === p.leadId)) ? (p.leadMult || 1.0) : 1.0;
+          const gap = m.effReqAcc - m.acc;
+          const tries = Math.min(tp, gap > 10 ? tp : Math.max(1, Math.ceil(gap / 6)));
+          const baseGain = Math.max(4, Math.round((5 + avgSkill / 12) * lMult * (0.7 + tp * 0.3)));
+          let applied = 0;
+          for (let i = 0; i < tries && m.acc < m.effReqAcc; i++) {
+            const stepGain = Math.max(2, Math.round(baseGain / tries) + (i === 0 ? 1 : 0));
+            const r = boostMaturationItems(m, stepGain, 2, false);
+            applied += r;
+            m.tryCount++;
+          }
+          // おまかせモードかつ ★2以上で大きく足りない場合は軽微調整を1回自動実行
+          if (m.mode === 'auto' && (getPart(p.partId).stars || 1) >= 2 && m.effReqAcc - m.acc >= 12 && G.money - 5 >= getFactory(G).creditLimit) {
+            const rAuto = applyMaturationMethod(G, p.id, 'hand_spot', rng, { fromAuto: true });
+            if (rAuto.ok) applied += rAuto.gainApplied || 0;
+          }
+          if (applied > 0) {
+            res.popups.push({ text: `精度${m.acc}%`, color: '#1a56b0', c: 2.5, r: 1.7 });
+          }
+        }
+
+        if (p.bugs <= 0 && m.busyWeeks === 0 && m.acc >= m.effReqAcc) {
           res.completedMains.push(finishProject(G, p, rng));
         }
       }
@@ -2761,6 +3305,11 @@
     const familiar = G.staff.some(s=>knows(G,h,s));
     const stored = G.dies[h.dieId].state==='stored';
     const mod = h.reworkCost>=100;
+    const highQual = !stored && (getPart(h.partId).stars || 1) >= 3 && h.maturation?.matQuality === 'high';
+    if (highQual) {
+      return {kind:'設変・増産改修', pay:260, cost:95, outside:165,
+        weeks:3-(familiar || G.manual?1:0), basis:familiar?'完全玉成・経験者あり':G.manual?'標準書あり':'記録の読解が必要'};
+    }
     return {kind:stored?'補給品製作':mod?'再改修':'修理', pay:stored?185:mod?240:155,
       cost:stored?90:mod?105:65, outside:stored?135:mod?175:115,
       weeks:(mod?4:3)-(familiar || G.manual?1:0), basis:familiar?'経験者・後任あり':G.manual?'標準書あり':'記録の読解が必要'};
@@ -2919,7 +3468,8 @@
     draw_split:'割れ位置と材料流入量を記録し、処理前後の寸法を測定',
     product_rust:'防錆処置と屋内の専用棚を確認',
     casting_rust:'鋳物の防錆日と保管期限を表示',
-    prototype_warp:'専用受け台の支持点を確認し、積み重ねを禁止'
+    prototype_warp:'専用受け台の支持点を確認し、積み重ねを禁止',
+    mat_drift:'玉成前後の測定値と見込み補正量を台帳に標準記録'
   };
   function qualityKey(p,id) { return [p.methodId,p.partId,id].join(':'); }
   function lessons(G,p=null) {
@@ -3133,6 +3683,10 @@
     researchTech, buildStampingOffer, startStampingContract, cancelStampingContract,
     getCertExamInfo, challengeCertExam,
     computeAuditPillars, estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
+    getMaturationTier, getMeasurementSpec, getMaturationMethod,
+    computeTargetAccuracy, computeMaturationKnowhow, computeInitialAccuracy,
+    getWeeklyTryThroughput, ensureMaturation, inspectMeasurements,
+    getMaturationMethodQuote, applyMaturationMethod, setMaturationMode, approveMaturationDelivery,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource, outsourceCost, officeUpgrades, installOfficeUpgrade,
     resolveWeeklyAssignments, leadStyle, previewLead, assignPhaseLead, trainStaff, checkUnlocks, checkMissions,

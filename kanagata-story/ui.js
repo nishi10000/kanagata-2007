@@ -537,6 +537,7 @@
     const actionsEl = document.getElementById('proj-actions');
     const prioBtn = document.getElementById('btn-prio');
     const procBtn = document.getElementById('btn-procure');
+    const matBtn = document.getElementById('btn-maturation');
     const shipBtn = document.getElementById('btn-ship-now');
 
     document.getElementById('hud-trust').textContent = G.trust;
@@ -551,13 +552,22 @@
       });
     };
     const trialNote = document.getElementById('trial-note');
-    trialNote.hidden = activeP?.phase !== 'tryout' || !(activeP.bugs > 0);
+    trialNote.hidden = activeP?.phase !== 'tryout';
     if (!trialNote.hidden) {
+      const mInfo = sim.inspectMeasurements(G, activeP);
+      const m = activeP.maturation;
       const preview = sim.resolveWeeklyAssignments({...G, projects: G.projects.map(p => ({...p}))});
       const state = activeP.priority === 'hold' ? '保留を解除してください' :
-        activeP.waitWeeks ? '外注待ち' : !preview.projStaffMap.get(activeP.id)?.length ? '人員配置を確認' : '修正中';
-      trialNote.textContent = `不具合 残${activeP.bugs}件・${state} ／ 修正完了で自動納品`;
-      shipBtn.textContent = '不具合を残して出荷（減点）';
+        activeP.waitWeeks ? '外注待ち' :
+        m.busyWeeks > 0 && m.pendingEffect ? `${m.busyLabel} 残${m.busyWeeks}週` :
+        !preview.projStaffMap.get(activeP.id)?.length ? '人員配置を確認' : '玉成・調整中';
+      if (activeP.bugs > 0) {
+        trialNote.textContent = `不具合 残${activeP.bugs}件・${state} ／ 精度${mInfo.shownAcc}%(要求${mInfo.effReqAcc}%)`;
+        shipBtn.textContent = '不具合を残して出荷（減点）';
+      } else {
+        trialNote.textContent = `玉成 T${m.tryCount}：製品精度 ${mInfo.shownAcc}% ／ 客先要求 ${mInfo.effReqAcc}%${m.busyWeeks ? '・' + m.busyLabel + '残' + m.busyWeeks + '週' : ''}`;
+        shipBtn.textContent = mInfo.shownAcc < mInfo.effReqAcc ? '精度未達で出荷（減点）' : '強制出荷';
+      }
     }
     if (!activeP) {
       titleEl.textContent = G.money < fac.creditLimit ? '与信超過 ／ 小仕事で資金回復' : '受注待ち';
@@ -585,6 +595,7 @@
       prioBtn.textContent = activeP.priority === 'high' ? '🔥最優先' : (activeP.priority === 'hold' ? '⏸保留中' : '▶通常');
       prioBtn.className = `prio-btn ${activeP.priority}`;
       procBtn.style.display = 'none';
+      if (matBtn) matBtn.style.display = 'none';
       shipBtn.style.display = 'none';
     } else {
       const qcd = sim.computeProjectQCD(G, activeP);
@@ -630,8 +641,16 @@
       actionsEl.style.display = 'flex';
       prioBtn.textContent = activeP.priority === 'high' ? '🔥最優先' : (activeP.priority === 'hold' ? '⏸保留中' : '▶通常');
       prioBtn.className = `prio-btn ${activeP.priority}`;
-      procBtn.style.display = 'inline-block';
-      shipBtn.style.display = (activeP.phase === 'tryout' && activeP.bugs > 0) ? 'inline-block' : 'none';
+      const isTry = activeP.phase === 'tryout';
+      procBtn.style.display = isTry ? 'none' : 'inline-block';
+      if (matBtn) {
+        matBtn.style.display = isTry ? 'inline-block' : 'none';
+        if (isTry) {
+          const mInfo = sim.inspectMeasurements(G, activeP);
+          matBtn.textContent = `📐玉成 ${mInfo.shownAcc}%`;
+        }
+      }
+      shipBtn.style.display = (isTry && (activeP.bugs > 0 || sim.inspectMeasurements(G, activeP).shownAcc < sim.inspectMeasurements(G, activeP).effReqAcc)) ? 'inline-block' : 'none';
     }
 
     const canOrder = sim.canAcceptProject(G, false);
@@ -874,16 +893,29 @@
   }
 
   function openFirstShotEvent(p) {
+    const m = sim.ensureMaturation(G, p);
+    const meas = sim.inspectMeasurements(G, p);
+    const part = sim.getPart(p.partId);
+    if ((part.stars || 1) >= 2 && m.mode !== 'auto') {
+      triggerCutin('初ショット!!', p.title);
+      renderer.addSparks(2.5, 2.0, 10, '#ffe033');
+      renderer.triggerPressAnim();
+      openMaturationModal(p, true);
+      return;
+    }
     const hasOwnPress = sim.computeMachineCapacities(G).hasOwnPress;
     const canCoat = (!p.treatmentId || p.treatmentId === 'none') && G.money >= 150;
     const pressNote = hasOwnPress
       ? '自社プレス機で即トライ開始できます！'
       : '⚠ <b>自社トライプレス未導入</b>のため、外部プレス賃借料（<b>-15万/週</b>）が発生します。';
     const choices = [
-      { label: '気合を入れて初ショット！', cls: 'orange', onClick: () => {
+      { label: '気合を入れて初ショット！（自動玉成）', cls: 'orange', onClick: () => {
         triggerCutin('初ショット!!', p.title);
         renderer.addSparks(2.5, 2.0, 10, '#ffe033');
         renderer.triggerPressAnim();
+      }},
+      { label: `📐 測定表・手動玉成を開く（精度${meas.shownAcc}%）`, cls: 'teal', onClick: () => {
+        openMaturationModal(p, true);
       }}
     ];
     if (canCoat) {
@@ -894,8 +926,174 @@
       }});
     }
     openEventCard('🔨', `緊張の初ショット！（${p.title}）`,
-      `金型が組み上がりました！現在の不具合は <b>${p.bugs}件</b> です。<br>${pressNote}`,
-      choices, 'トライで不具合を潰して研究データ化しよう！');
+      `金型が組み上がりました！不具合: <b>${p.bugs}件</b> ／ 初回製品精度: <b>${meas.shownAcc}%</b>（要求 ${meas.effReqAcc}%）<br>${pressNote}`,
+      choices, '★1小物は自動で玉成＆納品できます。測定表から手動調整も可能です！');
+  }
+
+  function openMaturationModal(p, isFirstShot = false) {
+    if (!p || p.type !== 'main' || p.phase !== 'tryout') return;
+    const m = sim.ensureMaturation(G, p);
+    const meas = sim.inspectMeasurements(G, p);
+    const kh = sim.computeMaturationKnowhow(G, p.partId, p.oemId, p.methodId);
+    const tp = sim.getWeeklyTryThroughput(G);
+    const hasOwnPress = sim.computeMachineCapacities(G).hasOwnPress;
+    const isOk = p.bugs === 0 && meas.shownAcc >= meas.effReqAcc && !(m.busyWeeks > 0 && m.pendingEffect);
+    const sumCls = isOk ? 'ok' : (meas.ngCount > 0 ? '' : 'warn');
+    const fillW = Math.max(4, Math.min(100, meas.shownAcc));
+    const reqPos = Math.max(10, Math.min(98, meas.effReqAcc));
+    const overBudget = m.matCost > m.matBudget && m.matBudget > 0;
+    const canCoat = isFirstShot && (!p.treatmentId || p.treatmentId === 'none') && G.money >= 150;
+
+    const leadRow = !p.phaseLeads?.tryout
+      ? `<div class="ops" style="margin:5px 0;"><b>玉成リーダー未指名</b><div class="pill-grid" style="margin-top:3px;">` +
+        G.staff.map(s => {
+          const lp = sim.previewLead(s, 'tryout');
+          return `<button class="pick-btn" data-mat-lead="${s.id}">${escHtml(s.name)} (${lp.mult.toFixed(2)}倍)</button>`;
+        }).join('') + `</div></div>`
+      : `<div class="item-sub" style="margin:3px 0;">玉成リーダー：<b>${escHtml(p.phaseLeads.tryout.name)}</b>（${(p.leadMult || 1).toFixed(2)}倍）</div>`;
+
+    const khNote = kh.lostTacitCount > 0
+      ? `<div class="mat-kh-note lost">⚠ 退職者により暗黙知の一部が喪失（現ノウハウ <b>+${kh.knowhowBonus}%</b> / ${G.manual ? '標準書で85%保全' : kh.hasReport ? '対策書で65%保全' : '形式知35%のみ'}）</div>`
+      : (kh.sameCount > 0 || kh.knowhowBonus > 0
+        ? `<div class="mat-kh-note">📘 見込みノウハウ蓄積：<b>+${kh.knowhowBonus}%</b>（同型経験 ${kh.sameCount}件 / 初回精度 ${m.acc0}%）</div>`
+        : `<div class="mat-kh-note">🆕 初挑戦の金型（見込みノウハウ +0%）。玉成・納品実績が次回以降の初回精度を底上げします。</div>`);
+
+    const rowsHtml = meas.items.map(it => {
+      const judIco = it.status === 'ok' ? '🟢' : (it.status === 'warn' ? '🟡' : '🔴');
+      const judTxt = it.status === 'ok' ? '合格' : (it.status === 'warn' ? '注意' : '改修');
+      return `<tr class="meas-row ${it.status}">
+        <td>${escHtml(it.name)}${it.hint ? `<span class="meas-hint">推奨:${it.hint}</span>` : ''}</td>
+        <td>${escHtml(it.spec)}</td>
+        <td class="val">${escHtml(it.valueText)}</td>
+        <td class="jud">${judIco}${judTxt}</td>
+      </tr>`;
+    }).join('');
+
+    const modeBtns = [['auto', '自動おまかせ'], ['semi', '要所のみ手動'], ['manual', 'じっくり手動']].map(([k, lbl]) =>
+      `<button class="pick-btn ${m.mode === k ? 'selected' : ''}" data-mat-mode="${k}">${lbl}</button>`
+    ).join('');
+
+    const methodsHtml = data.MATURATION_METHODS.map(def => {
+      const q = sim.getMaturationMethodQuote(G, p, def.id);
+      const isConc = def.id === 'concession';
+      const busyLock = m.busyWeeks > 0 && !isConc;
+      const fundLock = G.money - q.cost < sim.getFactory(G).creditLimit;
+      let disReason = '';
+      if (isConc) {
+        if (m.concession) disReason = '承認済';
+        else if (p.bugs > 0) disReason = '要不具合0';
+        else if (meas.ngCount > 0) disReason = '🔴残あり';
+      } else if (m.busyWeeks > 0) {
+        disReason = `残${m.busyWeeks}週`;
+      } else if (fundLock) {
+        disReason = '資金不足';
+      }
+      const timeTxt = isConc
+        ? `1週・成功率${Math.round(q.successProb * 100)}%`
+        : (q.instant ? `今週枠(即試打 ${m.slotsUsed}/${tp})` : `${q.weeks}週`);
+      const costTxt = q.cost ? `${q.cost}万` : '無料';
+      return `<div class="mat-method-card ${isConc ? 'concession' : ''}">
+        <div class="item-info">
+          <div class="item-name">${def.name} <span class="tag tag-b">${timeTxt}</span></div>
+          <div class="spot-desc">${def.desc}</div>
+        </div>
+        <button class="btn ${isConc ? 'orange' : (q.lightSlot ? 'teal' : 'green')}" data-mat-method="${def.id}" ${busyLock || fundLock || !!disReason ? 'disabled' : ''}>${disReason || costTxt}</button>
+      </div>`;
+    }).join('');
+
+    const logsHtml = (m.logs || []).length
+      ? `<details class="ledger" style="margin-top:6px;"><summary>玉成・再トライ履歴（${m.logs.length}件）</summary>` +
+        m.logs.slice().reverse().map(l => `<div class="ledger-line"><span>W${l.week} ${escHtml(l.name)}${l.note ? '<br>' + escHtml(l.note) : ''}</span><b>${l.cost ? '-' + l.cost + '万 / ' : ''}${l.accAfter}%</b></div>`).join('') +
+        `</details>`
+      : '';
+
+    const footBtns = [
+      isOk ? `<button class="btn green full" id="btn-mat-approve">🚚 客先承認を受ける（出荷・監査へ）</button>` : '',
+      canCoat ? `<button class="btn orange full" id="btn-mat-coat">✨ 急きょ表面処理を追加(150万 / 寿+20)</button>` : '',
+      `<button class="btn gray full" id="btn-mat-close">${m.busyWeeks > 0 ? '工場へ戻って完了を待つ' : '閉じる（工場で時間を進める）'}</button>`
+    ].filter(Boolean).join('');
+
+    openModal(`製品測定・玉成`,
+      `<div class="item-sub" style="font-weight:700;margin-bottom:4px;">${escHtml(p.title)}</div>
+       <div class="mat-summary ${sumCls}">
+         <div class="mat-head-row">
+           <span>製品精度 <span class="mat-acc-big">${meas.shownAcc}%</span> / 要求 <b>${meas.effReqAcc}%</b>${m.concession ? '<span class="tag tag-s">特採</span>' : ''}</span>
+           <span class="tag ${p.bugs > 0 ? 'tag-e' : 'tag-a'}">${p.bugs > 0 ? `不具合 残${p.bugs}件` : '成形不具合 0件'}</span>
+         </div>
+         <div class="mat-bar-wrap"><div class="mat-bar-fill ${isOk ? 'ok' : ''}" style="width:${fillW}%"></div><div class="mat-req-line" style="left:${reqPos}%" title="客先要求ライン"></div></div>
+         <div class="mat-kpi-row">
+           <span class="kpi-chip time">トライ T${m.tryCount}</span>
+           <span class="kpi-chip ${overBudget ? 'lack' : 'cost'}">玉成費 ${m.matCost}万${m.matBudget ? '/' + m.matBudget + '万' : ''}</span>
+           <span class="kpi-chip rp">${hasOwnPress ? `自社週${tp}回` : '外部借用 週1回(-15万/週)'}</span>
+           <span class="kpi-chip ${meas.hasCmm ? 'ok' : 'warn'}">${meas.hasCmm ? 'CMM正確' : meas.exact ? '客先実測済' : '測定誤差±3%'}</span>
+         </div>
+         ${m.busyWeeks > 0 ? `<div class="allocation warn" style="margin-top:5px;">⏳ ${escHtml(m.busyLabel || '作業中')}（残り${m.busyWeeks}週）</div>` : ''}
+       </div>
+       ${khNote}
+       ${leadRow}
+       <table class="meas-table">
+         <thead><tr><th>測定項目</th><th>規格</th><th style="text-align:right;">測定値</th><th style="text-align:center;">判定</th></tr></thead>
+         <tbody>${rowsHtml}</tbody>
+       </table>
+       <div class="sec-title">玉成の進め方（おまかせ切替）</div>
+       <div class="mat-mode-bar">${modeBtns}</div>
+       <div class="sec-title">玉成手法を選択（再トライ → 再測定）</div>
+       <div class="card-list">${methodsHtml}</div>
+       ${logsHtml}`,
+      footBtns, true, isOk ? '客先要求をクリア！承認出荷できます' : '赤(要改修)を潰して要求精度へ引き上げましょう');
+    mFoot.classList.add('stack');
+
+    document.getElementById('btn-mat-approve')?.addEventListener('click', () => {
+      SFX.tap();
+      const res = sim.approveMaturationDelivery(G, p.id);
+      if (res.ok) {
+        saveGame();
+        openAuditModal(res.done);
+      } else if (res.bounced) {
+        SFX.alarm();
+        showToast(`⚠ ${res.reason}`);
+        saveGame(); updateHUD(); openMaturationModal(p);
+      } else {
+        SFX.bug(); showToast(res.reason);
+      }
+    });
+    document.getElementById('btn-mat-coat')?.addEventListener('click', () => {
+      G.money -= 150; p.extraCost = (p.extraCost || 0) + 150;
+      p.treatmentId = 'nitride'; p.stats.dura += 20; p.stats.form += 8;
+      SFX.fanfare(); showToast('✨ ガス軟窒化処理を追加！');
+      saveGame(); updateHUD(); openMaturationModal(p, false);
+    });
+    document.getElementById('btn-mat-close')?.addEventListener('click', () => { SFX.tap(); closeModal(); });
+    mBody.querySelectorAll('[data-mat-lead]').forEach(btn => btn.addEventListener('click', () => {
+      const sid = parseInt(btn.dataset.matLead, 10);
+      if (sim.assignPhaseLead(G, p, 'tryout', sid)) {
+        SFX.tap(); saveGame(); showToast(`玉成リーダーを指名しました`); openMaturationModal(p, isFirstShot);
+      }
+    }));
+    mBody.querySelectorAll('[data-mat-mode]').forEach(btn => btn.addEventListener('click', () => {
+      SFX.tap();
+      sim.setMaturationMode(G, p.id, btn.dataset.matMode);
+      saveGame(); openMaturationModal(p, false);
+    }));
+    mBody.querySelectorAll('[data-mat-method]').forEach(btn => btn.addEventListener('click', () => {
+      const mid = btn.dataset.matMethod;
+      SFX.tap();
+      const res = sim.applyMaturationMethod(G, p.id, mid);
+      if (!res.ok) { SFX.bug(); showToast(res.reason); return; }
+      if (mid === 'concession') {
+        if (res.concessionApproved) { SFX.fanfare(); showToast(`🤝 特採承認！要求精度 ${res.effReqAcc}% に緩和`); }
+        else { SFX.bug(); showToast(`💢 ${res.reason}`); }
+      } else if (res.instant) {
+        SFX.fix();
+        showToast(`📐 精度 +${res.gainApplied}% → ${res.acc}%${res.sideEffect ? `（⚠${res.sideEffect}）` : ''}`);
+      } else {
+        SFX.build();
+        showToast(`🔧 ${sim.getMaturationMethod(mid).name}に着手（${res.weeks}週後に再測定）`);
+      }
+      saveGame(); updateHUD();
+      if (res.queued) closeModal();
+      else openMaturationModal(p, false);
+    }));
   }
 
   /* ==================== NEW PROJECT / SPOT / PROCURE ==================== */
@@ -932,13 +1130,18 @@
       <div class="profit-note">予想粗利 <strong>${signed(q.estProfit)}</strong>
       ${Number.isFinite(p.initialProfit) ? '受注時比 ' + signed(q.estProfit - p.initialProfit) : ''}</div>
       ${lines.map(([k,v]) => '<div class="ledger-line">' + k + '<b>' + v + '</b></div>').join('')}
+      ${p.maturation ? `<div class="ledger-line">うち玉成費（目標予算 ${p.maturation.matBudget}万）<b>${p.maturation.matCost}万 ／ T${p.maturation.tryCount}・${p.maturation.acc}%</b></div>` : ''}
       ${incidentDetails(p)}<p>予想粗利は売上から原価を引いた金額です。着手金は売上の一部です。</p>`);
   }
 
   const dieStates={active:'稼働',stored:'保管',repair:'修理中',shipping:'移管中',transferred:'移管済',scrapped:'廃型'};
   function dieReport(h) {
     const rows=sim.variance(h), q=h.quoteAtOrder;
-    const names={design:'設計',machining:'加工',finishing:'仕上げ',tryout:'トライ'};
+    const names={design:'設計',machining:'加工',finishing:'仕上げ',tryout:'トライ・玉成'};
+    const mt = h.maturation;
+    const matLine = mt
+      ? `<div class="item-sub">📐 初回精度 <b>${mt.acc0}% → 最終 ${mt.accFinal}%</b>（要求${mt.effReqAcc}%${mt.concession ? '・特採' : ''}） ／ トライ <b>${mt.tryCount}回</b>（${mt.matWeeks}週） ／ 玉成費 <b>${mt.matCost}万</b>${mt.matBudget > 0 && mt.matCost > mt.matBudget ? `（予算超過 −${mt.matCost - mt.matBudget}万）` : ''}</div>`
+      : '';
     const work=Object.entries(names).map(([k,name])=>{
       const w=h.workByPhase?.[k], lead=h.phaseLeads?.[k];
       if (!w && !lead) return '';
@@ -951,6 +1154,7 @@
       <details class="variance"><summary>差額 ${signed(h.profit-q.profit)} ／ ${rows[0][1]<0?'最大の減益要因は'+rows[0][0]:'減益要因なし'}</summary>
       ${rows.map(([k,v])=>`<div class="ledger-line">${k}による増減<b>${signed(v)}</b></div>`).join('')}
       ${incidentDetails(h)}</details>`:'受注時の見積記録なし'}
+      ${matLine}
       ${(h.risks||[]).filter(r=>r.prevented||r.repeated).map(r=>`<div class="item-sub">${escHtml(r.dieId)} ／ ${r.prevented?'対策書で再発防止':'再発'}　${escHtml(sim.getShopIncident(r.id).title)}</div>`).join('')}
       ${h.buyerNote?`<div class="item-sub">${escHtml(h.buyerNote)}</div>`:''}
       ${q?.referredBy?`<div>${escHtml(q.referredBy)}氏の紹介 ／ 元の型 ${escHtml(q.sourceDie)}</div>`:''}
@@ -1062,8 +1266,17 @@
     const h=sim.previousDie(G,d);
     if (!h) return '';
     const result = h.reworkCost ? `手戻り ${h.reworkCost}万` : `粗利 ${signed(h.profit)}`;
+    const mt = h.maturation;
+    const oem = sim.getOem(d.oemId), part = sim.getPart(d.partId);
+    const kh = sim.computeMaturationKnowhow(G, d.partId, d.oemId, d.methodId);
+    const pred = sim.computeInitialAccuracy(G, { ...d, comboRank: sim.getComboRank(d.methodId, d.partId), stats: {} });
+    const reqAcc = sim.computeTargetAccuracy(oem, part);
+    const matPreview = mt
+      ? `<div class="mat-kh-note ${kh.lostTacitCount > 0 ? 'lost' : ''}">📐 前回玉成：初回<b>${mt.acc0}% → 最終${mt.accFinal}%</b> ／ トライ<b>${mt.tryCount}回</b> ／ 玉成費<b>${mt.matCost}万</b>${mt.matBudget > 0 && mt.matCost > mt.matBudget ? `（見積超過 −${mt.matCost - mt.matBudget}万）` : ''}<br>💡 今回予測：初回精度 <b>${pred.acc0}%</b>（見込み技術 +${kh.knowhowBonus}% ／ 要求 ${reqAcc}%）${kh.lostTacitCount > 0 ? ' ※退職により暗黙知低下' : ''}</div>`
+      : '';
     return `<details class="ops" id="previous"><summary>前回 ${h.dieId} ／ ${result}</summary>
       ${h.reworkCost?`<b>同じ手戻りが出た場合の粗利 ${signed(forecast.estProfit-h.reworkCost)}</b><br>今回の見積りには含みません。`:''}
+      ${matPreview}
       ${dieReport(h)}</details>`;
   }
 
@@ -1646,7 +1859,7 @@
         return `<div class="item-card" style="flex-direction:column;align-items:stretch;">
           <div style="display:flex;gap:7px;align-items:center;">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : (s.fire > 0 ? 'fire' : 'walk'), 'sm')}
             <div class="item-info"><div class="item-name">${s.name} ${cert.badge ? `<span class="tag tag-cert">${cert.badge}</span>` : ''}<span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>
-            <div class="item-sub">月給:${s.sal || 20}万 ｜ ${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${leadStyleInfo(s)}${s.leadRun?`<div class="item-sub">直近の指名　${({design:'設計',machining:'加工',finishing:'仕上げ'})[s.leadRun.phase]} × ${s.leadRun.count}回</div>`:''}${makeStaffStatBarsHtml(s, null, true)}</div>
+            <div class="item-sub">月給:${s.sal || 20}万 ｜ ${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${leadStyleInfo(s)}${s.leadRun?`<div class="item-sub">直近の指名　${({design:'設計',machining:'加工',finishing:'仕上げ',tryout:'玉成'})[s.leadRun.phase]} × ${s.leadRun.count}回</div>`:''}${makeStaffStatBarsHtml(s, null, true)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;font-weight:700;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;font-size:11.5px;border:2px solid #5e84b5;padding:3px;">${opts}</select></div>
         </div>`;
@@ -2589,9 +2802,10 @@
       const candParts = tpl.partPool.filter(pid => G.unlockedParts[pid]);
       const partId = candParts[Math.floor(Math.random() * candParts.length)] || 'bracket';
       const part = sim.getPart(partId);
+      const matTier = sim.getMaturationTier(part);
       const rk = sim.getClientRankInfo(G, oem.id);
-      const rushDeadline = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + tpl.deadlineDelta);
-      const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * rk.payMult * tpl.payMult);
+      const rushDeadline = Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + Math.floor(matTier.deadlineAdd / 2) + tpl.deadlineDelta);
+      const estPay = Math.round(oem.basePay * (part.payMult || 1.0) * matTier.payMult * rk.payMult * tpl.payMult);
       openEventCard('🔥', tpl.headline,
         `${tpl.speakerName}：${tpl.desc}<br><br>案件：<b>${sim.getMethod(methodId).name}×${sim.getPart(partId).name}</b>（${oem.materialLabel}）<br>契約納期:<b>${rushDeadline}週</b>｜基準単価:<b>${estPay}万</b>（既存案件と人・機械を取り合います）`,
         [
@@ -3024,6 +3238,11 @@
     SFX.tap(); exitBuildMode(); openQuickStaffAssignModal(p);
   });
   document.getElementById('btn-procure').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openProcureModal(); });
+  document.getElementById('btn-maturation')?.addEventListener('click', () => {
+    const p = G.projects.find(x => x.id === G.activeProjId && x.type === 'main' && x.phase === 'tryout');
+    if (!p) return;
+    SFX.tap(); exitBuildMode(); openMaturationModal(p);
+  });
   document.getElementById('btn-ship-now').addEventListener('click', () => {
     const p = G.projects.find(x => x.id === G.activeProjId && x.type === 'main' && x.phase === 'tryout');
     if (!p) return;
@@ -3091,6 +3310,10 @@
         { label: '自力で乗り切る(気力+20)', cls: 'gray', onClick: () => { G.staff.forEach(x => x.energy = Math.min(100, x.energy + 20)); } }
       ], '経営サポートデスク', true, 'sec');
     } else if (ev.type === 'challenge') { openChallengeModal(ev.projId); }
+    else if (ev.type === 'maturation') {
+      const mp = G.projects.find(x => x.id === ev.projId && x.type === 'main' && x.phase === 'tryout');
+      if (mp) openMaturationModal(mp);
+    }
     else if (ev.type === 'random') {
       handleRandomFactoryEvent(ev.event);
     }
