@@ -356,7 +356,7 @@ html, body {
 .audit-bar.mid { background: linear-gradient(90deg, #4ade80, #16a34a); }
 .audit-bar.low { background: linear-gradient(90deg, #f87171, #dc2626); }
 .big-total { text-align: center; padding: 5px 8px; background: linear-gradient(180deg, #2758a8 0%, #0e244d 100%); color: #ffe266; font-size: 16px; font-weight: 700; margin: 5px 0; border: 3px solid #0a1b38; }
-.toast { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); background: #fff; color: var(--kairo-navy); border: 2px solid var(--kairo-border); padding: 4px 10px; font-size: 12px; font-weight: 700; z-index: 75; pointer-events: none; opacity: 0; transition: opacity 0.15s; white-space: nowrap; max-width: 94%; overflow: hidden; text-overflow: ellipsis; box-shadow: 2px 2px 0 rgba(16,40,82,0.45); }
+.toast { position: absolute; top: 6px; left: 50%; transform: translateX(-50%); background: #fff; color: var(--kairo-navy); border: 2px solid var(--kairo-border); padding: 4px 10px; font-size: 12px; font-weight: 700; z-index: 75; pointer-events: none; opacity: 0; transition: opacity 0.15s; width: max-content; max-width: min(88%, 300px); white-space: normal; overflow-wrap: anywhere; line-height: 1.45; text-align: center; box-shadow: 2px 2px 0 rgba(16,40,82,0.45); }
 .toast.show { opacity: 1; }
 .intro-banner { background: linear-gradient(180deg, #fff5a8 0%, #f5b324 100%); border: 3px solid #6b3d00; padding: 10px 8px; text-align: center; margin-bottom: 9px; }
 .intro-logo { font-family: var(--pixel-font); font-weight: 700; font-size: 22px; color: #7d1a00; text-shadow: 2px 2px 0 #fff; }

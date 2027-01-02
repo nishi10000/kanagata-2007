@@ -1215,6 +1215,8 @@ async function runE2E() {
     await sleep(320*(await saved()).activeAward.rows.length+300);
     assert.ok(await evalJs('document.querySelector(".aw-row.recall .aw-badge")?.textContent.includes("💀")'));
     assert.ok(await evalJs('!document.querySelector("#aw-ok").disabled'));
+    assert.ok(await evalJs('document.querySelector("#aw-sum-t").textContent.includes("リコール大賞")'));
+    assert.ok(await evalJs('document.querySelector("#aw-sum-s").textContent.includes("反省で研究+12P")'));
     await saveShot('recall.png');
     await press('#aw-ok');
     assert.ok(!(await saved()).activeAward);
@@ -1237,6 +1239,8 @@ async function runE2E() {
     await sleep(250);
     const autoOrder=(await saved()).projects[0];
     assert.ok(autoOrder.phaseLeads.design.staffId);
+    const welcome=await evalJs('document.querySelector("#sec-bubble").innerText');
+    assert.ok(welcome.includes(autoOrder.phaseLeads.design.name) && welcome.includes("おまかせ") && welcome.includes("205万"),welcome);
     assert.ok(await evalJs('!document.querySelector("#modal-backdrop.open")'));
     assert.ok(await evalJs('document.querySelector(".proj-tab").innerText.includes("ブラケ ")'));
     await press('#dock-new');
@@ -1297,6 +1301,35 @@ async function runE2E() {
     assert.strictEqual((await saved()).vendorStats[0].state,'crisis');
     assert.ok(await evalJs('!document.querySelector("#vendor-later") || !document.querySelector("#modal-backdrop.open")'));
     console.log('PASS E2E 30: downturn, speed override, supplier crisis and queued review');
+
+    for (const width of [320,412]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:width===320?568:860,deviceScaleFactor:1,mobile:true},sessionId);
+      await seedLife(`g.companyName='浜風精密金型工業株式会社';
+        g.serviceOrders=[];g.nextRequestWeek=0;g.speed=4;`);
+      await press('#btn-pause');
+      await sleep(900);
+      const bounds=await evalJs(`(()=>{
+        const toast=document.querySelector('#toast.show');
+        if (!toast) return null;
+        const box=toast.getBoundingClientRect();
+        const obstacles=['#hud','#rp-float','#rank-badge','#inbox'].map(sel=>document.querySelector(sel).getBoundingClientRect().bottom);
+        return {text:toast.textContent,clear:box.top>=Math.max(...obstacles),fits:box.left>=0&&box.right<=innerWidth&&toast.scrollWidth<=toast.clientWidth+1};
+      })()`);
+      assert.ok(bounds?.text.includes('修理・補給') && bounds.clear && bounds.fits,JSON.stringify(bounds));
+      await saveShot('offer-toast-'+width+'.png');
+    }
+    console.log('PASS E2E 31: wrapped service toast clears money, research, inbox and factory name');
+
+    await seedLife(`for(let i=0;i<2;i++){
+      const job=s.startMainProject(g).project;
+      job.phase='tryout';job.progress=100;job.bugs=0;s.finishProject(g,job);
+    }
+    g.milestoneQueue=[];`,3);
+    await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector("#growth-hint").innerText.includes("480万")'));
+    await evalJs('document.querySelector("#growth-hint").scrollIntoView({block:"center"})');
+    await saveShot('growth.png');
+    console.log('PASS E2E 32: equipment hint for repeated small parts in year three');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

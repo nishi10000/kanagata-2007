@@ -79,14 +79,24 @@
   function pctTrustLoss(pct, min = 2) { return Math.max(min, Math.round(G.trust * pct)); }
 
   let toastTimer = null;
+  const toast = document.getElementById('toast');
+  const toastObstacles = ['hud', 'rp-float', 'top-right-badges', 'inbox', 'modal-close']
+    .map(id => document.getElementById(id));
+  function positionToast() {
+    if (!toast.classList.contains('show')) return;
+    const bottom = Math.max(...toastObstacles.map(el => el.getBoundingClientRect().bottom));
+    toast.style.top = Math.ceil(bottom - toast.offsetParent.getBoundingClientRect().top + 6) + 'px';
+  }
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(positionToast);
+    toastObstacles.forEach(el => observer.observe(el));
+  }
   function showToast(msg) {
-    const el = document.getElementById('toast');
-    if (!el) return;
-    const hud = document.getElementById('hud');
-    el.style.top = (hud.offsetTop + hud.offsetHeight + 4) + 'px';
-    el.textContent = msg; el.classList.add('show');
+    toast.textContent = msg;
+    toast.classList.add('show');
+    positionToast();
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 2400);
   }
   function setTicker(msg) {
     G.ticker = msg;
@@ -756,7 +766,16 @@
     if (G.year >= 2 && G.autoLead === true) {
       const score = s => s[key] * (0.6 + s.energy / 200) * (s.id === G.lastAssignedId ? 0.7 : 1.25);
       const candidates = G.staff.filter(s => !s.assignedProjId || s.assignedProjId === p.id);
-      if (assign(candidates.sort((a,b) => score(b) - score(a))[0])) return;
+      const lead = candidates.sort((a,b) => score(b) - score(a))[0];
+      if (assign(lead)) {
+        if (phase === 'design') {
+          const prev = sim.previousDie(G, p);
+          const tip = prev?.reworkCost > 0 ? `前回の手戻りは${prev.reworkCost}万です。`
+            : `納期まで${p.deadlineWeeks - p.elapsedWeeks}週です。`;
+          showSecretaryLine(`おまかせで<b>${escHtml(lead.name)}</b>が設計を開始！ ${tip}`);
+        }
+        return;
+      }
     }
     const list = G.staff.map(s => {
       const isPrev = s.id === G.lastAssignedId;
@@ -954,6 +973,15 @@
     return `<details id="quote-risk" class="ops"><summary>未対策${open}件 ／ ${open?'各35%で再発':'全件対策済み'}${sim.designReuse(G,d)?'・設計流用＋5%':''}</summary>
       同じ方式・部品の記録 ／ 研究${G.rp}P
       ${qualityCards(all)}</details>`;
+  }
+  function growthHint(d) {
+    if (G.year < 3 || d.oemId !== 'g1' || sim.getPart(d.partId).stars !== 1) return '';
+    const count = G.history.filter(h => h.oemId === d.oemId && h.partId === d.partId).length;
+    if (count < 3) return '';
+    const message = !sim.computeMachineCapacities(G).hasOwnPress
+      ? `外部プレスは週15万。小型トライプレス機（${sim.getFacility('press').cost}万）を置くと、賃借料が不要になり★2のドアインナパネルも狙えます。`
+      : G.unlockedParts.inner_panel ? '自社プレスを活かして、★2のドアインナパネルと粗利・納期を比べてみましょう。' : '';
+    return message ? `<div class="ops" id="growth-hint"><b>同じ部品を${count}型納品済み</b><br>${message}</div>` : '';
   }
   function reference(d,forecast) {
     const h=sim.previousDie(G,d), b=sim.buyer(G,d.oemId);
@@ -1258,6 +1286,7 @@
        ${marketSummary()}
        ${quoteQuality(d)}
        ${reference(d,forecast)}
+       ${growthHint(d)}
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
        <div id="quote-type" class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
        <div class="sec-title">3. 対象部品 ${knownTag}</div><div class="pill-grid">${partBtns}</div><div class="item-sub" style="margin:3px 0 6px;">💡 現場ヒント: ${part.hint}</div>${lockedPartsHtml}
@@ -1350,7 +1379,8 @@
       const p = res.project;
       d.negotiated=false;
       setTicker(`📐 「${p.title}」受注！納期${p.deadlineWeeks}週 / 着手金+${p.upfrontPay}万`);
-      showSecretaryLine('設計担当を決めたら、<b>進捗と納期</b>を確認しましょう！', true);
+      if (G.year < 2 || G.autoLead !== true)
+        showSecretaryLine('設計担当を決めたら、<b>進捗と納期</b>を確認しましょう！');
       if (p.comboRank === 'S') p.pendingComboCutin = true;
       saveGame(); closeModal(true);
     });
@@ -2158,8 +2188,14 @@
         SFX.tick();
         if (i === res.rows.length - 1) {
           document.getElementById('aw-sum').style.opacity = '1';
-          document.getElementById('aw-sum-t').textContent = res.prize > 0 ? `獲得賞金 +${res.prize.toLocaleString()}万円！` : '今年は惜しくも賞金なし…基準をチェック！';
-          document.getElementById('aw-sum-s').textContent = `信頼 ${res.trustBonus >= 0 ? '+' : ''}${res.trustBonus}` + (res.rpBonus ? ` / 研究+${res.rpBonus}P` : '');
+          const recall = res.rows.some(row => row.ours && row.bad);
+          const prize = res.prize > 0 ? `獲得賞金 +${res.prize.toLocaleString()}万円！` : '';
+          document.getElementById('aw-sum-t').textContent = recall
+            ? `💀 リコール大賞を受賞…${prize ? ' ／ ' + prize : ''}`
+            : prize || '今年は惜しくも賞金なし…基準をチェック！';
+          const research = recall && !prize ? '反省で研究' : '研究';
+          document.getElementById('aw-sum-s').textContent = `信頼 ${res.trustBonus >= 0 ? '+' : ''}${res.trustBonus}`
+            + (res.rpBonus ? ` / ${research}+${res.rpBonus}P` : '');
           if (res.prize > 0) SFX.fanfare();
           const b = document.getElementById(isEnding ? 'aw-summary' : 'aw-ok');
           if (b) b.disabled = false;
