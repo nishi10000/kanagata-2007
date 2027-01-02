@@ -155,6 +155,8 @@
     return {
       schemaVersion: SCHEMA_VERSION,
       journal: [{week:12,category:'会社',text:'町工場で創業',ids:[1,2]}],
+      reports:{}, mode:'standard', loan:0, successor:null, cleared30:false,
+      rankings:(carry?.rankings||[]).map(row=>({...row})),
       contacts: {}, referral: null,
       serviceOrders: [], handoffs: [], retirees: [], vendorStats: {}, vendorIndex: 0,
       dies: {}, nextEventSeq: 1,
@@ -248,6 +250,7 @@
     if (record.dieId !== dieNumber(id)) throw new Error('Invalid die ID');
     const q = record.quoteAtOrder;
     if (q === null && record.partialRecord === true) return;
+    if (q?.premium!=null && (!Number.isFinite(q.premium) || q.premium<=0)) throw new Error('Invalid order premium');
     if (!q || ![q.orderWeek, q.deadlineWeeks, q.revenue, q.material, q.extra, q.rework, q.labor, q.profit].every(Number.isSafeInteger) ||
         q.profit !== record.initialProfit || q.revenue - q.material - q.extra - q.rework - q.labor !== q.profit)
       throw new Error('Invalid order estimate');
@@ -364,6 +367,7 @@
       materialCost,
       extraCost: raw.extraCost || 0,
       reworkCost: raw.reworkCost || 0,
+      risks:(raw.risks||[]).map(r=>({...r})),
       incidentLog: Array.isArray(raw.incidentLog) ? raw.incidentLog : [],
       initialProfit: raw.initialProfit,
       dieId: raw.dieId,
@@ -545,6 +549,8 @@
           p.quoteAtOrder = null;
           p.partialRecord = true;
         }
+        if (p.quoteAtOrder && p.quoteAtOrder.premium==null)
+          p.quoteAtOrder.premium=trendPremium(G,p.partId);
         checkDieRecord(p, p.id);
       }
       return p;
@@ -607,6 +613,20 @@
           (['shipping','transferred'].includes(state) && G.transfer?.dieId!==id)) throw new Error('Invalid die state');
     }
 
+    if (!['easy','standard','hard'].includes(G.mode) || !Number.isSafeInteger(G.loan) || G.loan<0 ||
+        !G.reports || typeof G.reports!=='object' || Array.isArray(G.reports) || !Array.isArray(G.rankings) ||
+        G.rankings.some(r=>!Number.isSafeInteger(r.score) || ![15,30].includes(r.year)) ||
+        (G.successor && !G.staff.some(s=>s.id===G.successor.id))) throw new Error('Invalid management record');
+    for (const [key,report] of Object.entries(G.reports)) {
+      const h=G.history.find(row=>row.dieId===report.dieId);
+      if (!h || qualityKey(h,key.split(':')[2])!==key || !Object.hasOwn(checks,key.split(':')[2]) || !delivered.has(report.dieId) ||
+          !Number.isSafeInteger(report.uses) || report.uses<0) throw new Error('Invalid quality report');
+    }
+    for (const p of G.projects) if (p.risks?.some(r=>!Object.hasOwn(checks,r.id) || !delivered.has(r.dieId)))
+      throw new Error('Invalid project risk');
+    for (const a of Object.values(G.vendorStats)) if (a.state &&
+      (!['raised','crisis','backed','owned','closed'].includes(a.state) ||
+       (a.state==='crisis' && !Number.isSafeInteger(a.until)))) throw new Error('Invalid vendor status');
     checkContacts(G);
     // Migration to v8 difficulty system: small 4x4 shops start at ★1 small parts (unless actively working on outer panels)
     if (prevSchema < 8 && G.factoryLv === 0) {
@@ -1173,7 +1193,7 @@
     const delayPenaltyPct = projDelayWeeks > 0 ? Math.min(0.36, projDelayWeeks * 0.06) : 0;
     const timeMult = earlyBonus ? 1.08 : (1 - delayPenaltyPct);
 
-    const trendMult = (G.activeTrend && G.activeTrend.parts.includes(p.partId)) ? G.activeTrend.payMult : 1.0;
+    const trendMult = p.quoteAtOrder?.premium ?? trendPremium(G,p.partId);
     const isHof = estTotal >= 32;
     const bugMult = p.bugs > 0 ? Math.max(0.25, 1 - p.bugs * 0.08) : 1.0;
     const qualityMult = Math.max(0.65, estTotal / 25);
@@ -1194,7 +1214,7 @@
 
   function standardDeadline(G, oem, part, policy) {
     return Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (policy.deadlineDelta || 0)) +
-      (G.office?.schedule ? 1 : 0);
+      (G.office?.schedule ? 1 : 0) + (G.mode==='easy'?2:G.mode==='hard' && weekIndex(G)>=60?-1:0);
   }
 
   function initialProgress(G, seriesOrder) {
@@ -1213,17 +1233,17 @@
     const equipFit = evaluatePartEquipFit(G, draft.partId);
     const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
-    const trendPay = (G.activeTrend && G.activeTrend.parts.includes(draft.partId)) ? G.activeTrend.payMult : 1.0;
+    const trendPay = trendPremium(G,draft.partId);
     const materialCost = Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost;
     const deal = draft.negotiated && !draft.isRush ? buyer(G,draft.oemId) : null;
     const deadlineWeeks = standardDeadline(G, oem, part, pol)+(deal?.weeks || 0);
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = draft.isRush ? (draft.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1));
+    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,draft.isRush));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
     const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
-    const candidate = { ...draft, deadlineWeeks, comboRank: known, elapsedWeeks: 0, progress: initialProgress(G, seriesOrder) };
+    const candidate = { ...draft, deadlineWeeks, comboRank: known, elapsedWeeks: 0, progress: initialProgress(G, seriesOrder)+designReuse(G,draft) };
     const projection = estimateCompletionProjection({ ...G, projects: [...G.projects, candidate] }, candidate);
     const estRevenueStd = Math.round(baseContractPay * trendPay * comboMeta(known).mult * (draft.isLowball ? 0.72 : 1.0));
     const estProfitStd = estRevenueStd - materialCost - projection.estRemLabor;
@@ -1249,9 +1269,9 @@
       : standardDeadline(G, oem, part, pol)+(deal?.weeks || 0));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = isRush ? (opts.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1));
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1) * marketPay(G,isRush));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
-    const initProg = initialProgress(G, seriesOrder);
+    const initProg = initialProgress(G, seriesOrder)+designReuse(G,d);
 
     if (!opts.ignoreFunds && G.money - materialCost + upfrontPay < getFactory(G).creditLimit) {
       return { ok: false, reason: '与信限度額を超えるため受注できません' };
@@ -1287,11 +1307,15 @@
       gatesDone: { dr40: false, fin80: false, shot100: false }
     });
     // Use the actual order and workload for the pre-acceptance forecast, without committing it.
+    // A referral keeps the premium quoted by the buyer until the offer expires.
+    if (opts.premium!=null) p.quoteAtOrder={premium:opts.premium};
     const forecast = computeProjectQCD({ ...G, projects: [...G.projects, p] }, p);
     p.initialProfit = forecast.estProfit;
     if (opts.previewOnly) return { ok: true, forecast };
     p.dieId = dieNumber(p.id);
+    p.risks=lessons(G,p).map(({id,dieId})=>({id,dieId}));
     p.quoteAtOrder = {
+      premium:opts.premium ?? trendPremium(G,d.partId), marketPct:isRush?0:(opts.marketPct ?? market(G).percent),
       buyerKey: buyer(G,d.oemId).key, buyerName: buyer(G,d.oemId).name,
       negotiatedBy: deal?.name || null,
       orderWeek: weekIndex(G), deadlineWeeks, baseContractPay, upfrontPay,
@@ -1439,7 +1463,7 @@
   }
 
   function outsourceCost(G, op) {
-    return Math.round(op.cost * vendors[G.vendorIndex].rate * (G.office?.access ? 0.9 : 1)) + (G.supportUntil>weekIndex(G)?10:0);
+    return Math.round(op.cost * vendorInfo(G,G.vendorIndex).rate * (G.office?.access ? 0.9 : 1)) + (G.supportUntil>weekIndex(G)?10:0);
   }
 
   function applyOutsource(G, projId, optId, rng = Math.random) {
@@ -1447,6 +1471,8 @@
     const op = OUTSOURCE_OPTS.find(x => x.id === optId);
     if (!p || !op || p.phase === 'tryout') return { ok: false, reason: '外注できない工程です' };
     if (p.waitWeeks) return { ok: false, reason: '外注の遅れを解消してから発注してください' };
+    const vendor=vendorInfo(G,G.vendorIndex);
+    if (vendor.state==='closed') return {ok:false,reason:'倒産した加工所には発注できません'};
     const cost = outsourceCost(G, op);
     if (G.money - cost < getFactory(G).creditLimit) return { ok: false, reason: '資金不足（与信限度）' };
 
@@ -1463,12 +1489,12 @@
     const stats = G.vendorStats[G.vendorIndex] ||= {orders:0,late:0,incorrect:0,bugs:0};
     stats.orders++;
     stats.bugs+=bugAdded;
-    if (p.phase !== 'tryout' && p.priority !== 'hold' && rng()*100 < vendors[G.vendorIndex].risk) {
+    if (p.phase !== 'tryout' && p.priority !== 'hold' && rng()*100 < vendor.risk) {
       stats.late++;
       stats.incorrect++;
       G.pendingTickEvents.push({ type: 'random', event: { id: 'vendor_lie', projId: p.id } });
     }
-    return { ok: true, project: p, opt: op, cost, bugAdded, gates };
+    return { ok: true, project: p, opt: op, cost, bugAdded, gates, news:updateVendor(G,G.vendorIndex) };
   }
 
   /* ==================== WEEKLY RESOURCE & MACHINE CONTENTION ==================== */
@@ -1688,7 +1714,7 @@
     const earlyBonus = weeksLeft >= 2;
     const delayPenaltyPct = delayed ? Math.min(0.36, delayWeeks * 0.06) : 0;
     const timeMult = earlyBonus ? 1.08 : (1 - delayPenaltyPct);
-    const trendMult = (G.activeTrend && G.activeTrend.parts.includes(p.partId)) ? G.activeTrend.payMult : 1.0;
+    const trendMult = p.quoteAtOrder?.premium ?? trendPremium(G,p.partId);
     const bugMult = p.bugs > 0 ? Math.max(0.25, 1 - p.bugs * 0.08) : 1.0;
     const qualityMult = Math.max(0.65, total / 25);
     const lowballMult = p.isLowball ? 0.72 : 1.0;
@@ -1774,6 +1800,7 @@
       materialCost: p.materialCost || 0,
       extraCost: p.extraCost || 0,
       reworkCost: p.reworkCost || 0,
+      risks:p.risks.map(r=>({...r})),
       incidentLog: (p.incidentLog || []).map(entry => ({ ...entry })),
       initialProfit: p.initialProfit,
       laborCostAcc: p.laborCostAcc || 0,
@@ -2058,7 +2085,7 @@
     if (energy) G.staff.forEach(st => { st.energy = Math.max(0, st.energy - energy); });
     const incident = shopIncidents.find(item => item.choices.includes(choice));
     if (incident) {
-      (p.incidentLog ||= []).push({ week: p.elapsedWeeks, title: incident.title, action: choice.wait ? choice.label + "（" + choice.wait + "週停止）" : choice.label, cost });
+      (p.incidentLog ||= []).push({ eventId:incident.id, week: p.elapsedWeeks, title: incident.title, action: choice.wait ? choice.label + "（" + choice.wait + "週停止）" : choice.label, cost });
     }
     if (choice.coat && rng() < 0.30) return getShopIncident(choice.next);
     return null;
@@ -2122,7 +2149,7 @@
     }
     for (const item of shopIncidents) {
       if (!item.when) continue; // Follow-up cards only open from the preceding choice.
-      const target = mainProjs.find(item.when);
+      const target = mainProjs.find(p=>item.when(p) && !p.risks?.some(r=>r.id===item.id));
       if (target) pool.push({ id: item.id, projId: target.id, weight:item.weight ?? 1 });
     }
     const chosen = chooseWeighted(pool,rng);
@@ -2198,6 +2225,11 @@
       }
       const total = sal + upkeep + interest;
       G.money -= total;
+      if (G.loan>0) {
+        const pay=Math.min(G.loan,28);
+        G.money-=pay; G.loan-=pay;
+        if (!G.loan) res.triggers.push('運転資金の返済が完了しました');
+      }
       if (G.bailoutDebt > 0) {
         const pay = Math.min(G.bailoutDebt, 25);
         G.money -= pay; G.bailoutDebt -= pay;
@@ -2207,7 +2239,10 @@
       G.staff.forEach(s => { s.energy = Math.min(100, s.energy + 18 + chiefBonus + layout.energyBonus); });
 
       if (G.month === 4 && G.year >= 2) {
-        const t = TRENDS[Math.floor(rng() * TRENDS.length)];
+        const roll=Math.floor(rng()*TRENDS.length);
+        const focus=G.year%4===3?'steel_up':G.year%4===0?'ev_boom':null;
+        const t=TRENDS.find(t=>t.id===focus)||TRENDS[roll];
+        remember(G,'会社',market(G).name+' ／ '+t.name+' '+t.desc);
         G.activeTrend = t;
         res.events.push({ type: 'trend', trend: t });
       }
@@ -2273,6 +2308,7 @@
       if (assigned.length === 0) return;
 
       const pol = getPolicy(p.policyId), oem = getOem(p.oemId), cMeta = comboMeta(p.comboRank);
+      if (reviewRisks(G,p,res,rng)) return;
       const isUrgent = p.isRush || (p.deadlineWeeks - p.elapsedWeeks <= 2);
 
       if (p.phase !== 'tryout') {
@@ -2512,7 +2548,7 @@
         policyId:'normal',treatmentId:'none',dirs:{...source.quoteAtOrder.dirs}};
       const q=previewNewProjectQuote(G,draft);
       const pay=Math.round(q.baseContractPay*1.15);
-      G.referral={key:c.key,source:c.source,draft,expires:now+12,terms:{baseContractPay:pay,
+      G.referral={key:c.key,source:c.source,draft,expires:now+12,terms:{baseContractPay:pay,premium:trendPremium(G,draft.partId),marketPct:market(G).percent,
         upfrontPay:Math.round(pay*0.25),materialCost:q.materialCost,deadlineWeeks:q.deadlineWeeks}};
       const msg=c.name+'氏から転職先の指名案件。'+c.source+'の実績で単価＋15%';
       remember(G,'顧客',msg);
@@ -2559,7 +2595,8 @@
     const a=G.referral;
     if (!a) return;
     const c=G.contacts[a.key],h=G.history.find(x=>x.dieId===a.source);
-    if (!c || c.outcome || c.destination!==a.draft.oemId || !G.unlockedOems[c.destination] ||
+    if ((a.terms.premium!=null && (!Number.isFinite(a.terms.premium) || a.terms.premium<=0)) ||
+        !c || c.outcome || c.destination!==a.draft.oemId || !G.unlockedOems[c.destination] ||
         !h || h.oemId!==c.origin || h.partId!==a.draft.partId || h.methodId!==a.draft.methodId ||
         ![a.expires,a.terms.baseContractPay,a.terms.upfrontPay,a.terms.deadlineWeeks,a.terms.materialCost]
           .every(n=>Number.isSafeInteger(n)&&n>=0) || a.terms.upfrontPay!==Math.round(a.terms.baseContractPay*0.25))
@@ -2652,6 +2689,7 @@
   function personnel(G,action,id,to) {
     const s = G.staff.find(x=>x.id===id);
     if (!s) return false;
+    if (G.successor?.id===id && ['independent','notice'].includes(action)) return false;
     if (action==='promote') {
       const profile=career(G,s);
       if (!profile.eligible) return false;
@@ -2776,6 +2814,7 @@
   function tickOperations(G,res) {
     const now=weekIndex(G);
     tickBuyers(G,res);
+    tickVendors(G,res);
     if (G.departure && now>=G.departure.week) {
       const s=G.staff.find(x=>x.id===G.departure.id);
       if (s && G.staff.length>1) {
@@ -2829,9 +2868,175 @@
     }
   }
 
+  // Quality records are shared across customers, but only for matching methods and parts.
+  const checks = {
+    quote_crash:'見積台帳を毎日複製し、月初に復元を確認',
+    mystery_factor:'係数の根拠と改訂者を残し、実績原価と照合',
+    pierce_break:'特注パンチの交換基準と予備品を確認',
+    wrong_part_no:'図面と発注品番を末尾まで二人で照合',
+    wrong_destination:'出荷前に工場名・住所・荷受人を復唱',
+    trial_stock:'試打ごとの使用枚数と検査用の取り置きを記録',
+    draw_split:'割れ位置と材料流入量を記録し、処理前後の寸法を測定',
+    product_rust:'防錆処置と屋内の専用棚を確認',
+    casting_rust:'鋳物の防錆日と保管期限を表示',
+    prototype_warp:'専用受け台の支持点を確認し、積み重ねを禁止'
+  };
+  function qualityKey(p,id) { return [p.methodId,p.partId,id].join(':'); }
+  function lessons(G,p=null) {
+    const seen=new Set(), list=[];
+    for (const h of G.history) {
+      if (!h.dieId || (p && (h.methodId!==p.methodId || h.partId!==p.partId))) continue;
+      for (const e of h.incidentLog||[]) {
+        const id=e.eventId || shopIncidents.find(item=>item.title===e.title)?.id;
+        const key=qualityKey(h,id);
+        if (!Object.hasOwn(checks,id) || seen.has(key)) continue;
+        seen.add(key);
+        list.push({key,id,dieId:h.dieId,title:e.title,action:e.action,cost:e.cost,
+          check:checks[id],report:G.reports[key]});
+      }
+    }
+    return list;
+  }
+  function writeReport(G,key) {
+    const item=lessons(G).find(x=>x.key===key);
+    if (!item || item.report || G.rp<6) return false;
+    G.rp-=6;
+    G.reports[key]={dieId:item.dieId,week:weekIndex(G),uses:0};
+    remember(G,'会社',item.dieId+' 対策書を標準化 ／ '+item.check);
+    return true;
+  }
+  function reviewRisks(G,p,res,rng) {
+    for (const risk of p.risks) {
+      if (risk.checked || !getShopIncident(risk.id)?.when?.(p)) continue;
+      risk.checked=true;
+      const report=G.reports[qualityKey(p,risk.id)];
+      if (report) {
+        report.uses++;
+        risk.prevented=true;
+        res.triggers.push(p.dieId+' 対策書で再発防止 ／ '+checks[risk.id]);
+      } else if (rng()<0.35) {
+        risk.repeated=true;
+        res.events.push({type:'random',event:{id:risk.id,projId:p.id}});
+        return true;
+      }
+    }
+    return false;
+  }
+  function designReuse(G,d) {
+    const prefix=d.methodId+':'+d.partId+':';
+    return Object.keys(G.reports).some(key=>key.startsWith(prefix))?5:0;
+  }
+  function vendorInfo(G,i) {
+    const v=vendors[i], stats=G.vendorStats[i]||{};
+    const state=stats.state||'normal';
+    const factor={normal:1,raised:1.15,crisis:1.15,backed:1,owned:0.75,closed:1}[state];
+    return {...v,state,rate:Math.round(v.rate*factor*100)/100,
+      risk:state==='owned'?0:state==='backed'?Math.floor(v.risk/2):v.risk,
+      remaining:stats.until-weekIndex(G)};
+  }
+  function vendorChange(G,i,state,text,res) {
+    G.vendorStats[i].state=state;
+    const msg=vendors[i].name+' '+text;
+    remember(G,'会社',msg);
+    if (res) res.triggers.push(msg);
+    return msg;
+  }
+  function updateVendor(G,i) {
+    const a=G.vendorStats[i];
+    if (a.orders>=5 && (!a.state || a.state==='raised')) {
+      a.until=weekIndex(G)+24;
+      return vendorChange(G,i,'crisis','後継者不足で資金難。24週以内に支援を検討してください');
+    }
+    if (a.orders>=3 && !a.state)
+      return vendorChange(G,i,'raised','次の発注から加工単価を15%値上げ');
+    return '';
+  }
+  function manageVendor(G,i,choice) {
+    if (!Number.isInteger(i) || !vendors[i]) return false;
+    const state=vendorInfo(G,i).state;
+    if (state!=='crisis' && !(state==='closed' && choice==='buy')) return false;
+    const cost=choice==='support'?120:choice==='buy'?(state==='closed'?500:380):null;
+    if (!cost || G.money<cost) return false;
+    G.money-=cost;
+    if (choice==='buy') vendorChange(G,i,'owned','事業買収・自社傘下で操業（−'+cost+'万）');
+    else vendorChange(G,i,'backed','後継者育成を支援（−120万）');
+    return true;
+  }
+  function tickVendors(G,res) {
+    vendors.forEach((v,i)=>{
+      const a=G.vendorStats[i];
+      if (a?.state==='crisis' && weekIndex(G)>=a.until) {
+        vendorChange(G,i,'closed','資金繰りが続かず倒産。新規発注停止',res);
+        if (G.vendorIndex===i) {
+          const next=vendors.findIndex((_,k)=>vendorInfo(G,k).state!=='closed');
+          if (next>=0) G.vendorIndex=next;
+        }
+      }
+    });
+  }
+
+  // The business cycle changes new normal contracts. Trend premiums are fixed at order.
+  const cycle=[
+    {name:'平常',percent:0}, {name:'設備投資ブーム',percent:8},
+    {name:'自動車不況',percent:-10}, {name:'生産回復',percent:4}
+  ];
+  function market(G) {
+    const year=G.year-(G.month<4?1:0);
+    const i=Math.max(0,year-1)%cycle.length;
+    return {...cycle[i],next:cycle[(i+1)%cycle.length],weeks:48-((weekIndex(G)+36)%48)};
+  }
+  function marketPay(G,rush) {
+    return rush?1:1+market(G).percent/100;
+  }
+  function trendPremium(G,id) {
+    return G.activeTrend?.parts.includes(id)?G.activeTrend.payMult:1;
+  }
+  function monthlyCash(G) {
+    const salary=G.staff.reduce((total,s)=>total+(s.sal||20),0);
+    const interest=G.money<0?Math.max(5,Math.round(-G.money*0.03)):0;
+    const fixed=salary+getFactory(G).upkeep;
+    const repayment=Math.min(25,G.bailoutDebt||0)+Math.min(28,G.loan||0);
+    return {fixed,interest,repayment,after:G.money-fixed-interest-repayment};
+  }
+  function borrow(G) {
+    if (G.loan || G.money>=monthlyCash(G).fixed*2) return false;
+    G.loan=336;
+    G.money+=300;
+    remember(G,'会社','運転資金融資 ＋300万 ／ 月28万を12回返済');
+    return true;
+  }
+  function handOver(G,id) {
+    const s=G.staff.find(s=>s.id===id);
+    if (!s || !G.cleared15 || G.year<15 || G.year>=30 || G.successor || G.departure?.id===id) return false;
+    const expert=career(G,s).count>=3;
+    G.successor={id,name:s.name,week:weekIndex(G),expert};
+    G.rp+=expert?30:10;
+    remember(G,'会社',s.name+'が二代目社長に就任。創業者は会長へ',[id]);
+    return true;
+  }
+  function milestone(G) {
+    if (G.year===15 && !G.cleared15) return 15;
+    if (G.year===30 && !G.cleared30) return 30;
+    return 0;
+  }
+  function completeTerm(G) {
+    const year=milestone(G);
+    if (!year || !G.activeAward || G.month!==12) return false;
+    G['cleared'+year]=true;
+    G.activeEnding=true;
+    delete G.activeAward;
+    const score=calcClearScore(G);
+    G.rankings.push({year,score,name:G.companyName,round:G.ngPlusCount+1,
+      deliveries:G.history.length,mode:G.mode});
+    G.rankings.sort((a,b)=>b.score-a.score);
+    G.rankings=G.rankings.slice(0,10);
+    remember(G,'会社',year+'年目の総括 ／ '+score+'点');
+    return true;
+  }
+
   function calcClearScore(G) {
     return Math.floor(
-      Math.max(0, G.money) * 2 +
+      Math.max(0, G.money-G.loan-G.bailoutDebt) * 2 +
       G.trust * 150 +
       G.hallOfFameCount * 3000 +
       G.awards.length * 5000 +
@@ -2843,6 +3048,8 @@
   }
 
   KG.sim = {
+    lessons, writeReport, designReuse, vendorInfo, manageVendor, market, monthlyCash, borrow,
+    handOver, milestone, completeTerm,
     career, canTeach, alumni, partner, partnerCost, rehireReason, remember, chronicle,
     referralQuote, answerReferral,
     weekIndex, buyer, vendors, variance, previousDie, workedOn, knows, personnel,

@@ -1277,7 +1277,8 @@ test('個人信頼と購買課長の交渉優遇は会社評価と独立。受�
   const rep=g.clientRep.g1;
   g.year=2;g.month=12;g.week=4;
   const p=sim.startMainProject(g,d).project;
-  assert.strictEqual(p.baseContractPay,q.baseContractPay);
+  assert.strictEqual(p.baseContractPay,sim.previewNewProjectQuote(g,d).baseContractPay);
+  assert.ok(p.baseContractPay>q.baseContractPay);
   advanceLife(g,1);
   assert.strictEqual(g.clientRep.g1,rep);
   assert.strictEqual(sim.buyer(g,'g1').score,0);
@@ -1362,4 +1363,179 @@ test('指名の辞退と失効は信用不変で再発なし。旧セーブか�
   const broken=referralShop();
   broken.referral.terms.upfrontPay++;
   assert.throws(()=>reloadLedger(broken),/Invalid referral/);
+});
+
+function shopWithIssue() {
+  const g=sim.createInitialState();
+  g.money=50000;
+  const p=sim.startMainProject(g).project;
+  sim.resolveShopChoice(g,p,sim.getShopIncident('wrong_part_no').choices[0]);
+  p.phase='tryout';p.bugs=0;
+  sim.finishProject(g,p);
+  return g;
+}
+test('対策書がないと該当工程で再発判定は1回。対象外の部品や保留中は判定しない',()=>{
+  let g=shopWithIssue();
+  const p=sim.startMainProject(g).project;
+  p.priority='hold';
+  sim.stepWeek(g,{rng:()=>0.1});
+  assert.ok(!p.risks[0].checked);
+  p.priority='normal';
+  const out=sim.stepWeek(g,{rng:()=>0.1});
+  assert.ok(out.events.some(e=>e.event?.id==='wrong_part_no' && e.event.projId===p.id));
+  g=reloadLedger(g);
+  assert.ok(g.projects[0].risks[0].repeated);
+  assert.ok(!sim.stepWeek(g,{rng:()=>0.1}).events.some(e=>e.event?.id==='wrong_part_no'));
+  assert.strictEqual(sim.lessons(g,{...p,partId:'door'}).length,0);
+});
+test('対策書は同方式と部品で客先をまたいで再利用し、二重課金や重複加点を防ぐ',()=>{
+  let g=shopWithIssue();
+  delete g.history[0].incidentLog[0].eventId;
+  const key=sim.lessons(g)[0].key;
+  const rp=g.rp;
+  assert.ok(sim.writeReport(g,key));
+  assert.ok(!sim.writeReport(g,key));
+  assert.strictEqual(g.rp,rp-6);
+  g=reloadLedger(g);
+  g.unlockedOems.g2=true;
+  const p=sim.startMainProject(g,{...g.draft,oemId:'g2'}).project;
+  assert.strictEqual(p.progress,5);
+  assert.strictEqual(sim.designReuse(g,{...p,methodId:'prog'}),0);
+  advanceLife(g,2);
+  assert.strictEqual(g.reports[key].uses,1);
+  assert.ok(p.risks[0].prevented);
+  const h=sim.finishProject(g,p).record;
+  assert.ok(h.risks[0].prevented);
+  assert.strictEqual(reloadLedger(g).history.length,2);
+});
+
+function vendorCrisis() {
+  const g=sim.createInitialState();
+  g.money=10000;
+  for(let i=0;i<5;i++) {
+    const p=sim.startMainProject(g).project;
+    const res=sim.applyOutsource(g,p.id,'local_rough',()=>0.99);
+    assert.ok(res.ok);
+    if(i===2)assert.strictEqual(sim.vendorInfo(g,0).rate,1.15);
+    p.phase='tryout';p.bugs=0;
+    sim.finishProject(g,p,()=>0.99);
+  }
+  return reloadLedger(g);
+}
+test('5回発注で後継者不足。24週で倒産し発注先変更、買収再開は一度限り',()=>{
+  let g=vendorCrisis();
+  assert.strictEqual(sim.vendorInfo(g,0).remaining,24);
+  advanceLife(g,23);g=reloadLedger(g);
+  assert.strictEqual(sim.vendorInfo(g,0).state,'crisis');
+  advanceLife(g,1);assert.strictEqual(g.vendorIndex,1);
+  g.vendorIndex=0;
+  const p=sim.startMainProject(g).project;
+  assert.ok(!sim.applyOutsource(g,p.id,'local_rough').ok);
+  const cash=g.money;
+  assert.ok(sim.manageVendor(g,0,'buy'));
+  assert.ok(!sim.manageVendor(g,0,'buy'));
+  assert.strictEqual(g.money,cash-500);
+  assert.strictEqual(sim.outsourceCost(g,{cost:100}),75);
+  assert.ok(sim.applyOutsource(g,p.id,'local_rough',()=>0).ok);
+  assert.strictEqual(g.vendorStats[0].late,0);
+});
+test('期限前の支援と買収で倒産回避、資金不足時は何も変えない',()=>{
+  for(const action of ['support','buy']){
+    const g=vendorCrisis();
+    g.money=0;
+    assert.ok(!sim.manageVendor(g,0,action));
+    g.money=1000;assert.ok(sim.manageVendor(g,0,action));
+    assert.strictEqual(g.money,action==='buy'?620:880);
+    advanceLife(g,26);
+    assert.strictEqual(sim.vendorInfo(g,0).state,action==='buy'?'owned':'backed');
+    assert.strictEqual(sim.vendorInfo(g,0).risk,action==='buy'?0:7);
+  }
+});
+test('4月の景気変動、不況・鋼材高騰・EVと契約済みの単価・売上補正の固定',()=>{
+  const g=sim.createInitialState();
+  g.money=50000;
+  const initial=sim.previewNewProjectQuote(g,g.draft);
+  advanceLife(g,48);
+  assert.strictEqual(sim.market(g).percent,8);
+  const quote=sim.previewNewProjectQuote(g,g.draft);
+  const p=sim.startMainProject(g).project;
+  assert.strictEqual(p.baseContractPay,quote.baseContractPay);
+  assert.strictEqual(p.quoteAtOrder.premium,1.3);
+  p.priority='hold';
+  advanceLife(g,48);
+  assert.strictEqual(sim.market(g).percent,-10);
+  assert.strictEqual(g.activeTrend.id,'steel_up');
+  const low=sim.previewNewProjectQuote(g,g.draft);
+  assert.ok(low.materialCost>initial.materialCost);
+  assert.ok(low.baseContractPay<initial.baseContractPay);
+  assert.strictEqual(sim.computeProjectQCD(g,p).trendMult,1.3);
+  assert.strictEqual(p.baseContractPay,quote.baseContractPay);
+  advanceLife(g,48);
+  assert.strictEqual(g.activeTrend.id,'ev_boom');
+  assert.strictEqual(sim.previewNewProjectQuote(g,{...g.draft,partId:'battery'}).trendPay,1.4);
+  assert.strictEqual(sim.finishProject(g,p).isTrend,true);
+});
+test('運転資金の試算は月初の支払いと一致し、12回で完済。二重融資不可',()=>{
+  const g=sim.createInitialState();
+  assert.ok(!sim.borrow(g));
+  g.money=0;assert.ok(sim.borrow(g)); assert.ok(!sim.borrow(g));
+  const after=sim.monthlyCash(g).after;
+  advanceLife(g,4);assert.strictEqual(g.money,after);
+  g.money=5000;advanceLife(g,44);assert.strictEqual(g.loan,0);
+});
+test('15年目から二代目に引継ぎ、30年目の総括を一度だけ記録して新周回へ',()=>{
+  let g=veteranShop(3);
+  assert.ok(!sim.handOver(g,1));
+  for(const year of [15,30]){
+    g.year=year;g.month=12;g.activeAward=sim.evaluateYearAwards(g);
+    assert.strictEqual(sim.milestone(g),year);
+    assert.ok(sim.completeTerm(g)); assert.ok(!sim.completeTerm(g));
+    if(year===15){
+      const rp=g.rp;
+      assert.ok(sim.handOver(g,1)); assert.strictEqual(g.rp,rp+30);
+      assert.ok(!sim.personnel(g,'notice',1));
+      assert.ok(!sim.handOver(g,2));
+    }
+    g=reloadLedger(g);delete g.activeEnding;
+    assert.strictEqual(g.successor.id,1);
+    assert.strictEqual(g.history.length,3);
+  }
+  const next=sim.createInitialState(g);
+  assert.strictEqual(next.rankings.length,2);
+  assert.strictEqual(next.successor,null);
+  assert.strictEqual(next.history.length,0);
+});
+
+test('難易度による通常納期の補正は挑戦でも創業年度を維持し、2年4月から適用',()=>{
+  const g=sim.createInitialState();
+  const base=sim.previewNewProjectQuote(g,g.draft).deadlineWeeks;
+  g.mode='easy';
+  assert.strictEqual(sim.previewNewProjectQuote(g,g.draft).deadlineWeeks,base+2);
+  g.mode='hard';advanceLife(g,47);
+  const p=sim.startMainProject(g).project;
+  assert.strictEqual(p.deadlineWeeks,base);
+  advanceLife(g,1);
+  assert.strictEqual(p.deadlineWeeks,base);
+  assert.strictEqual(sim.previewNewProjectQuote(g,g.draft).deadlineWeeks,base-1);
+});
+
+test('1,440週の連続経営で実際の授賞週から15年と30年を集計し、毎年の再開後も重複なし',()=>{
+  let g=sim.createInitialState(); g.money=100000;
+  for(let week=0;week<1440;week++){
+    if(!g.projects.length) sim.startMainProject(g);
+    g.milestoneQueue=[];
+    const {events}=sim.stepWeek(g,{rng:()=>0.85});
+    if(events.some(e=>e.type==='award')){
+      g.activeAward=sim.evaluateYearAwards(g);
+      if(sim.milestone(g)){
+        assert.ok(sim.completeTerm(g));
+        if(g.year===15)assert.ok(sim.handOver(g,1));
+        delete g.activeEnding;
+      } else delete g.activeAward;
+    }
+    if(week%48===0)g=reloadLedger(g);
+  }
+  assert.ok(g.cleared15 && g.cleared30 && g.successor);
+  assert.deepStrictEqual(g.rankings.map(r=>r.year).sort(),[15,30]);
+  assert.ok(g.history.length>50);
 });

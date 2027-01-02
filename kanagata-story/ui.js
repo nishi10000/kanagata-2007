@@ -380,18 +380,20 @@
     const fac = sim.getFactory(G);
     const layout = sim.computeLayoutBonuses(G);
     const inbox=document.getElementById('inbox');
+    const crisis=sim.vendors.map((v,i)=>sim.vendorInfo(G,i)).find(v=>v.state==='crisis');
     const active=G.serviceOrders.findLast(o=>o.state==='offered') || G.serviceOrders.findLast(o=>o.state==='accepted');
     const call=G.retirees.some(r=>r.called && !r.decision);
-    inbox.hidden=!active && !G.departure && !call && !G.referral;
-    inbox.textContent=G.referral ? (active?.state==='offered'?'修理＋指名':'指名 あと'+(G.referral.expires-sim.weekIndex(G))+'週') : active ? (active.state==='offered'?'依頼 あと'+(active.expiresWeek-sim.weekIndex(G))+'週':'修理・補給中') :
+    inbox.hidden=!active && !G.departure && !call && !G.referral && !crisis;
+    inbox.textContent=crisis && !G.referral && active?.state!=='offered'?'外注先 '+crisis.remaining+'週':G.referral ? (active?.state==='offered'?'修理＋指名':'指名 あと'+(G.referral.expires-sim.weekIndex(G))+'週') : active ? (active.state==='offered'?'依頼 あと'+(active.expiresWeek-sim.weekIndex(G))+'週':'修理・補給中') :
       call?'☎ 経営相談':G.departure?(G.departure.independent?'独立':'退職')+' あと'+(G.departure.week-sim.weekIndex(G))+'週':'';
-    inbox.onclick=active||G.referral?openProjectList:()=>openSuccession();
+    inbox.onclick=crisis && !G.referral && active?.state!=='offered'?()=>openDesk('supply'):active||G.referral?openProjectList:()=>openSuccession();
     const isPausedEffective = G.paused || !!buildMode;
 
     document.getElementById('hud-date').textContent = `${G.year}年 ${G.month}月 ${G.week}週`;
     document.getElementById('hud-dot').classList.toggle('paused', isPausedEffective);
     const moneyWrap = document.getElementById('hud-money-wrap');
     document.getElementById('hud-money').textContent = Math.floor(G.money).toLocaleString();
+    moneyWrap.classList.toggle('cash-risk',G.money>=0 && sim.monthlyCash(G).after<0);
     moneyWrap.classList.toggle('debt', G.money < 0);
     document.getElementById('hud-rp').textContent = Math.floor(G.rp).toLocaleString();
     const spdBtn = document.getElementById('btn-speed');
@@ -828,13 +830,99 @@
       <details class="variance"><summary>差額 ${signed(h.profit-q.profit)} ／ ${rows[0][1]<0?'最大の減益要因は'+rows[0][0]:'減益要因なし'}</summary>
       ${rows.map(([k,v])=>`<div class="ledger-line">${k}による増減<b>${signed(v)}</b></div>`).join('')}
       ${incidentDetails(h)}</details>`:'受注時の見積記録なし'}
+      ${(h.risks||[]).filter(r=>r.prevented||r.repeated).map(r=>`<div class="item-sub">${escHtml(r.dieId)} ／ ${r.prevented?'対策書で再発防止':'再発'}　${escHtml(sim.getShopIncident(r.id).title)}</div>`).join('')}
       ${h.buyerNote?`<div class="item-sub">${escHtml(h.buyerNote)}</div>`:''}
       ${q?.referredBy?`<div>${escHtml(q.referredBy)}氏の紹介 ／ 元の型 ${escHtml(q.sourceDie)}</div>`:''}
       <details><summary>${escHtml(h.dieId)} 工程・担当記録</summary>
       ${escHtml(sim.getPolicy(h.policyId).name)} ／ ${escHtml(sim.getTreatment(h.treatmentId).name)}
+      ${q?.marketPct!=null?`<div>受注時の景気補正 ${q.marketPct}% ／ 売上倍率 ×${q.premium}</div>`:''}
       ${q?`／ 納期${q.deadlineWeeks}週 ${q.negotiatedBy?escHtml(q.negotiatedBy)+'氏と交渉':''}`:''}
       ／ ${h.delayed?h.delayWeeks+'週遅延':'納期内'}
       ${work||'<div>担当記録なし</div>'}</details>${q?'':incidentDetails(h)}</div>`;
+  }
+  const vendorLabels={normal:'通常',raised:'値上げ',crisis:'後継者不足',backed:'承継支援済',owned:'子会社',closed:'倒産'};
+  const modes={easy:'ゆったり',standard:'標準',hard:'挑戦'};
+  function marketSummary() {
+    const m=sim.market(G);
+    return `<div class="market-strip"><b>${m.name}</b>　新規単価 ${m.percent>0?'+':''}${m.percent}% ／ ${m.weeks}週後に${m.next.name}
+      ${G.activeTrend?`<div>${escHtml(G.activeTrend.name)}　${escHtml(G.activeTrend.desc)}</div>`:''}</div>`;
+  }
+  function qualityCards(items) {
+    return items.map(x=>`<div class="ops"><b>${escHtml(x.dieId)}　${escHtml(x.title)}</b>
+      <div class="item-sub">前回 ${escHtml(x.action)} ／ ${x.cost}万</div>
+      <div>対策　${x.check}</div>
+      ${x.report?`<div class="allocation">標準化済み ／ 適用 ${x.report.uses}件</div>`:
+        `<button class="btn green" data-report="${escHtml(x.key)}" ${G.rp<6?'disabled':''}>対策書を作る −6P${G.rp<6?'（研究P不足）':''}</button>`}
+      </div>`).join('');
+  }
+  function qualityPanel() {
+    const items=sim.lessons(G);
+    return `<div class="ops">研究 ${G.rp}P ／ 対策済み ${Object.keys(G.reports).length}件<br>
+      同じ方式・部品では、該当工程で未対策のトラブルごとに35%で再発します。対策書で再発を防ぎ、次の設計に流用すると初期進捗＋5%（重複なし）。</div>
+      ${qualityCards(items)||'<p>納品後に、再発対策の対象となるトラブルがここに並びます。</p>'}`;
+  }
+  function supplyPanel() {
+    return `<div class="item-sub">加工を3回頼むと次回から15%値上げ。5回で承継の相談が届きます。支援期限は24週です。</div>`+
+      sim.vendors.map((v,i)=>{
+        const a=sim.vendorInfo(G,i), stats=G.vendorStats[i], closed=a.state==='closed', cost=closed?500:380;
+        const action=(key,label,price)=>`<button class="btn ${key==='buy'?'orange':'green'}" data-supply="${key}" data-index="${i}" ${G.money<price?'disabled':''}>${label} −${price}万${G.money<price?'（資金不足）':''}</button>`;
+        return `<div class="ops"><b>${a.name} ／ ${vendorLabels[a.state]}</b>
+          <div>発注${stats?.orders||0}件 ／ ${closed?'新規発注停止':`単価${Math.round(a.rate*100)}% ・ 誤報率${a.risk}%`}</div>
+          ${a.state==='crisis'?`<div class="allocation warn">あと${a.remaining}週で倒産。育成支援で元の単価に戻り、誤報率は半減します。</div>${action('support','後継者を育成',120)}`:''}
+          ${closed||a.state==='crisis'?`買収後は元の単価の75%、誤報なし。${action('buy',closed?'事業を買収して再開':'事業買収',cost)}`:''}</div>`;
+      }).join('');
+  }
+  function successionPanel() {
+    if (G.successor) return `<div class="ops"><b>二代目社長　${escHtml(G.successor.name)}</b><br>${journalDate(G.successor.week)} 就任 ／ 創業者は会長へ。現場の仕事も継続します。</div>`;
+    if (!G.cleared15 || G.year>=30) return '<p>15年目の総括から29年目の末まで、社員を二代目社長に指名できます。</p>';
+    return `<div class="ops">創業者は会長に。二代目は現場を兼務し、退職・独立はできません。承継は一度限りです。担当3型以上なら研究＋30P、それ以外は＋10P。続投も可能です。</div>`+
+      G.staff.map(s=>{
+        const c=sim.career(G,s), pending=G.departure?.id===s.id;
+        return `<details class="ops"><summary>${escHtml(s.name)} ／ ${c.title} ・ 担当${c.count}型</summary>
+          <button class="btn orange" data-president="${s.id}" ${pending?'disabled':''}>${pending?'退職・独立を予約中':'二代目に決定 ＋'+(c.count>=3?30:10)+'P'}</button></details>`;
+      }).join('');
+  }
+  function standings() {
+    return `<div class="sec-title">歴代成績 ／ 上位10件</div>${G.rankings.map((a,i)=>`<div class="ledger-line"><span>${i+1}位 ${escHtml(a.name)}<br>${a.round}周目・${a.year}年 ／ ${modes[a.mode]} ／ ${a.deliveries}型</span><b>${a.score.toLocaleString()}点</b></div>`).join('')||'15年目と30年目の総括で記録します。'}`;
+  }
+  function financePanel() {
+    const cash=sim.monthlyCash(G), limit=sim.getFactory(G).creditLimit;
+    const due=G.projects.filter(p=>p.type==='main' && sim.computeProjectQCD(G,p).estRemWeeks>p.deadlineWeeks-p.elapsedWeeks);
+    const worn=G.placed.filter(p=>p.cond<60);
+    return `${marketSummary()}<div class="ops"><b>次の月初まで${5-G.week}週 ／ 固定費と返済のみ</b>
+      <div class="ledger-line">給与・維持費<b>−${cash.fixed}万</b></div>
+      <div class="ledger-line">赤字利息・返済<b>${cash.interest+cash.repayment?'−':''}${cash.interest+cash.repayment}万</b></div>
+      <div class="allocation ${cash.after<0?'warn':''}">支払後 ${cash.after}万 ／ 与信下限 ${limit}万${cash.after<limit?'　与信超過の恐れ':''}</div>
+      ${G.loan?'運転資金の返済残 '+G.loan+'万 ／ 月28万':`固定費2か月分未満で融資可能。月28万×12回、返済総額336万。
+      <button class="btn green" id="borrow" ${G.money>=cash.fixed*2?'disabled':''}>運転資金を借りる ＋300万</button>`}</div>
+      <div class="ops">納期超過の見込み ${due.length}件 ／ 性能低下中の設備 ${worn.length}台
+      ${due.map(p=>`<div>${escHtml(p.dieId)} ${escHtml(p.title)}</div>`).join('')}
+      ${worn.length?'<div>設備・拡張で点検や強化を検討しましょう。</div>':''}</div>
+      ${standings()}`;
+  }
+  function openDesk(tab='cash') {
+    const pages={cash:['資金',financePanel],quality:['対策書',qualityPanel],supply:['外注先',supplyPanel],ceo:['承継',successionPanel]};
+    const tabs=Object.entries(pages).map(([id,[name]])=>`<button class="tab-btn ${tab===id?'active':''}" data-desk="${id}">${name}</button>`).join('');
+    openModal('経営会議',`<div class="story-head"><b>${escHtml(G.companyName)}</b><br>${G.year}年目・${modes[G.mode]} ／ 資金${G.money}万 ／ 研究${G.rp}P</div>
+      <div class="tabs-bar desk-tabs">${tabs}</div>${pages[tab][1]()}`,'',true,'上部の資金表示からも開けます');
+    const act=change=>{
+      const y=mBody.scrollTop;
+      commitOps(change,()=>{openDesk(tab);mBody.scrollTop=y;});
+    };
+    mBody.querySelectorAll('[data-desk]').forEach(b=>b.onclick=()=>openDesk(b.dataset.desk));
+    mBody.querySelectorAll('[data-report]').forEach(b=>b.onclick=()=>act(g=>sim.writeReport(g,b.dataset.report)));
+    mBody.querySelectorAll('[data-supply]').forEach(b=>b.onclick=()=>act(g=>sim.manageVendor(g,+b.dataset.index,b.dataset.supply)));
+    mBody.querySelectorAll('[data-president]').forEach(b=>b.onclick=()=>act(g=>sim.handOver(g,+b.dataset.president)));
+    document.getElementById('borrow')?.addEventListener('click',()=>act(sim.borrow));
+  }
+
+  function quoteQuality(d) {
+    const all=sim.lessons(G,d);
+    if (!all.length) return '';
+    const open=all.filter(a=>!a.report).length;
+    return `<details id="quote-risk" class="ops"><summary>未対策${open}件 ／ ${open?'各35%で再発':'全件対策済み'}${sim.designReuse(G,d)?'・設計流用＋5%':''}</summary>
+      同じ方式・部品の記録 ／ 研究${G.rp}P
+      ${qualityCards(all)}</details>`;
   }
   function reference(d,forecast) {
     const h=sim.previousDie(G,d), b=sim.buyer(G,d.oemId);
@@ -991,7 +1079,7 @@
        <button class="pick-btn" data-career="${s.id}">社員の歩み ・ 担当${c.count}型</button>
        ${c.next?`<div>${c.next}の条件　担当${c.count} / ${c.needed}型${s.rank?'・後輩指導'+(pupils.length?'済':'が必要'):''}</div>
        <button class="btn green full" data-hr="promote" data-id="${s.id}" ${c.eligible?'':'disabled'}>${c.next}へ昇進 ／ 全能力＋3・月給＋3万</button>`:''}
-       ${s.rank && !G.departure && G.staff.length>1?`<details><summary>独立を支援する</summary>
+       ${G.successor?.id!==s.id && s.rank && !G.departure && G.staff.length>1?`<details><summary>独立を支援する</summary>
        12週後に退社し、経験のある型の修理を通常の外注より20万安く、2週で引き受けます。退社まで取消可能です。
        <button class="btn orange full" data-hr="independent" data-id="${s.id}">12週後の独立を予約</button></details>`:''}`;
   }
@@ -1003,12 +1091,12 @@
       ${G.staff.map(s=>{
         const pending=G.departure?.id===s.id;
         const known=G.history.filter(h=>h.dieId && sim.knows(G,h,s));
-        return `<details class="ops" data-profile="${s.id}" ${s.id===focusId?'open':''}><summary>${escHtml(s.name)} ・ ${sim.career(G,s).title} ／ 経験・継承 ${known.length}型 ${pending?(G.departure.independent?'独立':'退職')+'まで'+(G.departure.week-sim.weekIndex(G))+'週':''}</summary>
+        return `<details class="ops" data-profile="${s.id}" ${s.id===focusId?'open':''}><summary>${escHtml(s.name)} ・ ${G.successor?.id===s.id?'二代目社長':sim.career(G,s).title} ／ 経験・継承 ${known.length}型 ${pending?(G.departure.independent?'独立':'退職')+'まで'+(G.departure.week-sim.weekIndex(G))+'週':''}</summary>
         ${careerActions(s)}
         ${G.staff.filter(a=>sim.canTeach(G,s,a)).map(a=>
           `<button class="btn green full" data-hr="mentor" data-id="${s.id}" data-to="${a.id}" ${G.rp<8?'disabled':''}>${escHtml(a.name)}へOJT −8P</button>`).join('')||'引き継げる型はありません'}
         ${installed.length && s!==owner?`<button class="btn full" data-hr="owner" data-id="${s.id}">保守担当にする</button>`:''}
-        ${pending || (!G.departure && G.staff.length>1)?`<button class="btn gray full" data-hr="${pending?'retain':'notice'}" data-id="${s.id}">${pending?'予定を取り消す':'12週後の退職を予約'}</button>`:''}</details>`;
+        ${pending || (G.successor?.id!==s.id && !G.departure && G.staff.length>1)?`<button class="btn gray full" data-hr="${pending?'retain':'notice'}" data-id="${s.id}">${pending?'予定を取り消す':'12週後の退職を予約'}</button>`:''}</details>`;
       }).join('')}
       <div class="ops"><b>業務改善 ／ 保守担当 ${escHtml(owner?.name||'未定')}</b><br>${installed.join('、')||'業務改善イベントで導入できます'}
       <br>標準書があれば担当退職時の保守費（8週間、外注加工ごとに10万）を防ぎ、経験者不在の修理も1週短縮。
@@ -1129,6 +1217,8 @@
            <div class="quote-kpi ${profCls}"><div class="quote-kpi-lbl">標準粗利</div><div class="quote-kpi-val">${quote.estProfitStd >= 0 ? '+' : ''}${quote.estProfitStd}万</div><small>標準品質想定</small></div>
          </div>
        </div>
+       ${marketSummary()}
+       ${quoteQuality(d)}
        ${reference(d,forecast)}
        <div class="sec-title">1. OEM・素材世代</div><div class="pill-grid">${oemBtns}</div><div class="item-sub" style="margin:3px 0 6px;">${oem.desc}</div>
        <div id="quote-type" class="sec-title">2. 金型方式</div><div class="pill-grid">${methodBtns}</div>
@@ -1153,6 +1243,13 @@
     });
     mBody.scrollTop = view.scroll || 0;
 
+    mBody.querySelectorAll('[data-report]').forEach(b=>b.onclick=()=>{
+      const view=quoteView();
+      commitOps(g=>sim.writeReport(g,b.dataset.report),()=>{
+        openNewProjectModal(view);
+        document.getElementById('quote-risk').open=true; mBody.scrollTop=view.scroll;
+      });
+    });
     document.getElementById('negotiate').onclick=()=>{ d.negotiated=!d.negotiated; openNewProjectModal(quoteView()); };
     mBody.querySelectorAll('[data-pick]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap(); const k = btn.dataset.pick;
@@ -1273,15 +1370,15 @@
           return `<div class="item-card ${bought ? 'selected' : ''}"><div class="item-info"><div class="item-name">${spItem.name} <span class="tag tag-b">${spItem.brand}</span></div><div class="spot-desc">${spItem.desc}</div><div class="kpi-row">${statPills}</div></div>${bought ? '<span class="tag tag-a">手配済</span>' : `<button class="btn orange" data-buy-part="${spItem.id}" ${dis ? 'disabled' : ''}>${effCost}万</button>`}</div>`;
         }).join('') + `</div>`;
     } else {
-      const supplier=sim.vendors.map((v,i)=>{
-        const a=G.vendorStats[i];
-        return `<button data-vendor="${i}" class="pick-btn full ${i===G.vendorIndex?'selected':''}">
-          ${v.name} ／ 単価${v.rate*100}% ・ 虚偽報告${v.risk}%<br>
+      const supplier=sim.vendors.map((_,i)=>{
+        const a=G.vendorStats[i], v=sim.vendorInfo(G,i);
+        return `<button data-vendor="${i}" ${v.state==='closed'?'disabled':''} class="pick-btn full ${i===G.vendorIndex?'selected':''}">
+          ${v.name}・${vendorLabels[v.state]} ／ 単価${Math.round(v.rate*100)}% ・ 虚偽報告${v.risk}%<br>
           ${a?`納期遵守 ${a.orders-a.late}/${a.orders} ／ 誤報${a.incorrect}件 ／ ズレ${a.bugs}件`:'取引実績なし'}</button>`;
       }).join('');
-      const canOut = p.phase !== 'tryout' && !p.waitWeeks;
+      const canOut = p.phase !== 'tryout' && !p.waitWeeks && sim.vendorInfo(G,G.vendorIndex).state!=='closed';
       const hasCmm = sim.computeLayoutBonuses(G).hasCmm;
-      content = `<div class="ops">${supplier}残工程があると、未加工分を完了と報告されることがあります。立会でリスクを低減。${G.supportUntil>sim.weekIndex(G)?'保守費＋10万込み':''}</div><div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b><br>${p.waitWeeks ? '外注待ち 残り' + p.waitWeeks + '週' : '誤報時は2週停止か特急費85万'}${G.office?.access ? ' ／ Access割引適用中' : ''}</div><div class="card-list">` +
+      content = `<div class="ops">${supplier}<button id="supplier-desk" class="pick-btn">外注先の経営状況・買収</button>残工程があると、未加工分を完了と報告されることがあります。立会でリスクを低減。${G.supportUntil>sim.weekIndex(G)?'保守費＋10万込み':''}</div><div class="item-sub" style="margin-bottom:6px;">対象：<b>${p.title}</b><br>${p.waitWeeks ? '外注待ち 残り' + p.waitWeeks + '週' : '誤報時は2週停止か特急費85万'}${G.office?.access ? ' ／ Access割引適用中' : ''}</div><div class="card-list">` +
         data.OUTSOURCE_OPTS.map(op => {
           const cost = sim.outsourceCost(G, op);
           const effBugPct = Math.round((hasCmm ? op.bugChance * 0.5 : op.bugChance) * 100);
@@ -1304,6 +1401,7 @@
       setTicker(`📦 標準部品「${item.name}」到着！(${p.title})`);
       SFX.coin(); showToast(`📦 ${item.name} 手配完了！`); saveGame(); updateHUD(); openProcureModal();
     }));
+    document.getElementById('supplier-desk')?.addEventListener('click',()=>openDesk('supply'));
     mBody.querySelectorAll('[data-vendor]').forEach(b=>b.onclick=()=>{G.vendorIndex=+b.dataset.vendor;openProcureModal();});
     mBody.querySelectorAll('[data-out]').forEach(b => b.addEventListener('click', () => {
       const res = sim.applyOutsource(G, p.id, b.dataset.out);
@@ -1311,7 +1409,7 @@
       let msg = `🚚 外注納品！${p.title} 進捗+${res.opt.prog}%`;
       if (res.bugAdded) { msg += '（⚠寸法ズレ+1）'; SFX.bug(); } else SFX.coin();
       renderer.addPopup(`外注+${res.opt.prog}%`, '#1e8a42', 2.2, 2.0);
-      setTicker(msg); showToast(msg);
+      setTicker(res.news||msg); showToast(res.news||msg);
       saveGame(); closeModal(true);
     }));
   }
@@ -1776,11 +1874,11 @@
       }).join('') + `</div>` : '<div class="item-sub">まだ納品実績がありません。</div>';
     } else {
       const salTot = G.staff.reduce((s, st) => s + (st.sal || 20), 0);
-      const fixTot = salTot + sim.getFactory(G).upkeep + (G.bailoutDebt > 0 ? Math.min(25, G.bailoutDebt) : 0);
+      const fixTot = sim.monthlyCash(G).fixed;
       const techGrade = sim.getCompanyTechGrade(G);
       content = `<div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">🏭 ${escHtml(G.companyName || '浜風金型工業')} <span class="tag tag-s">${techGrade.title}</span></div><div class="item-sub">${sim.getFactory(G).name}（${sim.getFactory(G).grid}×${sim.getFactory(G).grid}）</div></div><button class="btn" id="btn-rename-factory">名前変更</button></div>
         <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">経営スコア: ${sim.calcClearScore(G).toLocaleString()} pt</div><div class="item-sub">優秀認定:${G.hallOfFameCount}回 / 受賞:${G.awards.length}回 / 累計粗利:${(G.stats?.totalProfit || 0).toLocaleString()}万</div></div></div>
-        <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">月固定費 ${fixTot}万（与信下限 ${sim.getFactory(G).creditLimit}万）</div><div class="item-sub">給与${salTot}万＋維持費${sim.getFactory(G).upkeep}万${G.bailoutDebt > 0 ? '＋返済残' + G.bailoutDebt + '万' : ''}</div></div></div>
+        <div class="item-card" style="margin-bottom:7px;"><div class="item-info"><div class="item-name">月固定費 ${fixTot}万（与信下限 ${sim.getFactory(G).creditLimit}万）</div><div class="item-sub">給与${salTot}万＋維持費${sim.getFactory(G).upkeep}万${G.bailoutDebt+G.loan>0?' ／ 別途返済残 '+(G.bailoutDebt+G.loan)+'万':''}</div></div></div>
         <div class="card-list">
           <div class="item-card"><div class="item-info"><div class="item-name">業務改善</div>
           ${sim.officeUpgrades.map(u => `<div class="item-sub">${G.office?.[u.id] ? '✅' : '未実施　'}${u.title}${G.office?.[u.id] ? '<br>' + u.effect : ''}</div>`).join('')}</div></div>
@@ -1791,7 +1889,9 @@
         </div>`;
     }
     if (infoTab==='hist'||infoTab==='sys') content='<button class="pick-btn story-link" id="chronicle">社史を見る ／ 創業からの年表</button>'+content;
-    openModal('図鑑・目標・履歴・記録', tabs + content);
+    const urgent=sim.vendors.some((v,i)=>sim.vendorInfo(G,i).state==='crisis');
+    openModal('図鑑・目標・履歴・記録', tabs + `<button class="pick-btn story-link" id="open-desk">${urgent?'⚠ 外注先から承継相談 ／ 経営会議':'経営会議 ／ 資金・対策書・外注先・承継'}</button>` + content);
+    document.getElementById('open-desk').onclick=()=>openDesk(urgent?'supply':'cash');
     document.getElementById('chronicle')?.addEventListener('click',()=>openChronicle());
     const search=document.getElementById('die-search'), filter=document.getElementById('die-filter');
     if (search) {
@@ -1962,7 +2062,7 @@
         <div><div style="font-size:11px;color:#334155;">${r.label}（${r.reqText}）</div><div id="aw-w-${i}" style="font-weight:700;">集計中…</div></div>
         <span class="aw-badge" id="aw-b-${i}">発表待ち</span>
       </div>`).join('');
-    const isEnding = G.year === 15 && !G.cleared15;
+    const isEnding = sim.milestone(G);
     openModal('年末アワード授賞式',
       `<div class="aw-stage">
          <div class="aw-title">🏆 ${G.year}年 日本金型大賞</div>
@@ -1973,7 +2073,7 @@
        <div class="item-card" id="aw-sum" style="margin-top:7px;opacity:0.25;">
          <div class="item-info"><div class="item-name" id="aw-sum-t">集計中…</div><div class="item-sub" id="aw-sum-s"></div></div>
        </div>`,
-      isEnding ? `<button class="btn orange full" id="aw-summary" disabled>15年間の経営総括を見る</button>` : `<button class="btn orange full" id="aw-ok" disabled>新年へ！</button>`,
+      isEnding ? `<button class="btn orange full" id="aw-summary" disabled>${G.year}年間の経営総括を見る</button>` : `<button class="btn orange full" id="aw-ok" disabled>新年へ！</button>`,
       false, '地道に認定・品質を磨いて大賞GPを目指そう！');
     SFX.drumroll();
     if (SFX.bgmOn) SFX.setBgmMode('award');
@@ -1999,8 +2099,8 @@
     });
     if (isEnding) {
       document.getElementById('aw-summary').addEventListener('click', () => {
-        SFX.tap(); delete G.activeAward; G.cleared15 = true; G.activeEnding = true;
-        announceMissions(res.doneMissions); saveGame(); openEndingSummaryModal();
+        SFX.tap();
+        commitOps(sim.completeTerm,()=>{announceMissions(res.doneMissions); openEndingSummaryModal();});
       });
     } else {
       document.getElementById('aw-ok').addEventListener('click', () => {
@@ -2013,7 +2113,7 @@
   function openEndingSummaryModal() {
     const score = sim.calcClearScore(G);
     const best = G.history.reduce((a, b) => (!a || b.total > a.total ? b : a), null);
-    openModal('🎉 15年間 経営総括レポート',
+    openModal(`🎉 ${G.year}年間 経営総括レポート`,
       `<div class="intro-banner"><div class="intro-logo">完走おめでとう！</div><div class="intro-sub">${escHtml(G.companyName)} 総合スコア ${score.toLocaleString()} pt</div></div>
        <div class="summary-kpi">
          <div class="summary-box"><div class="item-sub">累計粗利</div><div class="summary-val">${(G.stats?.totalProfit || 0).toLocaleString()}万</div></div>
@@ -2021,22 +2121,31 @@
          <div class="summary-box"><div class="item-sub">アワード受賞</div><div class="summary-val">${G.awards.length}回</div></div>
          <div class="summary-box"><div class="item-sub">コンボ / 専門</div><div class="summary-val">${Object.keys(G.discoveredCombos).length} / ${Object.keys(G.discoveredSpecs).length}</div></div>
        </div>
-       <button class="pick-btn story-link" id="ending-story">15年間の社史を見る</button>
+       ${G.year===15&&!G.successor?`<details class="ops" id="passing"><summary>二代目を選んで30年目へ</summary>${successionPanel()}</details>`:
+         `<div class="ops">${G.successor?'二代目 '+escHtml(G.successor.name)+' 社長':'創業者が続投'} ／ 対策書${Object.keys(G.reports).length}件</div>`}
+       <button class="pick-btn story-link" id="ending-story">${G.year}年間の社史を見る</button>
        <div class="item-sub">購買担当との取引 ${Object.keys(G.contacts).length}人 ／ 指名受注 ${Object.values(G.contacts).filter(c=>c.outcome==='accept').length}件</div>
        <div class="ops">修理・補給完了 ${G.serviceOrders.filter(o=>o.state==='settled').length}件 ／ 継承 ${G.handoffs.length}件 ／ 海外移管 ${G.transfer?.finished?'完了':G.transfer?'輸送・トライ中':'なし'}</div>
+       ${standings()}
        ${best ? `<div class="quote-box"><b>🏆 代表作金型：</b>${escHtml(best.title)}（${best.total}点 / 粗利${best.profit}万）</div>` : ''}`,
       `<button class="btn green full" id="end-cont">このまま続ける</button><button class="btn orange full" id="end-ng">引き継ぎ周回する</button>`,
       false, '素晴らしい金型人生でした！');
     mFoot.classList.add('stack');
+    mBody.querySelectorAll('[data-president]').forEach(b=>b.onclick=()=>commitOps(g=>{
+      if (!sim.handOver(g,+b.dataset.president)) return false;
+      delete g.activeEnding; return true;
+    },()=>{if (SFX.bgmOn) SFX.setBgmMode('normal'); closeModal();}));
     document.getElementById('ending-story').onclick=()=>openChronicle(0,openEndingSummaryModal);
-    document.getElementById('end-cont').addEventListener('click', () => { SFX.tap(); delete G.activeEnding; if (SFX.bgmOn) SFX.setBgmMode('normal'); saveGame(); closeModal(); });
+    document.getElementById('end-cont').onclick=()=>commitOps(g=>{delete g.activeEnding;return true;},()=>{
+      SFX.tap(); if(SFX.bgmOn) SFX.setBgmMode('normal'); closeModal();
+    });
     document.getElementById('end-ng').addEventListener('click', () => {
       SFX.fanfare();
       delete G.activeEnding;
 
       G = sim.createInitialState({ unlockedMethods: G.unlockedMethods, unlockedParts: G.unlockedParts, methodLv: G.methodLv, dirPoints: G.dirPoints, discoveredCombos: G.discoveredCombos, discoveredSpecs: G.discoveredSpecs,
         discoveredDirParts: G.discoveredDirParts, researched: G.researched, clientRep: G.clientRep,
-        ngPlusCount: G.ngPlusCount + 1 });
+        rankings:G.rankings, ngPlusCount: G.ngPlusCount + 1 });
       closeModal(false); renderer.resizeCanvas(); renderer.resetCamera(); openIntroModal();
     });
   }
@@ -2102,6 +2211,8 @@
       ], '業務改善案　会社資金 ' + G.money + '万円', false, 'sec');
       return;
     }
+    const repeat=p.risks?.find(r=>r.id===item.id && r.repeated);
+    if (repeat) item={...item,text:'<b>再発 ／ '+escHtml(repeat.dieId)+'の対策書なし</b><br>'+item.text};
     if (item.id === 'draw_split' || item.id === 'coat_drift') {
       const previous = G.activeIncident;
       const a = sim.beginIncident(G, item.id, p.id);
@@ -2288,8 +2399,10 @@
       ]);
     } else if (ev.id === 'oem_visit') {
       const layout = sim.computeLayoutBonuses(G);
-      const bonus = 60 + layout.activeSpecs.length * 100 + layout.activeSynergies.length * 20;
-      openEventCard('👔', 'OEM担当者の抜き打ち視察', `「専門エリア<b>${layout.activeSpecs.length}ヶ所</b>、相性<b>${layout.activeSynergies.length}組</b>…素晴らしい現場ですね！」`, [
+      const reports=Object.values(G.reports);
+      const applied=reports.filter(r=>r.uses>0).length;
+      const bonus = 60 + layout.activeSpecs.length * 100 + layout.activeSynergies.length * 20 + Math.min(100,applied*20);
+      openEventCard('👔', 'OEM担当者の抜き打ち視察', `「専門エリア<b>${layout.activeSpecs.length}ヶ所</b>、相性<b>${layout.activeSynergies.length}組</b>…素晴らしい現場ですね！」<br>対策書監査 ／ 作成${reports.length}件・適用済み${applied}件（＋${Math.min(100,applied*20)}万を含む）`, [
         { label: `高評価を受け取る（信頼+5・+${bonus}万）`, cls: 'green', onClick: () => { G.trust += 5; G.money += bonus; SFX.fanfare(); showToast(`🏆 +${bonus}万＆信頼+5`); } }
       ], '親会社生技からの評価です！', false, 'client');
     } else if (ev.id === 'machine_noise') {
@@ -2534,6 +2647,8 @@
        </div>
        <div style="font-size:12px;font-weight:700;">会社名（あとでも変更できます）</div>
        <input class="intro-input" id="intro-company" maxlength="12" value="${escHtml(G.companyName || '浜風金型工業')}">
+       <label class="mode-label">経営難易度
+       <select id="game-mode"><option value="easy">ゆったり　1,200万・納期＋2週</option><option value="standard" selected>標準　850万・通常納期</option><option value="hard">挑戦　600万・2年4月から納期−1週</option></select></label>
        <div class="intro-tips">
          ・同時に<b>2案件（拡張で最大4枠）</b>を抱え、人・機械の取り合いを裁けます<br>
          ・自社プレス機導入前は<b>外部プレス賃借(-15万/週)</b>が発生！<br>
@@ -2548,6 +2663,8 @@
       mFoot.prepend(cancel);
     }
     document.getElementById('btn-intro-go').addEventListener('click', () => {
+      G.mode=document.getElementById('game-mode').value;
+      G.money={easy:1200,standard:850,hard:600}[G.mode];
       G.companyName = (document.getElementById('intro-company')?.value || '').trim() || '浜風金型工業';
       G.introShown = true;
       SFX.fanfare();
@@ -2634,6 +2751,7 @@
   document.getElementById('dock-spot').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openSpotModal(); });
   document.getElementById('dock-staff').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openStaffModal(); });
   document.getElementById('dock-equip').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openEquipModal(); });
+  document.getElementById('hud-money-wrap').onclick=()=>{ if (!modalOpen) {exitBuildMode(); openDesk();} };
   document.getElementById('dock-info').addEventListener('click', () => { SFX.tap(); exitBuildMode(); openInfoModal(); });
 
   /* ==================== MAIN LOOP ==================== */
@@ -2665,7 +2783,7 @@
   function handleTickEvent(ev) {
     if (ev.type === 'trend') {
       setTicker(`📰 トレンド：${ev.trend.name}（${ev.trend.desc}）`);
-      openEventCard('📰', '業界トレンド発表！（4月）', `今年度は「<b>${ev.trend.name}</b>」です！<br>${ev.trend.desc}`, [
+      openEventCard('📰', '業界トレンド発表！（4月）', `${marketSummary()}<br>今期の新規見積もりに反映します。受注済みの条件は変わりません。`, [
         { label: 'トレンドを狙う！（研究+3P）', cls: 'orange', onClick: () => { G.rp += 3; showToast('💾 市場調査データ+3P'); } }
       ]);
     } else if (ev.type === 'expo') { openExpoModal(); }

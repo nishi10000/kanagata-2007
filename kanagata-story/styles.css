@@ -608,3 +608,14 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 .referral p { border-left:3px solid #d5a448; margin:6px 0; padding:4px 7px; background:#fff; }
 .referral .ledger-line { flex-wrap:wrap; font-size:12px; }
 #story-filters button { padding-inline:2px; min-width:0; }
+
+/* 30年経営版 */
+button.hud-money-wrap { border:0; padding:0 3px; background:none; cursor:pointer; font-family:inherit; min-width:0; text-decoration:underline dotted #618ab8; text-underline-offset:3px; }
+.market-strip { margin:6px 0; padding:6px 8px; font-size:12px; color:#214265; background:#fff5d0; border-left:4px solid #d29225; line-height:1.55; overflow-wrap:anywhere; }
+.desk-tabs { position:sticky; top:0; background:white; padding:4px 0; z-index:1; }
+.desk-tabs button { flex:1; padding-inline:2px; }
+.mode-label { display:block; color:#183961; font-size:12px; font-weight:700; margin:6px 0; }
+.mode-label select { display:block; color:#183961; border:2px solid #618ab8; background:#f4f8ff; font-size:13px; padding:6px; width:100%; min-height:36px; }
+#passing .ops { border-bottom:1px solid #a1b7c9; }
+.hud-money-wrap.cash-risk { color:#8a3800; background:#fff1bb; }
+@media(max-width:360px) { .mode-label select { font-size:11px; } }
