@@ -1379,6 +1379,11 @@ async function runE2E() {
       job.gatesDone={dr40:true,fin80:true,shot100:true};g.milestoneQueue=[];`);
     assert.ok(await evalJs('document.querySelector("#trial-note").innerText.includes("残1件")'));
     assert.ok(await evalJs('document.querySelector("#btn-ship-now").innerText.includes("減点")'));
+    assert.ok(await evalJs(`(()=>{
+      const cell=document.querySelector('#profit-detail'), value=cell.querySelector('b');
+      return cell.scrollWidth<=cell.clientWidth && cell.scrollHeight<=cell.clientHeight &&
+        value.textContent.endsWith('万') && value.getClientRects().length===1;
+    })()`),'profit and unit must fit together at 320px');
     await saveShot('trial-320.png');
     assert.ok(await evalJs('document.querySelector("#proj-bar").scrollWidth<=document.querySelector("#proj-bar").clientWidth+1'));
     await press('#btn-pause');

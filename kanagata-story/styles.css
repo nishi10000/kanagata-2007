@@ -514,7 +514,8 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 .project-choice strong, .ledger-line b { white-space:nowrap; }
 .qcd-grid { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .qcd-cell { min-height:28px; padding:5px 1px 2px; }
-#profit-detail { padding:2px 0; cursor:pointer; color:#164690; text-decoration:underline; text-underline-offset:2px; }
+#profit-detail { white-space:normal; line-height:1.15; padding:2px 0; cursor:pointer; color:#164690; text-decoration:underline; text-underline-offset:2px; }
+#profit-detail b { display:inline-block; white-space:nowrap; }
 #profit-detail.bad { color:#991b1b; }
 .profit-note { background:#e8f3ff; border:2px solid #719bce; margin:8px 0; padding:8px; }
 .profit-note strong { font-size:16px; margin-right:6px; }
