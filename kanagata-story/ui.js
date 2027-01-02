@@ -21,7 +21,9 @@
   }
 
   const saveAlert = document.getElementById('save-alert');
+  let saveBlocked = false;
   function saveGame() {
+    if (saveBlocked) return false;
     try {
       localStorage.setItem(sim.SAVE_KEY, JSON.stringify(G));
       hasSave = true;
@@ -35,26 +37,42 @@
   saveAlert.addEventListener('click', () => {
     if (saveGame()) return showToast('保存しました');
     // Do not replace a pending choice with a second modal.
-    const url = URL.createObjectURL(new Blob([JSON.stringify(G)], {type: 'application/json'}));
-    const a = document.createElement('a');
-    a.download = 'kanagata-save.json'; a.href = url; a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    downloadSave(JSON.stringify(G));
     showToast('本体に保存できません。バックアップのダウンロードを確認してください');
   });
 
+  function downloadSave(raw) {
+    const url = URL.createObjectURL(new Blob([raw], {type: 'application/json'}));
+    const a = document.createElement('a');
+    a.download = 'kanagata-save.json'; a.href = url; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
   function loadGame() {
+    const backup = document.getElementById('btn-original-save');
+    const notes = document.querySelector('.title-notes');
+    let raw;
     try {
-      const raw = localStorage.getItem(sim.SAVE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && parsed.year && Array.isArray(parsed.placed)) {
-          G = sim.migrateSave(parsed);
-          hasSave = true;
-          return true;
-        }
+      raw = localStorage.getItem(sim.SAVE_KEY);
+      if (raw === null) return false;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.year || !Array.isArray(parsed.placed)) throw new Error('Invalid save');
+      G = sim.migrateSave(parsed);
+      if (parsed.schemaVersion !== sim.SCHEMA_VERSION) {
+        notes.textContent = '次の保存から新しい形式に切り替わります。元の記録が必要な場合は、先に書き出してください。';
+        backup.hidden = false;
       }
-    } catch (e) {}
-    return false;
+      return true;
+    } catch {
+      saveBlocked = true;
+      document.getElementById('btn-title-new').disabled = true;
+      notes.textContent = 'セーブを読み込めないため上書きを停止しました。保存設定とゲームのバージョンを確認してください。';
+      backup.hidden = raw == null;
+      backup.textContent = '元のセーブを書き出す';
+      return false;
+    } finally {
+      if (!backup.hidden) backup.onclick = () => downloadSave(raw);
+    }
   }
 
   function pctLoss(pct, min = 20) { return Math.max(min, Math.round(Math.max(0, G.money) * pct)); }

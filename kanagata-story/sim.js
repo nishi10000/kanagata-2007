@@ -16,6 +16,7 @@
     SPOT_JOBS, AWARD_BENCHMARKS, MISSIONS, RUSH_TEMPLATES, BUG_NAMES, BUBBLES
   } = data;
 
+  const SCHEMA_VERSION = 9;
   const SAVE_KEY = 'kanagata_story_v5';
 
   /* ==================== LOOKUP HELPERS ==================== */
@@ -152,7 +153,8 @@
     const methodLv = {}; METHODS.forEach(m => { methodLv[m.id] = carry?.methodLv?.[m.id] || 1; });
 
     return {
-      schemaVersion: 8,
+      schemaVersion: SCHEMA_VERSION,
+      dies: {}, nextEventSeq: 1,
       companyName: '浜風金型工業',
       tutStep: 0, tutDone: false, bailoutDebt: 0, lastBailoutYr: 0,
       introShown: false,
@@ -224,6 +226,30 @@
     };
   }
 
+  function dieNumber(id) {
+    if (!Number.isSafeInteger(id) || id < 1) throw new Error('Invalid project ID');
+    return 'D-' + String(id).padStart(4, '0');
+  }
+
+  function weekIndex(G) {
+    return (G.year - 1) * 48 + (G.month - 1) * 4 + G.week - 1;
+  }
+
+  // Never reconstruct historical estimates using today's costs or staff.
+  function copyQuote(q) {
+    if (q == null) return null;
+    return { ...q, dirs: { ...q.dirs } };
+  }
+
+  function checkDieRecord(record, id) {
+    if (record.dieId !== dieNumber(id)) throw new Error('Invalid die ID');
+    const q = record.quoteAtOrder;
+    if (q === null && record.partialRecord === true) return;
+    if (!q || ![q.orderWeek, q.deadlineWeeks, q.revenue, q.material, q.extra, q.rework, q.labor, q.profit].every(Number.isSafeInteger) ||
+        q.profit !== record.initialProfit || q.revenue - q.material - q.extra - q.rework - q.labor !== q.profit)
+      throw new Error('Invalid order estimate');
+  }
+
   function normalizeProject(raw, fallbackId) {
     const id = raw.id || fallbackId || 1;
     if (raw.type === 'spot') {
@@ -291,6 +317,9 @@
       reworkCost: raw.reworkCost || 0,
       incidentLog: Array.isArray(raw.incidentLog) ? raw.incidentLog : [],
       initialProfit: raw.initialProfit,
+      dieId: raw.dieId,
+      quoteAtOrder: copyQuote(raw.quoteAtOrder),
+      partialRecord: raw.partialRecord === true,
       waitWeeks: raw.waitWeeks || 0,
       laborCostAcc: raw.laborCostAcc || 0,
       gatesDone,
@@ -303,9 +332,18 @@
   function migrateSave(parsed) {
     const base = createInitialState();
     if (!parsed || typeof parsed !== 'object') return base;
-    const prevSchema = parsed.schemaVersion || 0;
+    const prevSchema = parsed.schemaVersion ?? 0;
+    if (!Number.isInteger(prevSchema) || prevSchema < 0 || prevSchema > SCHEMA_VERSION)
+      throw new Error('Unsupported save version');
     const G = { ...base, ...parsed };
-    G.schemaVersion = 8;
+    G.schemaVersion = SCHEMA_VERSION;
+    if (prevSchema < 9) {
+      G.dies = {};
+      G.nextEventSeq = 1;
+    } else if (!parsed.dies || typeof parsed.dies !== 'object' || Array.isArray(parsed.dies) ||
+               !Array.isArray(parsed.projects) || !Array.isArray(parsed.history)) {
+      throw new Error('Missing die ledger');
+    }
     G.pendingAudits = Array.isArray(parsed.pendingAudits) ? parsed.pendingAudits : [];
     G.pendingTickEvents = Array.isArray(parsed.pendingTickEvents) ? parsed.pendingTickEvents : [];
     G.stats = { maxConcurrent: 0, rushCleared: 0, totalProfit: 0, ...(parsed.stats || {}) };
@@ -320,6 +358,7 @@
     G.stampingRuns = Array.isArray(parsed.stampingRuns)
       ? parsed.stampingRuns.filter(r => r && r.weeksLeft > 0).map((r, i) => ({
         id: r.id || (i + 1),
+        dieId: r.dieId,
         title: r.title || '量産プレス品',
         oemId: r.oemId || 'g1',
         weeksLeft: r.weeksLeft,
@@ -422,22 +461,33 @@
     });
 
     // Migrate legacy single G.project -> G.projects[]
+    const rawProjects = Array.isArray(parsed.projects) ? parsed.projects.filter(Boolean) :
+      (parsed.project ? [parsed.project] : []);
     let nextId = parsed.nextProjId || 1;
-    const list = [];
-    if (Array.isArray(parsed.projects)) {
-      parsed.projects.forEach(pr => {
-        if (!pr) return;
-        const np = normalizeProject(pr, nextId);
-        if (np.id >= nextId) nextId = np.id + 1;
-        list.push(np);
-      });
-    } else if (parsed.project) {
-      const np = normalizeProject(parsed.project, nextId);
-      if (np.id >= nextId) nextId = np.id + 1;
-      list.push(np);
+    const used = new Set();
+    function reserve(id) {
+      if (!Number.isSafeInteger(id) || id < 1 || used.has(id)) throw new Error('Invalid or duplicate project ID');
+      used.add(id);
+      nextId = Math.max(nextId, id + 1);
     }
+    // Reserve explicit IDs before assigning any missing legacy IDs.
+    for (const raw of rawProjects) if (raw.id != null) reserve(raw.id);
+    const list = rawProjects.map(raw => {
+      if (raw.id == null && prevSchema >= 9) throw new Error('Missing project ID');
+      const p = normalizeProject(raw, nextId);
+      if (raw.id == null) reserve(p.id);
+      if (p.type === 'main') {
+        if (prevSchema < 9) {
+          p.dieId = dieNumber(p.id);
+          p.quoteAtOrder = null;
+          p.partialRecord = true;
+        }
+        checkDieRecord(p, p.id);
+      }
+      return p;
+    });
     G.projects = list;
-    G.nextProjId = nextId;
+
     G.activeProjId = list.some(x => x.id === parsed.activeProjId) ? parsed.activeProjId : (list[0]?.id ?? null);
     delete G.project;
 
@@ -450,6 +500,20 @@
       oemId: h.oemId || 'g1',
       isRush: !!h.isRush
     }));
+
+    const delivered = new Set();
+    for (const h of G.history) {
+      if (h.dieId == null) continue; // A pre-v9 delivery has no reliable identity.
+      reserve(h.projectId);
+      checkDieRecord(h, h.projectId);
+      if (G.dies[h.dieId]?.sourceProjectId !== h.projectId ||
+          h.profit !== h.revenue - h.materialCost - h.extraCost - h.reworkCost - h.laborCostAcc)
+        throw new Error('Invalid delivery record');
+      delivered.add(h.dieId);
+    }
+    if (Object.keys(G.dies).length !== delivered.size ||
+        !Number.isSafeInteger(nextId) || nextId < 1) throw new Error('Invalid die ledger');
+    G.nextProjId = nextId;
 
     // Migration to v8 difficulty system: small 4x4 shops start at ★1 small parts (unless actively working on outer panels)
     if (prevSchema < 8 && G.factoryLv === 0) {
@@ -819,6 +883,7 @@
     const weeks = 8;
     const perWeek = Math.max(28, Math.round((oem.basePay * 0.62 * dieQual * rk.payMult * feederMult * iatfMult * gigaMult) / weeks));
     return {
+      dieId: p.dieId,
       title: `${p.title} 量産`,
       oemId: p.oemId,
       weeks,
@@ -834,6 +899,7 @@
     if (G.stampingRuns.length >= getMaxStampingSlots(G)) return { ok: false, reason: '量産受託枠が上限です' };
     const run = {
       id: G.nextStampId++,
+      dieId: offer.dieId,
       title: offer.title,
       oemId: offer.oemId,
       weeksLeft: offer.weeks,
@@ -1128,6 +1194,14 @@
     const forecast = computeProjectQCD({ ...G, projects: [...G.projects, p] }, p);
     p.initialProfit = forecast.estProfit;
     if (opts.previewOnly) return { ok: true, forecast };
+    p.dieId = dieNumber(p.id);
+    p.quoteAtOrder = {
+      orderWeek: weekIndex(G), deadlineWeeks, baseContractPay, upfrontPay,
+      policyId: p.policyId, treatmentId: p.treatmentId, dirs: { ...p.dirs },
+      revenue: forecast.estRevenue, material: p.materialCost, extra: p.extraCost,
+      labor: forecast.totalCost - forecast.spentCost + p.laborCostAcc,
+      rework: p.reworkCost, profit: forecast.estProfit
+    };
     G.money = G.money - materialCost + upfrontPay;
     G.nextProjId++;
     G.projects.push(p);
@@ -1496,6 +1570,9 @@
 
   /* ==================== FINISH PROJECT ==================== */
   function finishProject(G, p, rng = Math.random) {
+    if (p.type !== 'main' || !G.projects.includes(p) || G.dies[p.dieId])
+      throw new Error('No active die to deliver');
+    checkDieRecord(p, p.id);
     const oem = getOem(p.oemId), part = getPart(p.partId), cMeta = comboMeta(p.comboRank);
     const { scores: rawScores, dirMatch } = estimateProjectScore(p);
     const scores = rawScores.slice();
@@ -1520,7 +1597,7 @@
 
     // Repeat/maintenance income: ONLY quality molds (total >= 26 && bugs <= 1), balanced down ~50%
     const perWeek = (total >= 26 && p.bugs <= 1) ? Math.max(8, Math.round((oem.basePay * qualityMult * 0.35) / 8)) : 0;
-    if (perWeek > 0) G.royalties.push({ name: p.title, weeksLeft: 8, perWeek });
+    if (perWeek > 0) G.royalties.push({ dieId: p.dieId, name: p.title, weeksLeft: 8, perWeek });
 
     G.money += settlement;
     let trustDelta = Math.max(1, Math.round(total / 6)) + (isHof ? 5 : 0);
@@ -1584,13 +1661,16 @@
     const stampingOffer = buildStampingOffer(G, p, total);
 
     const record = {
+      projectId: p.id, dieId: p.dieId, deliveredWeek: weekIndex(G),
+      partId: p.partId, methodId: p.methodId, policyId: p.policyId, treatmentId: p.treatmentId,
+      quoteAtOrder: copyQuote(p.quoteAtOrder), partialRecord: p.partialRecord,
       year: G.year, month: G.month, title: p.title, oemId: p.oemId, oem: oem.name,
       total, isHof, bugsLeft: p.bugs, revenue, settlement,
       upfrontPay: p.upfrontPay || 0,
       materialCost: p.materialCost || 0,
       extraCost: p.extraCost || 0,
       reworkCost: p.reworkCost || 0,
-      incidentLog: p.incidentLog || [],
+      incidentLog: (p.incidentLog || []).map(entry => ({ ...entry })),
       initialProfit: p.initialProfit,
       laborCostAcc: p.laborCostAcc || 0,
       profit, delayed, delayWeeks, earlyBonus,
@@ -1598,6 +1678,7 @@
       stats: { ...p.stats },
       comboRank: p.comboRank
     };
+    G.dies[p.dieId] = { sourceProjectId: p.id, state: 'active', lastServiceWeek: null };
     G.history.unshift(record);
     G.projects = G.projects.filter(x => x.id !== p.id);
     if (G.activeProjId === p.id) G.activeProjId = G.projects[0]?.id ?? null;
@@ -2205,7 +2286,7 @@
   }
 
   KG.sim = {
-    SAVE_KEY,
+    SAVE_KEY, SCHEMA_VERSION,
     getFacility, getFactory, getFloorType, getAddon, getRdTech, getJob, getTrait, getCertLevel,
     getStaffTraits, staffHasTrait, getEffectiveSize, getClientRankInfo, isSeriesOrderEligible,
     getOem, getMethod, getPart, getPolicy, getTreatment, getCompanyTechGrade, evaluatePartEquipFit,

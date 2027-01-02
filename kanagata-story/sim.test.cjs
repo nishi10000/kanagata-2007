@@ -161,7 +161,7 @@ test('旧v5形式セーブデータ(単一G.project進行中)の完全マイグ�
     history: [{ year: 1, month: 10, title: '単発×ブラケット', total: 29, bugsLeft: 0 }]
   };
   const migrated = sim.migrateSave(legacyV5);
-  assert.strictEqual(migrated.schemaVersion, 8);
+  assert.strictEqual(migrated.schemaVersion, 9);
   assert.strictEqual(migrated.projects.length, 1);
   assert.strictEqual(migrated.project, undefined);
   assert.strictEqual(migrated.projects[0].title, '順送型×ブラケット');
@@ -286,7 +286,7 @@ test('マルチタイル(2×1/2×2/3×2)回転配置判定と旧セーブ大型�
     ]
   };
   const mig = sim.migrateSave(legacyBig);
-  assert.strictEqual(mig.schemaVersion, 8);
+  assert.strictEqual(mig.schemaVersion, 9);
   const seenCells = new Set();
   mig.placed.forEach(p => {
     sim.getFootprint(p.c, p.r, p.type, p.rot || 0).forEach(fc => {
@@ -821,4 +821,95 @@ test('自社プレス機判定がm3ミッション・checkUnlocks・量産枠で
   assert.ok(!mSpot.some(m => m.id === 'm3'));
   sim.checkUnlocks(gSpot);
   assert.strictEqual(Boolean(gSpot.unlockedParts.inner_panel), false);
+});
+
+function reloadLedger(g) {
+  return sim.migrateSave(JSON.parse(JSON.stringify(g)));
+}
+
+test('型番号は同名でも別。プレビュー100回と受注失敗では採番しない', () => {
+  const g = sim.createInitialState();
+  const original = JSON.stringify(g);
+  for (let i = 0; i < 100; i++) sim.startMainProject(g, g.draft, { previewOnly: true });
+  assert.ok(!sim.startMainProject(g, g.draft, { materialCost: 99999 }).ok);
+  assert.strictEqual(JSON.stringify(g), original);
+  const a = sim.startMainProject(g).project, b = sim.startMainProject(g).project;
+  assert.strictEqual(a.title, b.title);
+  assert.deepStrictEqual([a.dieId,b.dieId], ['D-0001','D-0002']);
+  assert.deepStrictEqual(g.dies, {});
+  sim.finishProject(g,b);
+  assert.strictEqual(g.dies[b.dieId].sourceProjectId,b.id);
+  const snapshot = JSON.stringify(g);
+  assert.throws(() => sim.finishProject(g,b));
+  assert.strictEqual(JSON.stringify(g),snapshot);
+  const spot = sim.startSpotProject(g,'repair').project;
+  assert.ok(!spot.dieId && !spot.quoteAtOrder);
+  assert.strictEqual(reloadLedger(g).nextProjId,4);
+  const large = sim.createInitialState();
+  large.nextProjId = 10001;
+  assert.strictEqual(sim.startMainProject(large).project.dieId,'D-10001');
+});
+
+test('通常・シリーズ・特急・低単価の受注時見積りを確定し、変更や再読込から保護', () => {
+  for (const mode of ['normal','series','rush','lowball']) {
+    const g = sim.createInitialState();
+    if (mode === 'series') {
+      g.clientRep.g1 = 999;
+      g.lastOemId = 'g1'; g.lastPartId = 'seat';
+    }
+    const opts = { isRush:['rush','lowball'].includes(mode), isLowball:mode === 'lowball' };
+    const preview = sim.startMainProject(g,g.draft,{ ...opts, previewOnly:true }).forecast;
+    const p = sim.startMainProject(g,g.draft,opts).project;
+    assert.strictEqual(p.isSeriesOrder, mode === 'series');
+    const q = JSON.parse(JSON.stringify(p.quoteAtOrder));
+    assert.strictEqual(q.orderWeek,12);
+    assert.strictEqual(q.profit,preview.estProfit);
+    assert.strictEqual(q.revenue,preview.estRevenue);
+    assert.strictEqual(q.profit,q.revenue-q.material-q.extra-q.labor-q.rework);
+    p.dirs.tol++; p.deadlineWeeks++; p.reworkCost += 80; p.extraCost += 10;
+    p.treatmentId = 'nitride'; p.baseContractPay += 55;
+    const restored = reloadLedger(g);
+    restored.year = 2; restored.month = 1; restored.week = 1;
+    const delivered = sim.finishProject(restored,restored.projects[0]).record;
+    assert.strictEqual(delivered.deliveredWeek,48);
+    assert.deepStrictEqual(delivered.quoteAtOrder,q);
+    restored.nextProjId = 1;
+    const after = reloadLedger(restored);
+    assert.strictEqual(after.nextProjId,2);
+    assert.deepStrictEqual(after.history[0].quoteAtOrder,q);
+    assert.deepStrictEqual(after.dies,restored.dies);
+  }
+});
+
+test('版8の製作中だけに型番号を付与。履歴と不明な見積もりを復元しない', () => {
+  const g = sim.createInitialState();
+  g.schemaVersion = 8; delete g.dies; delete g.nextEventSeq;
+  g.projects = [{type:'main',progress:52,initialProfit:98},{type:'spot',id:1}];
+  g.history = [{title:'旧型',profit:50,year:1}];
+  const migrated = reloadLedger(g);
+  const p = migrated.projects[0];
+  assert.strictEqual(p.dieId,'D-0002');
+  assert.strictEqual(p.quoteAtOrder,null);
+  assert.strictEqual(p.initialProfit,98);
+  assert.ok(p.partialRecord && !migrated.history[0].dieId);
+  sim.finishProject(migrated,p);
+  const after = reloadLedger(reloadLedger(migrated));
+  assert.strictEqual(after.history[0].quoteAtOrder,null);
+  assert.deepStrictEqual(Object.keys(after.dies),['D-0002']);
+  assert.deepStrictEqual(sim.createInitialState(after).dies,{});
+});
+
+test('新しい版、重複ID、不正な収支、履歴と台帳の不一致は読み込まない', () => {
+  const g = sim.createInitialState();
+  const p = sim.startMainProject(g).project;
+  assert.throws(() => reloadLedger({...g,schemaVersion:10}));
+  assert.throws(() => reloadLedger({...g,projects:[p,p]}));
+  p.quoteAtOrder.profit++;
+  assert.throws(() => reloadLedger(g));
+  p.quoteAtOrder.profit--;
+  sim.finishProject(g,p);
+  assert.throws(() => reloadLedger({...g,dies:{}}));
+  assert.throws(() => reloadLedger({...g,history:[]}));
+  g.history[0].profit++;
+  assert.throws(() => reloadLedger(g));
 });

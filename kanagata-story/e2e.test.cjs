@@ -890,6 +890,42 @@ async function runE2E() {
     assert.ok(await evalJs('document.querySelector("#proj-bottleneck").textContent.includes("外注待ち")'));
     console.log('PASS E2E 14: office investments, Excel incidents and supplier delay');
 
+    // Load a v8 in-flight job, deliver it, then resume the same audit without charging twice.
+    const legacy = await evalJs(`(() => {
+      const g = KG.sim.createInitialState();
+      g.introShown = true; g.paused = true; g.tutDone = true;
+      const p = KG.sim.startMainProject(g).project;
+      g.schemaVersion = 8; delete g.dies; delete g.nextEventSeq;
+      delete p.quoteAtOrder; delete p.dieId; delete p.partialRecord;
+      p.phase='tryout'; p.progress=100; p.bugs=1;
+      g.milestoneQueue=[];
+      const raw = JSON.stringify(g);
+      localStorage.setItem(KG.sim.SAVE_KEY,raw);
+      return raw;
+    })()`);
+    await reloadGame();
+    assert.ok(await evalJs('!!document.querySelector("#btn-original-save").offsetHeight'));
+    assert.strictEqual(await evalJs('localStorage.getItem(KG.sim.SAVE_KEY)'),legacy);
+    await saveShot('v8-backup.png');
+    await press('#btn-title-continue'); await press('#btn-ship-now');
+    const delivered = await saved();
+    assert.strictEqual(delivered.schemaVersion,9);
+    assert.deepStrictEqual(Object.keys(delivered.dies),['D-0001']);
+    assert.strictEqual(delivered.history[0].quoteAtOrder,null);
+    assert.ok(delivered.history[0].partialRecord);
+    await reloadGame(); await press('#btn-title-continue');
+    const resumed = await saved();
+    assert.strictEqual(resumed.history.length,1);
+    assert.strictEqual(resumed.money,delivered.money);
+    assert.strictEqual(resumed.activeAudit.record.dieId,'D-0001');
+    for (const raw of ['{invalid', JSON.stringify({...resumed,schemaVersion:10})]) {
+      await evalJs('localStorage.setItem(KG.sim.SAVE_KEY,' + JSON.stringify(raw) + ')');
+      await reloadGame();
+      assert.ok(await evalJs('document.querySelector("#btn-title-new").disabled'));
+      assert.strictEqual(await evalJs('localStorage.getItem(KG.sim.SAVE_KEY)'),raw);
+    }
+    console.log('PASS E2E 15: v8 backup, ledger migration, audit resume and overwrite protection');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {
