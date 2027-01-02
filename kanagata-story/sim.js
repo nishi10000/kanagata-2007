@@ -154,6 +154,7 @@
 
     return {
       schemaVersion: SCHEMA_VERSION,
+      serviceOrders: [], handoffs: [], retirees: [], vendorStats: {}, vendorIndex: 0,
       dies: {}, nextEventSeq: 1,
       companyName: '浜風金型工業',
       tutStep: 0, tutDone: false, bailoutDebt: 0, lastBailoutYr: 0,
@@ -305,7 +306,7 @@
         weeksLeft: typeof raw.weeksLeft === 'number' ? raw.weeksLeft : 3,
         totalWeeks: raw.totalWeeks || raw.weeksLeft || 3,
         pay: raw.pay || 140,
-        rp: raw.rp || 6,
+        rp: raw.rp ?? 6, serviceOrderId: raw.serviceOrderId ?? null,
         priority: raw.priority || 'normal',
         bottleneck: ''
       };
@@ -563,6 +564,35 @@
     if (Object.keys(G.dies).length !== delivered.size ||
         !Number.isSafeInteger(nextId) || nextId < 1) throw new Error('Invalid die ledger');
     G.nextProjId = nextId;
+
+    if (!Array.isArray(G.retirees) || !Array.isArray(G.handoffs) || !Array.isArray(G.serviceOrders) ||
+        !Number.isSafeInteger(G.nextEventSeq) || G.nextEventSeq<1 ||
+        G.serviceOrders.filter(o=>o.state==='offered').length>1) throw new Error('Invalid operations');
+    if (G.transfer && (!delivered.has(G.transfer.dieId) || !['local','visit'].includes(G.transfer.route) ||
+        G.dies[G.transfer.dieId].state!==(G.transfer.finished==null?'shipping':'transferred')))
+      throw new Error('Invalid transfer');
+    const live = new Set();
+    for (const [i,o] of G.serviceOrders.entries()) {
+      if (o.id!==i+1 || !delivered.has(o.dieId) || !['offered','accepted','declined','expired','settled'].includes(o.state) ||
+          ![o.terms.pay,o.terms.cost,o.terms.outside,o.terms.weeks,o.expiresWeek].every(n=>Number.isSafeInteger(n)&&n>0))
+        throw new Error('Invalid service order');
+      if (['accepted','offered'].includes(o.state)) {
+        if (live.has(o.dieId)) throw new Error('Duplicate service');
+        live.add(o.dieId);
+      }
+      if (o.state==='accepted' && (G.dies[o.dieId].state!=='repair' ||
+          (o.mode==='internal' ? list.filter(p=>p.serviceOrderId===o.id).length!==1 :
+           o.mode!=='external' || !(o.weeksLeft>0)))) throw new Error('Invalid repair');
+    }
+    if (list.some(p=>p.serviceOrderId && !G.serviceOrders.some(o=>o.id===p.serviceOrderId &&
+        o.state==='accepted' && o.mode==='internal'))) throw new Error('Orphan repair');
+    if (!Number.isInteger(G.vendorIndex) || !vendors[G.vendorIndex]) G.vendorIndex=0;
+    for (const id of delivered) {
+      const state=G.dies[id].state;
+      if (!['active','stored','repair','shipping','transferred','scrapped'].includes(state) ||
+          (state==='repair' && !G.serviceOrders.some(o=>o.state==='accepted' && o.dieId===id)) ||
+          (['shipping','transferred'].includes(state) && G.transfer?.dieId!==id)) throw new Error('Invalid die state');
+    }
 
     // Migration to v8 difficulty system: small 4x4 shops start at ★1 small parts (unless actively working on outer panels)
     if (prevSchema < 8 && G.factoryLv === 0) {
@@ -1170,10 +1200,11 @@
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const trendPay = (G.activeTrend && G.activeTrend.parts.includes(draft.partId)) ? G.activeTrend.payMult : 1.0;
     const materialCost = Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost;
-    const deadlineWeeks = standardDeadline(G, oem, part, pol);
+    const deal = draft.negotiated && !draft.isRush ? buyer(G,draft.oemId) : null;
+    const deadlineWeeks = standardDeadline(G, oem, part, pol)+(deal?.weeks || 0);
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = draft.isRush ? (draft.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult);
+    const baseContractPay = Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1));
     const upfrontPay = Math.round(baseContractPay * 0.25);
     // 新規案件を按分対象に含め、未発見の組み合わせは標準倍率で見積もる。
     const known = G.discoveredCombos?.[`${draft.methodId}:${draft.partId}`];
@@ -1197,12 +1228,13 @@
     const trtCost = layout.hasHeatFurnace ? Math.round(trt.cost * 0.6) : trt.cost;
     const trendCost = G.activeTrend ? G.activeTrend.costMult : 1.0;
     const materialCost = opts.materialCost ?? (Math.round(method.cost * (part.costMult || 1.0) * oem.mult * pol.costMult * trendCost) + trtCost);
+    const deal = d.negotiated && !isRush ? buyer(G,d.oemId) : null;
     const deadlineWeeks = opts.deadlineWeeks ?? (isRush
       ? Math.max(6, oem.deadlineWeeks + (part.deadlineAdd || 0) + (pol.deadlineDelta || 0) - 3)
-      : standardDeadline(G, oem, part, pol));
+      : standardDeadline(G, oem, part, pol)+(deal?.weeks || 0));
     const seriesMult = seriesOrder ? 1.10 : 1.0;
     const payPolicyMult = isRush ? (opts.rushPayMult || 1.55) : pol.payMult;
-    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult);
+    const baseContractPay = opts.baseContractPay ?? Math.round(oem.basePay * (part.payMult || 1.0) * payPolicyMult * rk.payMult * seriesMult * (deal?.pay || 1));
     const upfrontPay = opts.upfrontPay ?? Math.round(baseContractPay * 0.25);
     const initProg = initialProgress(G, seriesOrder);
 
@@ -1245,6 +1277,7 @@
     if (opts.previewOnly) return { ok: true, forecast };
     p.dieId = dieNumber(p.id);
     p.quoteAtOrder = {
+      negotiatedBy: deal?.name || null,
       orderWeek: weekIndex(G), deadlineWeeks, baseContractPay, upfrontPay,
       policyId: p.policyId, treatmentId: p.treatmentId, dirs: { ...p.dirs },
       revenue: forecast.estRevenue, material: p.materialCost, extra: p.extraCost,
@@ -1390,7 +1423,7 @@
   }
 
   function outsourceCost(G, op) {
-    return Math.round(op.cost * (G.office?.access ? 0.9 : 1));
+    return Math.round(op.cost * vendors[G.vendorIndex].rate * (G.office?.access ? 0.9 : 1)) + (G.supportUntil>weekIndex(G)?10:0);
   }
 
   function applyOutsource(G, projId, optId, rng = Math.random) {
@@ -1411,7 +1444,12 @@
     if (bugAdded) p.bugs += bugAdded;
     const gates = advanceProjectProgress(G, p, op.prog);
     // A delivered batch can hide a late remainder. Never block a completed die.
-    if (p.phase !== 'tryout' && p.priority !== 'hold' && rng() < 0.15) {
+    const stats = G.vendorStats[G.vendorIndex] ||= {orders:0,late:0,incorrect:0,bugs:0};
+    stats.orders++;
+    stats.bugs+=bugAdded;
+    if (p.phase !== 'tryout' && p.priority !== 'hold' && rng()*100 < vendors[G.vendorIndex].risk) {
+      stats.late++;
+      stats.incorrect++;
       G.pendingTickEvents.push({ type: 'random', event: { id: 'vendor_lie', projId: p.id } });
     }
     return { ok: true, project: p, opt: op, cost, bugAdded, gates };
@@ -1883,8 +1921,8 @@
       icon: '⚡', title: 'ドロー型の割れが止まらない！',
       text: '何度打っても同じ角で製品が割れる。仕上げ担当が「型に表面処理をかければ止まりますよ」。処理後に寸法が変わるリスクもある。どうする？',
       choices: [
-        { label: '表面処理に賭ける（30%で再改修）', cost: 80, coat: true },
-        { label: '型を改修して材料の流れを調整', cost: 35, bugs: 2 }
+        { id: 'coat', label: '表面処理に賭ける（30%で再改修）', cost: 80, coat: true, next: 'coat_drift' },
+        { id: 'adjust', label: '型を改修して材料の流れを調整', cost: 35, bugs: 2 }
       ]
     },
     {
@@ -1892,8 +1930,8 @@
       icon: '📏', title: '表面処理後に精度が変わった！',
       text: '割れは止まった。ところが検具に載せると寸法が公差外だ。型を再改修して、もう一度表面処理をかけよう。',
       choices: [
-        { label: '特急で再改修・再処理', cost: 125, bugs: 1 },
-        { label: '社内で再改修して再処理に出す', cost: 85, bugs: 3 }
+        { id: 'express', label: '特急で再改修・再処理', cost: 125, bugs: 1 },
+        { id: 'inhouse', label: '社内で再改修して再処理に出す', cost: 85, bugs: 3 }
       ]
     },
     {
@@ -1931,11 +1969,62 @@
     if (!upgrade || G.office?.[id] || G.money < upgrade.cost) return false;
     G.money -= upgrade.cost;
     (G.office ||= {})[id] = true;
+    G.ownerId ??= G.staff[0]?.id;
     return true;
   }
 
   function getShopIncident(id) {
     return shopIncidents.find(item => item.id === id) || officeUpgrades.find(item => item.id === id);
+  }
+
+  function validateIncidents(items) {
+    const ids = new Map(items.map(item => [item.id, item]));
+    if (ids.size !== items.length) throw new Error('Duplicate event');
+    const visited = new Set(), visiting = new Set();
+    function check(id) {
+      if (visited.has(id)) return;
+      if (!id || !ids.has(id) || visiting.has(id)) throw new Error('Invalid incident chain');
+      visiting.add(id);
+      const item = ids.get(id);
+      if (!(Number.isFinite(item.weight ?? 1) && (item.weight ?? 1) >= 0)) throw new Error('Invalid weight');
+      const choices = new Set();
+      for (const ch of item.choices || []) {
+        if (ch.id && choices.has(ch.id)) throw new Error('Duplicate choice');
+        if (ch.id) choices.add(ch.id);
+        if (ch.next) check(ch.next);
+      }
+      visiting.delete(id);
+      visited.add(id);
+    }
+    for (const id of ids.keys()) check(id);
+  }
+  validateIncidents([...shopIncidents, ...officeUpgrades]);
+
+  function beginIncident(G, id, projId, rng = Math.random) {
+    const a = G.activeIncident;
+    if (a?.instanceId && a.id === id && a.projId === projId) return a;
+    return G.activeIncident = { id, projId, instanceId: G.nextEventSeq++, version: 1,
+      week: weekIndex(G), roll: id === 'draw_split' ? rng() : null };
+  }
+
+  // Produce the next state without touching the live save. Commit it only after storage succeeds.
+  function resolveIncident(G, instanceId, choiceId) {
+    const a = G.activeIncident;
+    if (!a || a.instanceId !== instanceId || a.version !== 1 ||
+        !['draw_split','coat_drift'].includes(a.id)) return null;
+    const choice = getShopIncident(a.id)?.choices.find(c => c.id === choiceId);
+    if (!choice?.id) return null;
+    const state = { ...G };
+    delete state.activeIncident;
+    const original = G.projects.find(p => p.id === a.projId && p.type === 'main');
+    if (!original) return state;
+    const p = { ...original, incidentLog: [...original.incidentLog] };
+    state.projects = G.projects.map(job => job === original ? p : job);
+    const next = resolveShopChoice(state, p, choice, () => a.roll);
+    Object.assign(p.incidentLog.at(-1), { instanceId, eventId: a.id, choiceId, phase: p.phase,
+      outcome: next ? next.id : 'resolved' });
+    if (next) beginIncident(state, next.id, p.id);
+    return state;
   }
 
   function resolveShopChoice(G, p, choice, rng = Math.random) {
@@ -1952,8 +2041,15 @@
     if (incident) {
       (p.incidentLog ||= []).push({ week: p.elapsedWeeks, title: incident.title, action: choice.wait ? choice.label + "（" + choice.wait + "週停止）" : choice.label, cost });
     }
-    if (choice.coat && rng() < 0.30) return getShopIncident('coat_drift');
+    if (choice.coat && rng() < 0.30) return getShopIncident(choice.next);
     return null;
+  }
+
+  function chooseWeighted(pool,rng) {
+    let cursor = rng()*pool.reduce((n,x)=>n+(x.weight ?? 1),0);
+    const choice=pool.find(x=>(cursor-=x.weight ?? 1)<0) || pool.at(-1);
+    const {weight,...event}=choice;
+    return event;
   }
 
   function pickContextualEvent(G, rng = Math.random) {
@@ -2008,9 +2104,9 @@
     for (const item of shopIncidents) {
       if (!item.when) continue; // Follow-up cards only open from the preceding choice.
       const target = mainProjs.find(item.when);
-      if (target) pool.push({ id: item.id, projId: target.id });
+      if (target) pool.push({ id: item.id, projId: target.id, weight:item.weight ?? 1 });
     }
-    const chosen = pool[Math.floor(rng() * pool.length)];
+    const chosen = chooseWeighted(pool,rng);
     if (chosen.id === 'tool_break') {
       const p = G.projects.find(x => x.id === chosen.projId);
       const tb = TOOL_BREAK_BY_OEM[p?.oemId || 'g1'] || TOOL_BREAK_BY_OEM.g1;
@@ -2130,11 +2226,14 @@
           res.sparks.push({ c: assigned[0].c, r: assigned[0].r, count: 4 });
         }
         if (p.weeksLeft <= 0) {
-          G.money += p.pay; G.rp += p.rp; G.trust += 2;
+          if (p.serviceOrderId) settleService(G,p.serviceOrderId,res);
+          else {
+            G.money += p.pay; G.rp += p.rp; G.trust += 2;
+            res.completedSpots.push(p);
+          }
           G.staff.forEach(s => { if (s.assignedProjId === p.id) s.assignedProjId = null; });
           G.projects = G.projects.filter(x => x.id !== p.id);
           if (G.activeProjId === p.id) G.activeProjId = G.projects[0]?.id ?? null;
-          res.completedSpots.push(p);
         }
         return;
       }
@@ -2318,9 +2417,173 @@
       }
     }
 
+    tickOperations(G,res);
     const doneMissions = checkMissions(G);
     res.doneMissions = doneMissions;
     return res;
+  }
+
+  // Post-delivery cash flows never change the original audit or GP score.
+  const vendors = [
+    {name:'町工精機', rate:1, risk:15},
+    {name:'立会加工所', rate:1.25, risk:3},
+    {name:'共同加工便', rate:0.85, risk:30}
+  ];
+  function buyer(G, id) {
+    const i = (Math.floor(weekIndex(G)/96) + id.charCodeAt(id.length-1)) % 3;
+    return [
+      {name:'林', want:'価格重視', pay:0.92, weeks:3},
+      {name:'西野', want:'短納期', pay:1.12, weeks:-2},
+      {name:'森', want:'早期立上げ', pay:1.06, weeks:-1}
+    ][i];
+  }
+  function variance(h) {
+    const q = h.quoteAtOrder;
+    if (!q) return [];
+    return [['売上',h.revenue-q.revenue],['材料費',q.material-h.materialCost],
+      ['外注・追加費',q.extra-h.extraCost],['労務費',q.labor-h.laborCostAcc],
+      ['手戻り費',q.rework-h.reworkCost]].sort((a,b)=>a[1]-b[1]);
+  }
+  function previousDie(G,d) {
+    return G.history.find(h=>h.dieId && h.oemId===d.oemId && h.methodId===d.methodId && h.partId===d.partId);
+  }
+  function workedOn(h,id) {
+    return Object.values(h.phaseLeads || {}).some(l=>l.staffId===id) ||
+      Object.values(h.workByPhase || {}).some(w=>w.byStaff[id]);
+  }
+  function knows(G,h,s) {
+    return workedOn(h,s.id) || G.handoffs.some(a=>a.to===s.id && a.dies.includes(h.dieId));
+  }
+  function personnel(G,action,id,to) {
+    const s = G.staff.find(x=>x.id===id);
+    if (!s) return false;
+    if (action==='notice' && !G.departure && G.staff.length>1) {
+      G.departure = {id,week:weekIndex(G)+12};
+    } else if (action==='retain' && G.departure?.id===id) {
+      G.departure = null;
+    } else if (action==='mentor' && G.rp>=8 && id!==to && G.staff.some(x=>x.id===to)) {
+      const target = G.staff.find(x=>x.id===to);
+      const dies = G.history.filter(h=>h.dieId && knows(G,h,s) && !knows(G,h,target)).map(h=>h.dieId);
+      if (!dies.length) return false;
+      G.rp-=8;
+      G.handoffs.push({from:id,to,dies,week:weekIndex(G)});
+    } else if (action==='owner' && Object.values(G.office).some(Boolean)) {
+      G.ownerId=id;
+    } else if (action==='manual' && G.ownerId===id && !G.manual && G.rp>=15) {
+      G.rp-=15;
+      G.manual=true;
+    } else return false;
+    return true;
+  }
+  function contracted(G,id) {
+    return [...G.royalties,...G.stampingRuns].some(r=>r.dieId===id && r.weeksLeft>0);
+  }
+  function serviceTerms(G,h) {
+    const familiar = G.staff.some(s=>knows(G,h,s));
+    const stored = G.dies[h.dieId].state==='stored';
+    const mod = h.reworkCost>=100;
+    return {kind:stored?'補給品製作':mod?'再改修':'修理', pay:stored?185:mod?240:155,
+      cost:stored?55:mod?65:30, outside:stored?135:mod?175:115,
+      weeks:(mod?4:3)-(familiar || G.manual?1:0), basis:familiar?'経験者・後任あり':G.manual?'標準書あり':'記録の読解が必要'};
+  }
+  function closeOrder(G,o,state) {
+    o.state=state;
+    o.settledWeek=weekIndex(G);
+    G.dies[o.dieId].lastServiceWeek=o.settledWeek;
+  }
+  function answerService(G,id,mode,rng=Math.random) {
+    const o=G.serviceOrders.find(x=>x.id===id && x.state==='offered');
+    if (!o || weekIndex(G)>=o.expiresWeek || contracted(G,o.dieId)) return false;
+    const die=G.dies[o.dieId];
+    if (!['active','stored'].includes(die.state)) return false;
+    if (mode==='decline') { closeOrder(G,o,'declined'); return true; }
+    const t=o.terms, internal=mode==='internal';
+    if (internal ? !canAcceptProject(G,false) : mode!=='external') return false;
+    const cost=internal?t.cost:t.outside;
+    if (G.money-cost<getFactory(G).creditLimit) return false;
+    G.money-=cost;
+    Object.assign(o,{mode,cost,prior:die.state,state:'accepted',acceptedWeek:weekIndex(G)});
+    die.state='repair';
+    if (internal) {
+      const p=normalizeProject({id:G.nextProjId++,type:'spot',name:t.kind+' '+o.dieId,
+        serviceOrderId:id,weeksLeft:t.weeks,pay:t.pay,rp:0});
+      G.projects.push(p);
+      if (!G.activeProjId) G.activeProjId=p.id;
+    } else o.weeksLeft=rng()<0.2?4:2;
+    return true;
+  }
+  function settleService(G,id,res) {
+    const o=G.serviceOrders.find(x=>x.id===id && x.state==='accepted');
+    if (!o || G.dies[o.dieId].state!=='repair') return;
+    closeOrder(G,o,'settled');
+    G.dies[o.dieId].state=o.prior;
+    G.money+=o.terms.pay;
+    res.triggers.push(o.dieId+' '+o.terms.kind+'完了 ＋'+o.terms.pay+'万');
+  }
+  const routes={
+    store:{name:'保管',cost:20}, scrap:{name:'廃型',cost:0},
+    local:{name:'現地委託',cost:90,risk:35}, visit:{name:'防錆梱包＋出張',cost:145,risk:5}
+  };
+  function moveDie(G,id,route,rng=Math.random) {
+    const d=G.dies[id], plan=routes[route];
+    if (!Object.hasOwn(routes,route) || !['active','stored'].includes(d?.state) ||
+        contracted(G,id) || G.money-plan.cost<getFactory(G).creditLimit ||
+        (plan.risk && G.transfer) || (route==='store' && d.state==='stored')) return false;
+    const offer=G.serviceOrders.find(o=>o.dieId===id && o.state==='offered');
+    if (offer) closeOrder(G,offer,'expired');
+    G.money-=plan.cost;
+    if (plan.risk) {
+      d.state='shipping';
+      G.transfer={dieId:id,route,cost:plan.cost,started:weekIndex(G),rust:rng()*100<plan.risk};
+    } else if (route==='store') {
+      d.state='stored';
+      d.storageCost=plan.cost;
+    } else d.state='scrapped';
+    return true;
+  }
+  function tickOperations(G,res) {
+    const now=weekIndex(G);
+    if (G.departure && now>=G.departure.week) {
+      const s=G.staff.find(x=>x.id===G.departure.id);
+      if (s && G.staff.length>1) {
+        G.retirees.push({id:s.id,name:s.name,week:now});
+        G.staff=G.staff.filter(x=>x!==s);
+        for (const p of G.projects) {
+          if (p.leadId===s.id) { p.leadId=null; p.leadMult=1; }
+          if (p.assignedStaffIds) p.assignedStaffIds=p.assignedStaffIds.filter(id=>id!==s.id);
+        }
+        res.triggers.push(s.name+'が退職しました');
+        if (s.id===G.ownerId) {
+          G.ownerId=null;
+          if (!G.manual) G.supportUntil=now+8;
+        }
+      }
+      G.departure=null;
+    }
+    const t=G.transfer;
+    if (t && t.finished==null && now-t.started>=4) {
+      t.finished=now;
+      t.paid=t.rust?110:260;
+      G.money+=t.paid;
+      G.dies[t.dieId].state='transferred';
+      res.triggers.push(t.dieId+' 海外移管完了 '+(t.rust?'錆取り後に再トライ ':'現地トライ成功 ')+'＋'+t.paid+'万');
+    }
+    for (const o of G.serviceOrders) {
+      if (o.state==='offered' && now>=o.expiresWeek) closeOrder(G,o,'expired');
+      if (o.state==='accepted' && o.mode==='external' && --o.weeksLeft<=0) settleService(G,o.id,res);
+    }
+    if (G.serviceOrders.some(o=>o.state==='offered') || now<(G.nextRequestWeek||0)) return;
+    const h=G.history.find(h=>{
+      const d=G.dies[h.dieId];
+      return d && ['active','stored'].includes(d.state) && now-h.deliveredWeek>=12 &&
+        (d.lastServiceWeek==null || now-d.lastServiceWeek>=48) && !contracted(G,h.dieId);
+    });
+    if (h) {
+      G.serviceOrders.push({id:G.serviceOrders.length+1,dieId:h.dieId,state:'offered',
+        terms:serviceTerms(G,h),expiresWeek:now+4});
+      G.nextRequestWeek=now+12;
+      res.triggers.push(h.dieId+'の依頼が届きました。回答は4週以内です');
+    }
   }
 
   function calcClearScore(G) {
@@ -2337,6 +2600,8 @@
   }
 
   KG.sim = {
+    weekIndex, buyer, vendors, variance, previousDie, workedOn, knows, personnel,
+    contracted, answerService, routes, moveDie,
     SAVE_KEY, SCHEMA_VERSION,
     getFacility, getFactory, getFloorType, getAddon, getRdTech, getJob, getTrait, getCertLevel,
     getStaffTraits, staffHasTrait, getEffectiveSize, getClientRankInfo, isSeriesOrderEligible,
@@ -2353,7 +2618,7 @@
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource, outsourceCost, officeUpgrades, installOfficeUpgrade,
     resolveWeeklyAssignments, assignPhaseLead, trainStaff, checkUnlocks, checkMissions,
-    finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, pickContextualEvent, stepWeek, calcClearScore
+    finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, validateIncidents, beginIncident, resolveIncident, pickContextualEvent, stepWeek, calcClearScore
   };
 
   if (typeof module !== 'undefined' && module.exports) {

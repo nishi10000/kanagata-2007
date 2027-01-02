@@ -846,12 +846,15 @@ async function runE2E() {
       const g = JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY));
       const p = g.projects[0];
       p.phase = 'tryout'; p.progress = 100; p.partId = 'door';
-      g.activeIncident = {id:'draw_split', projId:p.id};
+      KG.sim.beginIncident(g, 'draw_split', p.id, () => 0.1);
       g.milestoneQueue = []; g.paused = true;
       localStorage.setItem(KG.sim.SAVE_KEY, JSON.stringify(g));
     })()`);
     await reloadGame(); await press('#btn-title-continue');
-    await evalJs('Math.random=()=>0.1');
+    await evalJs('Math.random=()=>0.99; window.originalSet = Storage.prototype.setItem; Storage.prototype.setItem = () => { throw Error("quota") }');
+    await press('[data-evch="0"]');
+    assert.ok(await evalJs('document.querySelector("#modal-title").textContent.includes("ドロー型")'));
+    await evalJs('Storage.prototype.setItem = window.originalSet');
     await press('[data-evch="0"]');
     await reloadGame(); await press('#btn-title-continue');
     assert.ok(await evalJs('document.querySelector("#modal-title").textContent.includes("精度")'));
@@ -937,6 +940,88 @@ async function runE2E() {
       assert.strictEqual(await evalJs('localStorage.getItem(KG.sim.SAVE_KEY)'),raw);
     }
     console.log('PASS E2E 15: v8 backup, ledger migration, audit resume and overwrite protection');
+
+    const seedLife = async (extra='') => {
+      await evalJs(`(()=>{
+        const s=KG.sim, g=s.createInitialState();
+        g.money=30000; g.introShown=true; g.tutDone=true; g.rp=100;
+        const p=s.startMainProject(g).project;
+        s.assignPhaseLead(g,p,'design',g.staff[0].id);
+        p.phase='tryout'; p.progress=100; p.bugs=2;
+        s.resolveShopChoice(g,p,s.getShopIncident('draw_split').choices[0],()=>0);
+        s.resolveShopChoice(g,p,s.getShopIncident('coat_drift').choices[0]);
+        s.finishProject(g,p);
+        for(let i=0;i<12;i++) s.stepWeek(g,{rng:()=>0.99});
+        g.milestoneQueue=[]; g.pendingTickEvents=[]; g.paused=true;
+        ${extra}
+        localStorage.setItem(s.SAVE_KEY,JSON.stringify(g));
+      })()`);
+      await reloadGame(); await press('#btn-title-continue');
+    };
+    for (const width of [320,375,412]) {
+      await send('Emulation.setDeviceMetricsOverride',{width,height:667,deviceScaleFactor:1,mobile:true},sessionId);
+      await seedLife();
+      await press('#dock-new'); await press('#negotiate'); await press('#previous summary');
+      assert.ok(await evalJs('document.querySelector("#previous").innerText.includes("205万")'));
+      const fits = () => evalJs('document.querySelector("#modal-body").scrollWidth <= document.querySelector("#modal-body").clientWidth+1');
+      assert.ok(await fits(),'quote '+width);
+      await press('#modal-close'); await press('#inbox');
+      assert.ok(await fits(),'service '+width);
+      await saveShot('service-'+width+'.png');
+      await press('[data-service=internal]');
+      await reloadGame(); await press('#btn-title-continue');
+      assert.strictEqual((await saved()).projects[0].serviceOrderId,1);
+      await press('#dock-info'); await press('[data-it=hist]'); await press('.ops summary');
+      assert.ok(await fits(),'ledger '+width);
+      assert.ok(await evalJs('!document.querySelector("[data-move]")'));
+    }
+    console.log('PASS E2E 16: quote, service and ledger across 320/375/412');
+    await seedLife('g.office.macro=true;');
+    await press('#dock-staff'); await press('#succession');
+    await press('[data-hr=mentor]'); await press('[data-hr=owner]'); await press('[data-hr=manual]');
+    await press('[data-hr=notice]'); await press('#modal-close');
+    await press('#dock-info'); await press('[data-it=hist]'); await press('[data-move=visit]');
+    const moved=await saved();
+    assert.ok(moved.manual && moved.departure && moved.handoffs.length===1);
+    assert.strictEqual(moved.transfer.route,'visit');
+    assert.strictEqual(moved.serviceOrders[0].state,'expired');
+    console.log('PASS E2E 17: succession, manual and transfer');
+    for (const choice of ['cont','ng']) {
+      await seedLife('g.year=15; g.month=12; g.activeAward=s.evaluateYearAwards(g);');
+      await sleep(350*(await saved()).activeAward.rows.length+100);
+      await press('#aw-summary');
+      assert.ok((await saved()).activeEnding);
+      await reloadGame(); await press('#btn-title-continue');
+      await press('#end-'+choice);
+      if(choice==='ng') await press('#btn-intro-go');
+      const endSave=await saved();
+      assert.strictEqual(endSave.history.length,choice==='ng'?0:1);
+      assert.strictEqual(endSave.serviceOrders.length,choice==='ng'?0:1);
+      assert.ok(!endSave.activeEnding);
+    }
+    console.log('PASS E2E 18: 15-year continuation and new game plus');
+
+    const timings=await evalJs(`(()=>{
+      const s=KG.sim,g=s.createInitialState(),samples=[];
+      g.money=100000; g.introShown=true; g.tutDone=true;
+      for(let i=1;i<=1440;i++){
+        if(!g.projects.length) s.startMainProject(g);
+        g.milestoneQueue=[];
+        s.stepWeek(g,{rng:()=>0.73});
+        if(i%720===0){
+          const start=performance.now(), json=JSON.stringify(g);
+          localStorage.setItem(s.SAVE_KEY,json);
+          const mid=performance.now(), copy=s.migrateSave(JSON.parse(localStorage.getItem(s.SAVE_KEY)));
+          samples.push({weeks:i,count:copy.history.length,bytes:new Blob([json]).size,saveMs:mid-start,loadMs:performance.now()-mid});
+        }
+      }
+      return samples;
+    })()`);
+    console.log('Long saves',JSON.stringify(timings));
+    await reloadGame(); await press('#btn-title-continue');
+    await press('#dock-info'); await press('[data-it=hist]');
+    assert.strictEqual(await evalJs('document.querySelectorAll("#modal-body .item-info > details.ops").length'),timings[1].count);
+    console.log('PASS E2E 19: 1440-week ledger load');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

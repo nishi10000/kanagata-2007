@@ -560,3 +560,20 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
   .quote-links button { font-size:11px; padding:1px; }
   .dir-tools { font-size:11px; }
 }
+
+/* 型台帳と非同期の修理依頼 */
+#inbox {
+  position:absolute; top:42px; left:6px; z-index:6; pointer-events:auto;
+  padding:6px; font-size:12px; font-weight:bold; max-width:96px; color:#442e14; background:#ffe18a;
+  border:2px solid #543a21; box-shadow:2px 2px #10285266; cursor:pointer;
+}
+.ops {
+  margin:6px 0; padding:7px; background:#f1f7ff; color:#183961;
+  border:1px solid #99b8db; border-left:3px solid #3572b1;
+  font-size:12px; line-height:1.55; overflow-wrap:anywhere; text-align:left;
+}
+.ops summary { padding:6px 0; font-weight:700; color:#134b86; cursor:pointer; }
+.ops details[open] > summary { border-bottom:1px solid #aec8e6; margin-bottom:4px; }
+.ops .ops { border:none; margin:0; padding:2px; }
+.ops button, #succession { width:100%; margin:4px 0; white-space:normal; height:auto; min-height:36px; line-height:1.4; }
+.ops button:disabled { opacity:.65; }

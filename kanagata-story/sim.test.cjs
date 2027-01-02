@@ -1004,3 +1004,133 @@ test('強行出荷では未作業のトライを加算せず、退職した指�
   assert.strictEqual(record.workByPhase.tryout, undefined);
   assert.strictEqual(reloadLedger(g).history[0].phaseLeads.finishing.name,name);
 });
+
+function advanceLife(g,n) {
+  for(let i=0;i<n;i++) sim.stepWeek(g,{rng:()=>0.99});
+}
+function dieShop() {
+  const g=sim.createInitialState();
+  g.money=30000; g.rp=100;
+  const p=sim.startMainProject(g).project;
+  sim.assignPhaseLead(g,p,'design',1);
+  p.phase='tryout'; p.progress=100; p.bugs=2;
+  sim.finishProject(g,p,()=>0.99);
+  g.milestoneQueue=[];
+  return g;
+}
+
+test('連鎖イベントの定義・保存失敗時の再試行・二重決済防止',()=>{
+  for(const items of [[{id:'a'},{id:'a'}],[{id:'a',weight:-1}],
+    [{id:'a',choices:[{id:'b'},{id:'b'}]}],[{id:'a',choices:[{next:'b'}]}],
+    [{id:'a',choices:[{next:'a'}]}]]) assert.throws(()=>sim.validateIncidents(items));
+  const g=sim.createInitialState(), p=sim.startMainProject(g).project;
+  const a=sim.beginIncident(g,'draw_split',p.id,()=>0.1);
+  const next=sim.resolveIncident(g,a.instanceId,'coat');
+  assert.deepStrictEqual(next,sim.resolveIncident(g,a.instanceId,'coat'));
+  assert.strictEqual(p.reworkCost,0);
+  assert.strictEqual(sim.resolveIncident(next,a.instanceId,'coat'),null);
+  const done=sim.resolveIncident(reloadLedger(next),next.activeIncident.instanceId,'express');
+  assert.strictEqual(g.money-done.money,205);
+  assert.deepStrictEqual(done.projects[0].incidentLog.map(e=>e.choiceId),['coat','express']);
+  const h=sim.finishProject(done,done.projects[0]).record;
+  assert.strictEqual(sim.variance(h).reduce((n,r)=>n+r[1],0),h.profit-h.quoteAtOrder.profit);
+  assert.deepStrictEqual(sim.variance(h).find(r=>r[0]==='手戻り費'),['手戻り費',-205]);
+  assert.strictEqual(sim.previousDie(done,g.draft),h);
+  assert.ok(!sim.previousDie(done,{...g.draft,partId:'door'}));
+});
+
+test('修理は契約終了後・12週以降、失効・辞退から48週、信用不変',()=>{
+  const g=dieShop(), trust=g.trust;
+  g.royalties=[{dieId:'D-0001',weeksLeft:14,perWeek:1}];
+  advanceLife(g,13); assert.strictEqual(g.serviceOrders.length,0);
+  advanceLife(g,1); assert.strictEqual(g.serviceOrders.length,1);
+  advanceLife(g,4); assert.strictEqual(g.serviceOrders[0].state,'expired');
+  advanceLife(g,47); assert.strictEqual(g.serviceOrders.length,1);
+  advanceLife(g,1); assert.ok(sim.answerService(g,2,'decline'));
+  assert.strictEqual(g.trust,trust);
+  advanceLife(g,47); assert.strictEqual(g.serviceOrders.length,2);
+});
+
+test('社内修理は保留中に進まず枠を消費。再開後の入金は一度だけ',()=>{
+  let g=dieShop();
+  advanceLife(g,12);
+  const money=g.money, t=g.serviceOrders[0].terms;
+  assert.ok(sim.answerService(g,1,'internal'));
+  assert.ok(!sim.answerService(g,1,'internal'));
+  assert.ok(!sim.moveDie(g,'D-0001','visit'));
+  g.projects[0].priority='hold';
+  advanceLife(g,1);
+  assert.strictEqual(g.projects[0].weeksLeft,t.weeks);
+  g=reloadLedger(g); g.projects[0].priority='normal';
+  advanceLife(g,t.weeks);
+  assert.strictEqual(g.money,money+t.pay-t.cost);
+  assert.strictEqual(g.serviceOrders[0].state,'settled');
+  assert.strictEqual(g.history.length,1);
+  assert.strictEqual(g.dies['D-0001'].state,'active');
+  assert.ok(!sim.answerService(reloadLedger(g),1,'external'));
+});
+
+test('保管型の補給品は満枠でも外注可、遅延・保管復帰・廃型',()=>{
+  let g=dieShop();
+  assert.ok(sim.moveDie(g,'D-0001','store'));
+  advanceLife(g,12);
+  sim.startMainProject(g); sim.startMainProject(g);
+  assert.strictEqual(g.serviceOrders[0].terms.kind,'補給品製作');
+  assert.ok(!sim.answerService(g,1,'internal'));
+  assert.ok(sim.answerService(g,1,'external',()=>0));
+  advanceLife(g,3); g=reloadLedger(g);
+  assert.strictEqual(g.serviceOrders[0].weeksLeft,1);
+  advanceLife(g,1);
+  assert.strictEqual(g.dies['D-0001'].state,'stored');
+  assert.ok(sim.moveDie(g,'D-0001','scrap'));
+  advanceLife(g,60); assert.strictEqual(g.serviceOrders.filter(o=>o.dieId==='D-0001').length,1);
+});
+
+test('OJTと標準書は退職後も有効。担当不在で外注加工の保守費が発生',()=>{
+  for(const action of ['mentor','manual','none']) {
+    let g=dieShop(); g.office.macro=true;
+    assert.ok(sim.personnel(g,'owner',1));
+    assert.ok(sim.personnel(g,'notice',1));
+    if(action!=='none') assert.ok(sim.personnel(g,action,1,2));
+    advanceLife(g,11); g=reloadLedger(g);
+    assert.strictEqual(g.staff.length,2);
+    advanceLife(g,1);
+    assert.strictEqual(g.staff.length,1);
+    assert.strictEqual(g.retirees[0].name,g.history[0].phaseLeads.design.name);
+    assert.strictEqual(g.serviceOrders[0].terms.weeks,action==='none'?3:2);
+    assert.strictEqual(sim.outsourceCost(g,{cost:100}),action==='manual'?100:110);
+  }
+});
+
+test('担当交代と交渉は客先評価を維持。外注単価と報告実績は業者別',()=>{
+  const g=dieShop(), before=sim.buyer(g,'g1'), rep=g.clientRep.g1;
+  g.year+=2; g.draft.negotiated=true;
+  assert.notDeepStrictEqual(sim.buyer(g,'g1'),before);
+  const q=sim.previewNewProjectQuote(g,g.draft), p=sim.startMainProject(g).project;
+  assert.strictEqual(q.baseContractPay,p.baseContractPay);
+  assert.strictEqual(q.deadlineWeeks,p.deadlineWeeks);
+  assert.strictEqual(g.clientRep.g1,rep);
+  g.vendorIndex=1;
+  assert.ok(sim.applyOutsource(g,p.id,'local_rough',()=>0.1).ok);
+  assert.strictEqual(g.vendorStats[1].late,0);
+  g.vendorIndex=2;
+  sim.applyOutsource(g,p.id,'local_rough',()=>0.1);
+  assert.strictEqual(reloadLedger(g).vendorStats[2].incorrect,1);
+});
+
+test('海外移管は1件、輸送・現地トライ後だけ入金。再読込で錆判定を維持',()=>{
+  for(const route of ['visit','local']) {
+    let g=dieShop();
+    advanceLife(g,12);
+    assert.ok(sim.moveDie(g,'D-0001',route,()=>0.2));
+    assert.strictEqual(g.serviceOrders[0].state,'expired');
+    advanceLife(g,3); g=reloadLedger(g);
+    assert.strictEqual(g.dies['D-0001'].state,'shipping');
+    advanceLife(g,1);
+    assert.strictEqual(g.transfer.paid,route==='visit'?260:110);
+    assert.strictEqual(g.dies['D-0001'].state,'transferred');
+    const money=g.money;
+    advanceLife(g,1); assert.strictEqual(g.money,money);
+    assert.ok(!sim.moveDie(g,'D-0001','visit'));
+  }
+});
