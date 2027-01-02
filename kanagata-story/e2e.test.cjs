@@ -996,6 +996,7 @@ async function runE2E() {
       await press('#aw-summary');
       assert.ok((await saved()).activeEnding);
       await reloadGame(); await press('#btn-title-continue');
+      await press('#ending-story'); await press('#story-back');
       await press('#end-'+choice);
       if(choice==='ng') await press('#btn-intro-go');
       const endSave=await saved();
@@ -1037,6 +1038,49 @@ async function runE2E() {
     assert.strictEqual(await countVisible(''),timings[1].count);
     await saveShot('ledger-filter.png');
     console.log('PASS E2E 19: 1440-week ledger load');
+
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:667,deviceScaleFactor:1,mobile:true},sessionId);
+    await seedLife(`for(let i=0;i<2;i++){
+      const job=s.startMainProject(g).project;
+      s.assignPhaseLead(g,job,'design',1);
+      job.phase='tryout';job.progress=100;job.bugs=2;
+      s.finishProject(g,job);
+    }
+    g.milestoneQueue=[];`);
+    await press('#dock-staff'); await press('#succession'); await press('[data-profile="1"] summary');
+    await press('[data-hr=promote]'); await press('[data-hr=mentor]');
+    assert.strictEqual((await saved()).staff[0].rank,1);
+    await saveShot('career.png');
+    await press('[data-career="1"]'); await press('[data-category="納品"]');
+    assert.strictEqual(await evalJs('document.querySelectorAll(".story-entry").length'),3);
+    await press('#story-back'); await press('[data-profile="1"] details summary');
+    await press('[data-hr=independent]');
+    const advanceSaved = n=>evalJs(`(()=>{
+      const s=KG.sim,g=s.migrateSave(JSON.parse(localStorage.getItem(s.SAVE_KEY)));
+      g.paused=false;
+      for(let i=0;i<${n};i++)s.stepWeek(g,{rng:()=>0.99});
+      g.paused=true;
+      localStorage.setItem(s.SAVE_KEY,JSON.stringify(g));
+    })()`);
+    await advanceSaved(12);
+    await reloadGame(); await press('#btn-title-continue');
+    await press('#inbox'); await press('[data-service=partner]');
+    assert.strictEqual((await saved()).serviceOrders.at(-1).partnerName,(await saved()).retirees[0].name);
+    await advanceSaved(384);
+    await reloadGame(); await press('#btn-title-continue');
+    await press('#dock-staff'); await press('#succession');
+    assert.ok(await evalJs('document.querySelector("[data-alumni=rehire]").offsetHeight>0'));
+    assert.ok(await evalJs('document.querySelector("#modal-body").scrollWidth<=document.querySelector("#modal-body").clientWidth+1'));
+    await saveShot('alumni.png');
+    await press('[data-alumni=rehire]');
+    await reloadGame(); await press('#btn-title-continue');
+    const returned=await saved();
+    assert.strictEqual(returned.retirees.length,0);
+    assert.strictEqual(returned.staff.find(s=>s.id===1).rank,1);
+    await press('#dock-info'); await press('[data-it=hist]'); await press('#chronicle'); await press('[data-category="人材"]');
+    assert.ok(await evalJs('document.querySelector("#story-rows").textContent.includes("再雇用")'));
+    await saveShot('chronicle.png');
+    console.log('PASS E2E 20: promotion, mentorship, spin-off, repair partner, eight-year call, rehire and chronicle');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

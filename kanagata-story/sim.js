@@ -154,6 +154,7 @@
 
     return {
       schemaVersion: SCHEMA_VERSION,
+      journal: [{week:12,category:'会社',text:'町工場で創業',ids:[1,2]}],
       serviceOrders: [], handoffs: [], retirees: [], vendorStats: {}, vendorIndex: 0,
       dies: {}, nextEventSeq: 1,
       companyName: '浜風金型工業',
@@ -188,7 +189,7 @@
       ],
       nextPlaceId: 5,
       staff: INITIAL_STAFF_DEFS.map((d, idx) => ({
-        ...d,
+        ...d, joinedWeek:12, birthWeek:12-(idx===0?32:28)*48,
         c: idx === 0 ? 1.0 : 1.0,
         r: idx === 0 ? 1.0 : 2.0,
         tc: idx === 0 ? 1.0 : 1.0,
@@ -509,6 +510,17 @@
 
     // Legacy hires must not reuse an ID already held by another employee.
     for (const staff of G.staff) G.nextStaffId = Math.max(G.nextStaffId, staff.id + 1);
+
+    if (!Array.isArray(G.journal) || G.journal.some(e=>!Number.isSafeInteger(e.week) ||
+        !Array.isArray(e.ids) || typeof e.text!=='string')) throw new Error('Invalid journal');
+    if (!parsed.journal) G.journal[0].ids=[];
+    for (const r of G.retirees) {
+      if (!Number.isSafeInteger(r.id) || r.profile && (r.profile.id!==r.id || r.profile.name!==r.name))
+        throw new Error('Invalid former employee');
+      G.nextStaffId=Math.max(G.nextStaffId,r.id+1);
+    }
+    const ids=[...G.staff,...G.retirees].map(s=>s.id);
+    if (new Set(ids).size!==ids.length) throw new Error('Duplicate staff ID');
 
     // Migrate legacy single G.project -> G.projects[]
     const rawProjects = Array.isArray(parsed.projects) ? parsed.projects.filter(Boolean) :
@@ -1019,6 +1031,7 @@
       s.bubble = '惜しい…!'; s.bubbleT = 2.0;
       return { ok: true, passed: false, staff: s, next: info.next, passRate: info.passRate };
     }
+    remember(G,'人材',s.name+'が'+info.next.name+'に合格',[s.id]);
     s.certLv = info.nextLv;
     s.des += info.next.gainAll;
     s.mac += info.next.gainAll;
@@ -1806,6 +1819,7 @@
         if (b.prize) prize += b.prize;
         if (b.rp) rpBonus += b.rp;
         trustBonus += b.trust;
+        remember(G,'会社',b.label+' ／ '+hit.title);
         if (b.id === 'gp') G.awards.push(`${G.year}GP`);
         else if (b.id === 'prec') G.awards.push(`${G.year}精度`);
         else if (b.id === 'dura') G.awards.push(`${G.year}耐久`);
@@ -1968,6 +1982,7 @@
     const upgrade = officeUpgrades.find(item => item.id === id);
     if (!upgrade || G.office?.[id] || G.money < upgrade.cost) return false;
     G.money -= upgrade.cost;
+    remember(G,'会社',upgrade.title+'を実施');
     (G.office ||= {})[id] = true;
     G.ownerId ??= G.staff[0]?.id;
     return true;
@@ -2454,17 +2469,94 @@
   function knows(G,h,s) {
     return workedOn(h,s.id) || G.handoffs.some(a=>a.to===s.id && a.dies.includes(h.dieId));
   }
+  // Personnel records use stable staff IDs, including after someone returns.
+  function remember(G,category,text,ids=[]) {
+    G.journal.push({week:weekIndex(G),category,text,ids});
+  }
+  function career(G,s) {
+    const count=G.history.filter(h=>h.dieId && workedOn(h,s.id)).length;
+    const elapsed=Number.isInteger(s.joinedWeek)?weekIndex(G)-s.joinedWeek:null;
+    const age=Number.isInteger(s.birthWeek)?Math.floor((weekIndex(G)-s.birthWeek)/48):null;
+    const rank=s.rank||0;
+    const needed=[3,10][rank];
+    return {count,age,elapsed,title:['社員','主任','工長'][rank],next:['主任','工長'][rank],
+      needed,eligible:count>=needed && (rank===0 || G.handoffs.some(a=>a.from===s.id))};
+  }
+  function canTeach(G,s,target) {
+    return s!==target && G.history.some(h=>h.dieId && knows(G,h,s) &&
+      (!knows(G,h,target) || !G.handoffs.some(a=>a.from===s.id && a.to===target.id)));
+  }
+  function partner(G,dieId) {
+    const h=G.history.find(h=>h.dieId===dieId);
+    return h && (G.retirees.find(r=>r.decision==='acquire') ||
+      G.retirees.find(r=>r.independent && !r.closed && knows(G,h,r)));
+  }
+  function partnerCost(terms,shop) {
+    return terms.outside-(shop.decision==='acquire'?45:20);
+  }
+  function rehireReason(G,r) {
+    if (!r.profile) return '能力記録なし';
+    if (G.staff.length>=getFactory(G).maxStaff) return '社員枠が満員';
+    if (G.money<80) return '資金不足';
+    return '';
+  }
+  function alumni(G,action,id) {
+    const r=G.retirees.find(a=>a.id===id);
+    if (!r?.profile || G.staff.some(s=>s.id===id)) return false;
+    const call=r.independent && r.called && !r.decision;
+    if (action==='rehire' && (!r.independent || call) && !rehireReason(G,r)) {
+      const {c,r:row}=findFreeFloorTile(G,1,2);
+      G.money-=80;
+      G.staff.push({...r.profile,joinedWeek:weekIndex(G),assignedProjId:null,c,r:row,tc:c,tr:row,
+        energy:100,fire:0,workT:0,bubble:'ただいま！',bubbleT:2});
+      G.retirees=G.retirees.filter(a=>a!==r);
+      remember(G,'人材',r.name+'を再雇用（−80万）',[id]);
+    } else if (call && action==='support' && G.money>=120) {
+      G.money-=120;
+      r.decision='support';
+      G.trust+=8;
+      remember(G,'人材',r.name+'の工場に加工を発注（−120万・信頼＋8）',[id]);
+    } else if (call && action==='acquire' && G.money>=500) {
+      G.money-=500;
+      r.decision='acquire';
+      remember(G,'会社',r.name+'の事業を取得（−500万）。修理の協力先に加わった',[id]);
+    } else if (call && action==='pass') {
+      r.decision='pass'; r.closed=true;
+      remember(G,'人材',r.name+'の工場が廃業。今後の外注を終了',[id]);
+    } else return false;
+    return true;
+  }
+  function chronicle(G) {
+    const events=[...G.journal];
+    for (const h of G.history) {
+      if (!Number.isInteger(h.deliveredWeek)) continue;
+      const ids=Object.values(h.phaseLeads||{}).map(a=>a.staffId);
+      for (const w of Object.values(h.workByPhase||{})) ids.push(...Object.keys(w.byStaff).map(Number));
+      events.push({week:h.deliveredWeek,category:'納品',ids,text:h.dieId+' '+h.title+' ／ 粗利 '+(h.profit>=0?'+':'')+h.profit+'万'});
+    }
+    return events.sort((a,b)=>b.week-a.week);
+  }
   function personnel(G,action,id,to) {
     const s = G.staff.find(x=>x.id===id);
     if (!s) return false;
-    if (action==='notice' && !G.departure && G.staff.length>1) {
-      G.departure = {id,week:weekIndex(G)+12};
+    if (action==='promote') {
+      const profile=career(G,s);
+      if (!profile.eligible) return false;
+      s.rank=(s.rank||0)+1;
+      s.sal+=3;
+      for (const stat of ['des','mac','fin','adj']) s[stat]+=3;
+      remember(G,'人材',s.name+'が'+profile.next+'に昇進（月給＋3万）',[id]);
+    } else if ((action==='notice' || (action==='independent' && s.rank>=1)) && !G.departure && G.staff.length>1) {
+      G.departure = {id,week:weekIndex(G)+12,independent:action==='independent'};
     } else if (action==='retain' && G.departure?.id===id) {
       G.departure = null;
     } else if (action==='mentor' && G.rp>=8 && id!==to && G.staff.some(x=>x.id===to)) {
       const target = G.staff.find(x=>x.id===to);
       const dies = G.history.filter(h=>h.dieId && knows(G,h,s) && !knows(G,h,target)).map(h=>h.dieId);
-      if (!dies.length) return false;
+      if (!canTeach(G,s,target)) return false;
+      const first=!G.handoffs.some(a=>a.from===id && a.to===to);
+      if (first) target.adj+=2;
+      remember(G,'人材',s.name+'が'+target.name+'を指導（'+dies.length+'型を継承'+(first?'・調整＋2':'')+'）',[id,to]);
       G.rp-=8;
       G.handoffs.push({from:id,to,dies,week:weekIndex(G)});
     } else if (action==='owner' && Object.values(G.office).some(Boolean)) {
@@ -2519,10 +2611,16 @@
     if (!['active','stored'].includes(die.state)) return false;
     if (mode==='decline') { closeOrder(G,o,'declined'); return true; }
     const t=o.terms, internal=mode==='internal';
-    if (internal ? !canAcceptProject(G,false) : mode!=='external') return false;
-    const cost=internal?t.cost:t.outside;
+    const shop=mode==='partner' && partner(G,o.dieId);
+    if (internal ? !canAcceptProject(G,false) : mode!=='external' && !shop) return false;
+    const cost=internal?t.cost:shop?partnerCost(t,shop):t.outside;
     if (G.money-cost<getFactory(G).creditLimit) return false;
     G.money-=cost;
+    if (shop) {
+      o.partnerName=shop.name;
+      mode='external';
+      remember(G,'会社',o.dieId+'の'+t.kind+'を'+shop.name+'の加工所に依頼',[shop.id]);
+    }
     Object.assign(o,{mode,cost,prior:die.state,state:'accepted',acceptedWeek:weekIndex(G)});
     die.state='repair';
     if (internal) {
@@ -2530,7 +2628,7 @@
         serviceOrderId:id,weeksLeft:t.weeks,pay:t.pay,rp:0});
       G.projects.push(p);
       if (!G.activeProjId) G.activeProjId=p.id;
-    } else o.weeksLeft=rng()<0.2?4:2;
+    } else o.weeksLeft=shop?2:rng()<0.2?4:2;
     return true;
   }
   function settleService(G,id,res) {
@@ -2567,13 +2665,15 @@
     if (G.departure && now>=G.departure.week) {
       const s=G.staff.find(x=>x.id===G.departure.id);
       if (s && G.staff.length>1) {
-        G.retirees.push({id:s.id,name:s.name,week:now});
+        const independent=!!G.departure.independent;
+        G.retirees.push({id:s.id,name:s.name,week:now,independent,profile:{...s,jobLv:{...s.jobLv}}});
+        remember(G,'人材',s.name+(independent?'が独立して加工所を開業':'が退職'),[s.id]);
         G.staff=G.staff.filter(x=>x!==s);
         for (const p of G.projects) {
           if (p.leadId===s.id) { p.leadId=null; p.leadMult=1; }
           if (p.assignedStaffIds) p.assignedStaffIds=p.assignedStaffIds.filter(id=>id!==s.id);
         }
-        res.triggers.push(s.name+'が退職しました');
+        res.triggers.push(s.name+(independent?'が独立しました':'が退職しました'));
         if (s.id===G.ownerId) {
           G.ownerId=null;
           if (!G.manual) G.supportUntil=now+8;
@@ -2581,11 +2681,19 @@
       }
       G.departure=null;
     }
+    for (const r of G.retirees) {
+      if (r.independent && !r.called && now-r.week>=8*48) {
+        r.called=true;
+        remember(G,'人材',r.name+'から経営相談の電話が届いた',[r.id]);
+        res.triggers.push(r.name+'から経営相談です。社員画面で回答できます');
+      }
+    }
     const t=G.transfer;
     if (t && t.finished==null && now-t.started>=4) {
       t.finished=now;
       t.paid=t.rust?110:260;
       G.money+=t.paid;
+      remember(G,'会社',t.dieId+' 海外移管完了（入金＋'+t.paid+'万）');
       G.dies[t.dieId].state='transferred';
       res.triggers.push(t.dieId+' 海外移管完了 '+(t.rust?'錆取り後に再トライ ':'現地トライ成功 ')+'＋'+t.paid+'万');
     }
@@ -2621,6 +2729,7 @@
   }
 
   KG.sim = {
+    career, canTeach, alumni, partner, partnerCost, rehireReason, remember, chronicle,
     weekIndex, buyer, vendors, variance, previousDie, workedOn, knows, personnel,
     contracted, answerService, previewService, serviceBalance, routes, moveDie,
     SAVE_KEY, SCHEMA_VERSION,

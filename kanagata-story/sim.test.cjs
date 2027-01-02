@@ -1165,3 +1165,96 @@ test('旧料金の依頼を再開しても見積を維持。修理の差引は�
   assert.strictEqual(sim.serviceBalance(saved),125);
   assert.strictEqual(sim.serviceBalance(saved,'D-0002'),0);
 });
+
+function veteranShop(n=3) {
+  const g=dieShop();
+  for(let i=1;i<n;i++){
+    const p=sim.startMainProject(g).project;
+    sim.assignPhaseLead(g,p,'design',1);
+    p.phase='tryout'; p.progress=100; p.bugs=2;
+    sim.finishProject(g,p,()=>0.99);
+  }
+  g.milestoneQueue=[];
+  return g;
+}
+
+test('担当経験と指導実績で昇進し二重加算せず、年齢は48週で更新',()=>{
+  const g=veteranShop(10),s=g.staff[0],sal=s.sal,age=sim.career(g,s).age;
+  assert.ok(!sim.personnel(dieShop(),'promote',1));
+  assert.ok(sim.personnel(g,'promote',1));
+  assert.ok(!sim.personnel(g,'promote',1));
+  const adj=g.staff[1].adj;
+  assert.ok(sim.personnel(g,'mentor',1,2));
+  assert.strictEqual(g.staff[1].adj,adj+2);
+  assert.ok(!sim.personnel(g,'mentor',1,2));
+  assert.ok(sim.personnel(g,'promote',1));
+  assert.ok(!sim.personnel(g,'promote',1));
+  assert.strictEqual(s.sal,sal+6);
+  advanceLife(g,48);
+  assert.strictEqual(sim.career(g,s).age,age+1);
+  assert.strictEqual(sim.career(reloadLedger(g),s).title,'工長');
+});
+
+test('退職予定の取消、再雇用費、社員枠、再入社後の資格・担当・社員番号',()=>{
+  let g=dieShop();
+  g.staff[0].certLv=2;
+  assert.ok(sim.personnel(g,'notice',1));
+  assert.ok(sim.personnel(g,'retain',1));
+  advanceLife(g,12); assert.strictEqual(g.retirees.length,0);
+  sim.personnel(g,'notice',1);
+  advanceLife(g,12); g=reloadLedger(g);
+  g.money=79; assert.ok(!sim.alumni(g,'rehire',1));
+  g.money=80; g.staff.push({id:3},{id:4});
+  assert.ok(!sim.alumni(g,'rehire',1));
+  g.staff.splice(1);
+  assert.ok(sim.alumni(g,'rehire',1));
+  assert.ok(!sim.alumni(g,'rehire',1));
+  assert.strictEqual(g.money,0);
+  const s=reloadLedger(g).staff.find(a=>a.id===1);
+  assert.strictEqual(s.certLv,2);
+  assert.strictEqual(sim.career(g,s).count,1);
+  assert.strictEqual(sim.career(g,s).elapsed,0);
+});
+
+test('独立した元社員は経験した型のみ2週で修理し、独立から8年後に一度だけ相談',()=>{
+  let g=veteranShop();
+  assert.ok(!sim.personnel(g,'independent',1));
+  sim.personnel(g,'promote',1);
+  assert.ok(sim.personnel(g,'independent',1));
+  advanceLife(g,12);
+  assert.ok(!sim.alumni(g,'rehire',1));
+  assert.ok(!sim.partner(g,'D-9999'));
+  const t=g.serviceOrders[0].terms;
+  assert.ok(sim.answerService(g,1,'partner',()=>0));
+  assert.strictEqual(g.serviceOrders[0].cost,t.outside-20);
+  advanceLife(g,2);
+  assert.strictEqual(g.serviceOrders[0].state,'settled');
+  advanceLife(g,381); assert.ok(!g.retirees[0].called);
+  advanceLife(g,1); g=reloadLedger(g);
+  assert.ok(g.retirees[0].called);
+  advanceLife(g,4);
+  assert.strictEqual(g.journal.filter(e=>e.text.includes('経営相談')).length,1);
+  for(const [action,cost] of [['acquire',500],['support',120],['pass',0],['rehire',80]]) {
+    const copy=reloadLedger(g),money=copy.money;
+    assert.ok(sim.alumni(copy,action,1));
+    assert.strictEqual(copy.money,money-cost);
+    assert.ok(!sim.alumni(copy,action,1));
+    const shop=sim.partner(copy,'D-0001');
+    if(action==='acquire') assert.strictEqual(sim.partnerCost(t,shop),t.outside-45);
+    if(action==='support') assert.strictEqual(copy.trust,g.trust+8);
+    if(action==='pass'||action==='rehire') assert.ok(!shop);
+  }
+});
+
+test('旧社員の不明な年齢を補わず、旧退職者のIDを予約。年表は再読込で重複せず周回で初期化',()=>{
+  const g=dieShop();
+  delete g.journal; delete g.staff[0].birthWeek; delete g.staff[0].joinedWeek;
+  g.retirees=[{name:'旧社員',id:8,week:12}];
+  const old=reloadLedger(g);
+  assert.strictEqual(sim.career(old,old.staff[0]).age,null);
+  assert.ok(!sim.alumni(old,'rehire',8));
+  assert.strictEqual(old.nextStaffId,9);
+  assert.deepStrictEqual(sim.chronicle(reloadLedger(old)),sim.chronicle(old));
+  assert.strictEqual(sim.chronicle(old).filter(e=>e.category==='納品').length,1);
+  assert.strictEqual(sim.chronicle(sim.createInitialState(old)).length,1);
+});

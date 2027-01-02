@@ -590,3 +590,13 @@ button, input, textarea { font-family: var(--ui-font); font-synthesis: none; }
 }
 .ledger-tools input { flex:1; min-width:0; }
 #die-list > [hidden] { display:none; }
+
+/* 社史・社員の歩み */
+.story-link { width:100%; margin:4px 0; }
+.story-head { background:#183961; color:#fff; padding:10px; font-size:12px; line-height:1.6; border-bottom:3px solid #edb645; }
+.story-head b { font-size:16px; color:#ffeaac; }
+#story-filters { margin:6px 0; }
+.story-entry { position:relative; margin-left:7px; padding:6px 6px 9px 15px; border-left:3px solid #618ab8; font-size:13px; overflow-wrap:anywhere; line-height:1.5; }
+.story-entry::before { content:''; position:absolute; left:-7px; top:10px; width:7px; height:7px; border:2px solid #214c80; background:#ffcd68; }
+.story-entry small { font-weight:bold; color:#305882; }
+.career-bio { padding:5px; background:white; border-bottom:1px solid #bdd0e7; }
