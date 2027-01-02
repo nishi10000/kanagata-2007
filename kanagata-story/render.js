@@ -24,7 +24,8 @@
     let pressAnim = 0, shakeMag = 0, lastPressBeat = 0, animTime = 0;
     let cranePos = 0.3, craneDir = 1;
     let shipmentTime = null;
-    const dockInset = 0.16, dockR = 1.8, bedOffset = 0.22;
+    const roadOffset = 2.3, roadHalfWidth = 0.86;
+    const dockInset = 0.28, dockR = 1.8, bedOffset = 0.22;
     const arriveAt = 2.4, lowerAt = 3.2, landAt = 4.3, leaveAt = 5.2;
 
     function getDefaultZoom(grid) {
@@ -567,7 +568,7 @@
       }
 
       const rRoadStart = -16, rRoadEnd = grid + 16;
-      const cMainRoad = grid + 0.85;
+      const cMainRoad = grid + roadOffset;
       const rCrossRoad = grid + 0.85;
       const cBackLane = -3.35;
 
@@ -591,10 +592,10 @@
         isoToPx(rRoadEnd, rCrossRoad + 1.08), isoToPx(rRoadStart, rCrossRoad + 1.08)
       ], '#d5dce3');
 
-      // Asphalt (slightly wider main road so curbside shipping truck and moving outer lane never collide)
+      // Asphalt
       fillIsoPoly(c, [
-        isoToPx(cMainRoad - 0.86, rRoadStart), isoToPx(cMainRoad + 0.86, rRoadStart),
-        isoToPx(cMainRoad + 0.86, rRoadEnd), isoToPx(cMainRoad - 0.86, rRoadEnd)
+        isoToPx(cMainRoad - roadHalfWidth, rRoadStart), isoToPx(cMainRoad + roadHalfWidth, rRoadStart),
+        isoToPx(cMainRoad + roadHalfWidth, rRoadEnd), isoToPx(cMainRoad - roadHalfWidth, rRoadEnd)
       ], '#4a5568');
       fillIsoPoly(c, [
         isoToPx(rRoadStart, rCrossRoad - 0.78), isoToPx(rRoadEnd, rCrossRoad - 0.78),
@@ -630,12 +631,12 @@
       }
       for (let s = -0.62; s <= 0.56; s += 0.24) {
         fillIsoPoly(c, [
-          isoToPx(cMainRoad - 1.08, rCrossRoad + s), isoToPx(cMainRoad - 0.86, rCrossRoad + s),
-          isoToPx(cMainRoad - 0.86, rCrossRoad + s + 0.13), isoToPx(cMainRoad - 1.08, rCrossRoad + s + 0.13)
+          isoToPx(cMainRoad - 1.08, rCrossRoad + s), isoToPx(cMainRoad - roadHalfWidth, rCrossRoad + s),
+          isoToPx(cMainRoad - roadHalfWidth, rCrossRoad + s + 0.13), isoToPx(cMainRoad - 1.08, rCrossRoad + s + 0.13)
         ], '#f8fafc');
         fillIsoPoly(c, [
-          isoToPx(cMainRoad + 0.86, rCrossRoad + s), isoToPx(cMainRoad + 1.08, rCrossRoad + s),
-          isoToPx(cMainRoad + 1.08, rCrossRoad + s + 0.13), isoToPx(cMainRoad + 0.86, rCrossRoad + s + 0.13)
+          isoToPx(cMainRoad + roadHalfWidth, rCrossRoad + s), isoToPx(cMainRoad + 1.08, rCrossRoad + s),
+          isoToPx(cMainRoad + 1.08, rCrossRoad + s + 0.13), isoToPx(cMainRoad + roadHalfWidth, rCrossRoad + s + 0.13)
         ], '#f8fafc');
       }
 
@@ -719,17 +720,7 @@
       }
       drawIsoHedge(c, 0.95, -1.2, grid - 0.2, -1.2);
 
-      // Recessed loading bay outside the last buildable tile (edge at grid - 0.5).
-      fillIsoPoly(c, [
-        isoToPx(grid - 0.5, 0.6), isoToPx(grid + 0.56, 0.9),
-        isoToPx(grid + 0.56, 2.7), isoToPx(grid - 0.5, 3)
-      ], '#94a3b8', '#64748b');
-      for (const r of [dockR - 0.98, dockR + 0.9]) {
-        fillIsoPoly(c, [
-          isoToPx(grid - 0.45, r), isoToPx(grid + 0.5, r),
-          isoToPx(grid + 0.5, r + 0.09), isoToPx(grid - 0.45, r + 0.09)
-        ], '#facc15');
-      }
+      drawShippingLot(c, grid);
 
       // Back-side trees (strictly behind roads & moving cars)
       const backTrees = [
@@ -755,8 +746,44 @@
       return horizonY;
     }
 
+    function drawShippingLot(c, grid) {
+      // The parking apron ends at the near edge of the asphalt.
+      const edge = roadOffset - roadHalfWidth;
+      const rect = (left, rear, right, front, color) => fillIsoPoly(c, [
+        isoToPx(grid + left, rear), isoToPx(grid + right, rear),
+        isoToPx(grid + right, front), isoToPx(grid + left, front)
+      ], color);
+      rect(-0.5, -0.5, edge, 3.77, '#64748b');
+      rect(-0.46, -0.44, edge, 3.71, '#94a3b8');
+      const left = dockInset - 0.57, right = dockInset + 0.57;
+      const rear = dockR - 1.08, front = dockR + 1.08;
+      rect(left, rear, right, front, '#f8fafc');
+      rect(left + 0.08, rear + 0.08, right - 0.08, front - 0.08, '#64748b');
+
+      // Painted buffer between the parking space and the through lane.
+      rect(0.96, rear, edge - 0.07, front, '#475569');
+      for (let r = rear; r < front - 0.24; r += 0.32) {
+        fillIsoPoly(c, [
+          isoToPx(grid + 0.96, r), isoToPx(grid + edge - 0.07, r + 0.17),
+          isoToPx(grid + edge - 0.07, r + 0.31), isoToPx(grid + 0.96, r + 0.14)
+        ], '#facc15');
+      }
+    }
+
+    function drawParkingSign(c, grid) {
+      // Pixel parking sign at the back of the lot, outside the approach.
+      const { x, y } = isoToPx(grid + 0.17, -0.22);
+      c.fillStyle = '#334155'; c.fillRect(x - 1, y - 15, 3, 16);
+      c.fillRect(x - 8, y - 27, 17, 17);
+      c.fillStyle = '#f8fafc'; c.fillRect(x - 7, y - 26, 15, 15);
+      c.fillStyle = '#1d4ed8'; c.fillRect(x - 6, y - 25, 13, 13);
+      c.fillStyle = '#fff';
+      c.fillRect(x - 3, y - 23, 2, 9); c.fillRect(x - 1, y - 23, 4, 2);
+      c.fillRect(x + 2, y - 22, 2, 4); c.fillRect(x - 1, y - 19, 4, 2);
+    }
+
     function drawKairoForegroundWorld(c, grid, horizonY) {
-      const cMainRoad = grid + 0.85;
+      const cMainRoad = grid + roadOffset;
       const rCrossRoad = grid + 0.85;
 
       c.save();
@@ -813,8 +840,10 @@
       const r = dockR - 8 * Math.max(0, 1 - t / arriveAt) ** 2
         + 3.6 * drive * Math.min(1, drive / 1.2);
       if (r > grid + 16) { shipmentTime = null; return null; }
-      // Truck half-width is 0.36. Even at its closest the body clears the grid by 0.30.
-      const c = grid + dockInset + (0.55 - dockInset) * smoothStep(Math.abs(r - dockR) / 2);
+      // Pull off the inner lane, straighten in the stall, then merge back after loading.
+      const lane = roadOffset - 0.42;
+      const turn = smoothStep((Math.abs(r - dockR) - 0.32) / 2.15);
+      const c = grid + dockInset + (lane - dockInset) * turn;
       const reach = smoothStep((t - arriveAt) / (lowerAt - arriveAt));
       const retract = smoothStep((t - landAt) / (leaveAt - landAt));
       return {
@@ -1464,6 +1493,7 @@
         }
       });
 
+      drawParkingSign(bctx, grid);
       const shipment = advanceShipment(modalOpen && shipmentTime === 0 ? 0 : dt, grid);
       if (shipment) drawShippingTruck(bctx, shipment);
       drawOverheadCrane(bctx, grid, G, shipment);
