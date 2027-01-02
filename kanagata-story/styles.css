@@ -619,3 +619,14 @@ button.hud-money-wrap { border:0; padding:0 3px; background:none; cursor:pointer
 #passing .ops { border-bottom:1px solid #a1b7c9; }
 .hud-money-wrap.cash-risk { color:#8a3800; background:#fff1bb; }
 @media(max-width:360px) { .mode-label select { font-size:11px; } }
+
+.aw-row.recall { background:#fff1ed; border-color:#b83b27; }
+.aw-row.recall .aw-badge { background:#942718; color:white; }
+.capacity-warning { padding:3px; text-align:center; color:#8a240a; background:#fff0cb; font-weight:700; }
+#dock-info { position:relative; }
+#dock-info.has-notice::after {
+  content:'!'; position:absolute; top:1px; right:3px; color:white; background:#b42416;
+  border:1px solid white; border-radius:50%; width:15px; line-height:15px;
+}
+#dock-spot.recovery { background:#ccffe5; border-color:#08704b; color:#06432f; }
+#auto-lead[aria-pressed=true] { background:#d3f9dd; border-color:#117040; }

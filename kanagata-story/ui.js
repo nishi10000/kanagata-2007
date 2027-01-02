@@ -82,6 +82,8 @@
   function showToast(msg) {
     const el = document.getElementById('toast');
     if (!el) return;
+    const hud = document.getElementById('hud');
+    el.style.top = (hud.offsetTop + hud.offsetHeight + 4) + 'px';
     el.textContent = msg; el.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
@@ -376,6 +378,15 @@
       tickAcc=0;
     }
   }
+  const partLabels = {
+    bracket: 'ブラケ', hinge_stay: 'ステー', inner_panel: 'インナ', seat: 'シート',
+    floor: 'フロア', sill: 'シル', cross: 'クロス', bumper: 'バンパー',
+    fender: 'フェンダー', door: 'ドア外板', hood: 'フード', battery: '電池箱'
+  };
+  function pendingReports() {
+    return sim.lessons(G).some(item => !item.report);
+  }
+
   function updateHUD() {
     const fac = sim.getFactory(G);
     const layout = sim.computeLayoutBonuses(G);
@@ -441,7 +452,7 @@
       } else {
         const wl = p.deadlineWeeks - (p.elapsedWeeks || 0);
         const wTxt = wl < 0 ? `遅${Math.abs(wl)}w` : `残${wl}w`;
-        label = `${p.isRush ? '🔥' : ''}${phShort[p.phase] || ''} ${sim.getPart(p.partId).name.slice(0, 4)} ${Math.floor(p.progress)}% ${wTxt}`;
+        label = `${p.isRush ? '🔥' : ''}${phShort[p.phase] || ''} ${partLabels[p.partId] || sim.getPart(p.partId).name} ${Math.floor(p.progress)}% ${wTxt}`;
       }
       const cls = ['proj-tab', p.id === activeP?.id ? 'active' : '', p.isRush ? 'rush' : '', p.priority === 'hold' ? 'hold' : ''].filter(Boolean).join(' ');
       return `<button class="${cls}" data-ptab="${p.id}">${escHtml(label)}</button>`;
@@ -482,7 +493,7 @@
       });
     };
     if (!activeP) {
-      titleEl.textContent = '受注待ち';
+      titleEl.textContent = G.money < fac.creditLimit ? '与信超過 ／ スポットで資金回復' : '受注待ち';
       bneckEl.style.display = 'none';
       phaseEl.textContent = '受注待ち ' + '0/' + maxP; phaseEl.className = 'k-pct';
       fillEl.style.width = '0%'; fillEl.className = 'progress-fill';
@@ -555,7 +566,13 @@
 
     const canOrder = sim.canAcceptProject(G, false);
     document.getElementById('dock-new').disabled = !canOrder;
-    document.getElementById('dock-spot').disabled = !canOrder;
+    const spot = document.getElementById('dock-spot');
+    spot.disabled = !canOrder;
+    spot.classList.toggle('recovery', canOrder && G.money < fac.creditLimit);
+    const info = document.getElementById('dock-info');
+    const notice = crisis ? '承継相談' : pendingReports() ? '対策書' : '';
+    info.classList.toggle('has-notice', !!notice);
+    info.setAttribute('aria-label', notice ? '図鑑・目標 ／ 経営会議に' + notice + 'あり' : '図鑑・目標');
     if (SFX.bgmOn) {
       if (G.money < 100) SFX.setBgmMode('crisis');
       else if (SFX.bgmMode !== 'award') SFX.setBgmMode('normal');
@@ -718,27 +735,35 @@
   function openAssignModal(p, phase, title) {
     const key = { design: 'des', machining: 'mac', finishing: 'fin' }[phase];
     const lbl = { design: '設計', machining: '加工', finishing: '仕上' }[phase];
+    function assign(st) {
+      if (!st || !sim.assignPhaseLead(G, p, phase, st.id)) return false;
+      st.fire = 2.5; st.bubble = 'まかせろ!'; st.bubbleT = 2.0;
+      setTicker(`👷 ${st.name}が「${p.title}」の${lbl}リーダーに就任！`);
+      if (p.pendingComboCutin) {
+        p.pendingComboCutin = false;
+        triggerCutin('傑作コンボ!!', p.title);
+        SFX.fanfare();
+      }
+      saveGame();
+      return true;
+    }
+    if (G.year >= 2 && G.autoLead === true) {
+      const score = s => s[key] * (0.6 + s.energy / 200) * (s.id === G.lastAssignedId ? 0.7 : 1.25);
+      const candidates = G.staff.filter(s => !s.assignedProjId || s.assignedProjId === p.id);
+      if (assign(candidates.sort((a,b) => score(b) - score(a))[0])) return;
+    }
     const list = G.staff.map(s => {
       const isPrev = s.id === G.lastAssignedId;
       const tr = sim.getTrait(s.trait);
       const subTr = s.subTrait ? sim.getTrait(s.subTrait) : null;
       return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
     }).join('');
-    openModal(title, `<div class="card-list">${list}</div>`, '', false);
+    const hint = G.year >= 2 ? '社員画面で担当指名をおまかせにできます' : '秘書・生産管理デスク';
+    openModal(title, `<div class="card-list">${list}</div>`, '', false, hint);
     mBody.querySelectorAll('[data-assign]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap();
-      const id = parseInt(btn.dataset.assign, 10);
-      if (!sim.assignPhaseLead(G, p, phase, id)) return;
-      saveGame();
-      const st = G.staff.find(x => x.id === id);
-      if (st) { st.fire = 2.5; st.bubble = 'まかせろ!'; st.bubbleT = 2.0; }
-      setTicker(`👷 ${st ? st.name : ''}が「${p.title}」の${lbl}リーダーに就任！`);
+      if (!assign(G.staff.find(s => s.id === Number(btn.dataset.assign)))) return;
       closeModal(false);
-      if (p.pendingComboCutin) {
-        p.pendingComboCutin = false;
-        triggerCutin('傑作コンボ!!', p.title);
-        SFX.fanfare();
-      }
       setTimeout(flushMilestoneQueue, 120);
     }));
   }
@@ -1198,6 +1223,10 @@
     const canAfford = shortfall === 0;
     const forecast = sim.startMainProject(G, d, { previewOnly: true, ignoreFunds: true }).forecast;
     const margin = quote.deadlineWeeks - forecast.estRemWeeks;
+    const parallel = G.projects.filter(p => p.type === 'main' && p.priority !== 'hold' &&
+      ['design','machining'].includes(p.phase)).length;
+    const cap = sim.computeMachineCapacities(G);
+    const contention = parallel > 0 && cap.machining < parallel + 1;
     const timing = margin < 0 ? '遅れ予想 ' + -margin + '週' : '余裕 ' + margin + '週';
     const fitBadge = quote.equipFit ? `<span class="tag ${quote.equipFit.cls}">${quote.equipFit.label}</span>` : '';
     const profCls = quote.estProfitStd < 0 ? 'bad' : 'good';
@@ -1226,9 +1255,16 @@
        <div id="quote-treatment" class="sec-title">5. 熱処理・表面処理</div><div class="pill-grid">${trtBtns}</div><div class="item-sub" style="margin-top:3px;">${trt.desc}</div>`,
       `<button class="btn orange full" id="btn-to-dir" ${canAfford ? '' : 'disabled'}>${canAfford
         ? '設計へ進む（初回収支 ' + signed(quote.upfrontPay - quote.materialCost) + '）'
-        : '与信枠を' + shortfall + '万円超過'}</button>`,
+        : '与信枠を' + shortfall + '万円超過'}</button>
+       ${canAfford ? '' : '<button class="btn green full" id="credit-spot">スポットで立て直す</button>'}`,
       true, '');
-    document.getElementById('modal-sec-note').innerHTML = `<div class="quote-live" aria-live="polite">
+    if (!canAfford) {
+      mFoot.classList.add('stack');
+      document.getElementById('credit-spot').onclick = openSpotModal;
+    }
+    document.getElementById('modal-sec-note').innerHTML = `
+      ${contention ? `<div class="capacity-warning">⚠ 同時加工で遅延の恐れ${cap.hasOwnPress ? '' : ' ／ 外部プレス週15万'}</div>` : ''}
+      <div class="quote-live" aria-live="polite">
       <span>予想粗利<b class="${forecast.estProfit < 0 ? 'loss' : ''}">${signed(forecast.estProfit)}</b></span>
       <span>受注後資金<b class="${cashAfter < 0 ? 'loss' : ''}">${cashAfter}万</b></span>
       <span>納期 ${quote.deadlineWeeks}週<b class="${margin < 0 ? 'loss' : ''}">${timing}</b></span></div>`;
@@ -1312,7 +1348,7 @@
 
   function openSpotModal() {
     const icoMap = { repair: '🔧', jig: '📐', spare: '⚙', kaizen: '🧪' };
-    const statusBar = `<div class="spot-status-bar"><span>現在の受注枠 <b>${G.projects.length}/${sim.getMaxProjects(G)}</b></span><span class="kpi-chip time">設備不要・人員のみで即収入</span></div>`;
+    const statusBar = `<div class="spot-status-bar"><span>現在の受注枠 <b>${G.projects.length}/${sim.getMaxProjects(G)}</b></span><span class="kpi-chip time">設備不要・完了時入金</span></div>`;
     const list = data.SPOT_JOBS.map(j => {
       const ico = icoMap[j.id] || '🔧';
       const perW = Math.round(j.pay / j.weeks);
@@ -1332,7 +1368,8 @@
         <button class="btn green" data-spot="${j.id}">受注</button>
       </div>`;
     }).join('');
-    openModal('スポット仕事（補修・治具）', statusBar + `<div class="card-list">${list}</div>`);
+    openModal('スポット仕事（補修・治具）', statusBar + `${G.money < sim.getFactory(G).creditLimit ?
+      '<div class="allocation warn">与信枠の回復まであと' + (sim.getFactory(G).creditLimit-G.money) + '万。初期費用なしで受注できます。担当者を確保し、月の固定費も見込んでください。</div>' : ''}<div class="card-list">${list}</div>`);
     mBody.querySelectorAll('[data-spot]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap();
       const res = sim.startSpotProject(G, btn.dataset.spot);
@@ -1500,7 +1537,12 @@
           return `<div class="item-card">${makeStaffActorWin(h, 'happy', 'sm')}<div class="item-info"><div class="item-name">${h.name} <span class="tag tag-b">${sim.getJob(h.job).name}</span> <span class="tag tag-s">${tr.name}</span></div><div class="item-sub">${h.bio || ''} ｜ 月給:${h.sal}万</div>${makeStaffStatBarsHtml(h, null, false)}</div><button class="btn green" data-hire="${h.name}" ${!canHire || G.money < h.hireCost ? 'disabled' : ''}>${h.hireCost}万</button></div>`;
         }).join('') : '<div class="item-sub">候補者はいません。</div>') + `</div>`;
     }
-    openModal('社員・教育・採用・割当', tabs + '<button class="pick-btn full" id="succession">社員の歩み・昇進・技能継承・業務改善</button>' + content);
+    const auto = G.year >= 2 ? `<button class="pick-btn full" id="auto-lead" aria-pressed="${G.autoLead === true}">担当指名のおまかせ ／ ${G.autoLead === true ? 'ON' : 'OFF'}</button>
+      <div class="item-sub">設計・加工・仕上げの能力、体力、連続指名の減点で選びます。検図と初ショットは手動です。</div>` : '';
+    openModal('社員・教育・採用・割当', tabs + auto + '<button class="pick-btn full" id="succession">社員の歩み・昇進・技能継承・業務改善</button>' + content);
+    document.getElementById('auto-lead')?.addEventListener('click', () => {
+      commitOps(g => { g.autoLead = g.autoLead !== true; return true; }, openStaffModal);
+    });
     document.getElementById('succession').onclick=()=>openSuccession();
     mBody.querySelectorAll('[data-st]').forEach(b => b.addEventListener('click', () => { SFX.tap(); staffTab = b.dataset.st; openStaffModal(); }));
     mBody.querySelectorAll('[data-assign-proj]').forEach(sel => sel.addEventListener('change', () => {
@@ -1889,8 +1931,9 @@
     }
     if (infoTab==='hist'||infoTab==='sys') content='<button class="pick-btn story-link" id="chronicle">社史を見る ／ 創業からの年表</button>'+content;
     const urgent=sim.vendors.some((v,i)=>sim.vendorInfo(G,i).state==='crisis');
-    openModal('図鑑・目標・履歴・記録', tabs + `<button class="pick-btn story-link" id="open-desk">${urgent?'⚠ 外注先から承継相談 ／ 経営会議':'経営会議 ／ 資金・対策書・外注先・承継'}</button>` + content);
-    document.getElementById('open-desk').onclick=()=>openDesk(urgent?'supply':'cash');
+    const reports=pendingReports();
+    openModal('図鑑・目標・履歴・記録', tabs + `<button class="pick-btn story-link" id="open-desk">${urgent?'⚠ 外注先から承継相談 ／ 経営会議':reports?'経営会議 ／ 未作成の対策書あり':'経営会議 ／ 資金・対策書・外注先・承継'}</button>` + content);
+    document.getElementById('open-desk').onclick=()=>openDesk(urgent?'supply':reports?'quality':'cash');
     document.getElementById('chronicle')?.addEventListener('click',()=>openChronicle());
     const search=document.getElementById('die-search'), filter=document.getElementById('die-filter');
     if (search) {
@@ -2083,7 +2126,7 @@
         const rowEl = document.getElementById(`aw-r-${i}`);
         if (!rowEl) return;
         rowEl.classList.add('show');
-        if (r.ours) rowEl.classList.add(r.gp ? 'gp' : (r.bad ? '' : 'win'));
+        if (r.ours) rowEl.classList.add(r.bad ? 'recall' : (r.gp ? 'gp' : 'win'));
         document.getElementById(`aw-w-${i}`).textContent = r.winner;
         document.getElementById(`aw-b-${i}`).textContent = r.ours ? (r.gp ? '🏆受賞!' : (r.bad ? '💀受賞' : '🥈受賞!')) : '他社';
         SFX.tick();

@@ -1203,6 +1203,65 @@ async function runE2E() {
     assert.strictEqual((await saved()).projects[0].incidentLog.length,1);
     console.log('PASS E2E 25: recurring issue retains prior die ID and charges once');
 
+    await send('Emulation.setDeviceMetricsOverride', {width:412,height:860,deviceScaleFactor:1,mobile:true},sessionId);
+    await seedLife(`g.month=12;g.history[0].delayWeeks=4;g.history[0].year=g.year;
+      g.activeAward=s.evaluateYearAwards(g);`);
+    await sleep(320*(await saved()).activeAward.rows.length+300);
+    assert.ok(await evalJs('document.querySelector(".aw-row.recall .aw-badge")?.textContent.includes("💀")'));
+    assert.ok(await evalJs('!document.querySelector("#aw-ok").disabled'));
+    await saveShot('recall.png');
+    await press('#aw-ok');
+    assert.ok(!(await saved()).activeAward);
+    console.log('PASS E2E 26: recall winner revealed and award dismissed');
+
+    await seedLife('g.money=-1100;');
+    assert.ok(await evalJs('document.querySelector("#dock-spot").classList.contains("recovery")'));
+    await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector("#btn-to-dir").disabled'));
+    await press('#credit-spot'); await press('[data-spot=repair]');
+    assert.strictEqual((await saved()).projects[0].type,'spot');
+    assert.strictEqual((await saved()).money,-1100);
+    console.log('PASS E2E 27: recovery order below credit limit');
+
+    await seedLife('g.year=2;');
+    await press('#dock-staff'); await press('#auto-lead');
+    assert.strictEqual((await saved()).autoLead,true);
+    await reloadGame(); await press('#btn-title-continue');
+    await press('#dock-new'); await press('#btn-to-dir'); await press('#btn-dir-go');
+    await sleep(250);
+    const autoOrder=(await saved()).projects[0];
+    assert.ok(autoOrder.phaseLeads.design.staffId);
+    assert.ok(await evalJs('!document.querySelector("#modal-backdrop.open")'));
+    assert.ok(await evalJs('document.querySelector(".proj-tab").innerText.includes("ブラケ ")'));
+    await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector(".capacity-warning").innerText.includes("遅延")'));
+    assert.ok(await evalJs('document.querySelector("#modal-sec-note").scrollWidth<=document.querySelector("#modal-sec-note").clientWidth+1'));
+    await saveShot('parallel.png');
+    await press('#modal-close');
+    await evalJs(`(()=>{
+      const g=JSON.parse(localStorage.getItem(KG.sim.SAVE_KEY)),p=g.projects[0];
+      g.milestoneQueue=['dr40','fin80'].map(type=>({type,projId:p.id}));
+      localStorage.setItem(KG.sim.SAVE_KEY,JSON.stringify(g));
+    })()`);
+    await reloadGame(); await press('#btn-title-continue');
+    await press('[data-evch="0"]'); await sleep(300);
+    const leaders=(await saved()).projects[0].phaseLeads;
+    assert.ok(leaders.machining.staffId && leaders.finishing.staffId);
+    await press('#dock-staff'); await press('#auto-lead');
+    assert.strictEqual((await saved()).autoLead,false);
+    console.log('PASS E2E 28: automatic leads, manual review, workload warning and short tab');
+
+    await seedLife(`const job=s.startMainProject(g).project;
+      s.resolveShopChoice(g,job,s.getShopIncident('wrong_part_no').choices[0]);
+      job.phase='tryout';job.progress=100;job.bugs=0;s.finishProject(g,job);
+      g.milestoneQueue=[];`);
+    assert.ok(await evalJs('document.querySelector("#dock-info").classList.contains("has-notice")'));
+    await press('#dock-info'); await press('#open-desk');
+    assert.ok(await evalJs('!!document.querySelector("[data-report]")'));
+    await press('#modal-close'); await press('#cam-reset');
+    assert.ok(await evalJs('document.querySelector("#toast.show").getBoundingClientRect().top>=document.querySelector("#hud").getBoundingClientRect().bottom'));
+    console.log('PASS E2E 29: report notice, meeting shortcut and toast below HUD');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

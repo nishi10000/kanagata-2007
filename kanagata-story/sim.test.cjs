@@ -1539,3 +1539,21 @@ test('1,440週の連続経営で実際の授賞週から15年と30年を集計�
   assert.deepStrictEqual(g.rankings.map(r=>r.year).sort(),[15,30]);
   assert.ok(g.history.length>50);
 });
+
+test('与信超過から初期費用のないスポット仕事で通常受注へ復帰できる', () => {
+  const g = sim.createInitialState();
+  g.money = -1100;
+  g.paused = false;
+  assert.equal(sim.startMainProject(g, null, {previewOnly:true}).ok, false);
+  for (let i = 0; i < 3; i++) {
+    const before = g.money;
+    const order = sim.startSpotProject(g, 'kaizen');
+    assert.ok(order.ok);
+    assert.equal(g.money, before);
+    const weeks = order.project.totalWeeks;
+    for (let w = 0; w < weeks; w++) sim.stepWeek(g, {rng: () => 0.99});
+    assert.equal(g.projects.length, 0);
+    assert.ok(g.money > before);
+  }
+  assert.ok(sim.startMainProject(g).ok);
+});
