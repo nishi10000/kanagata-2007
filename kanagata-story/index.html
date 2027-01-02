@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20270103g">
+<link rel="stylesheet" href="styles.css?v=20270103h">
 </head>
 <body>
 <div id="app">
@@ -55,10 +55,10 @@
   <main id="stage-wrap">
     <canvas id="factory-canvas"></canvas>
     <button id="inbox" hidden></button>
-    <div id="rp-float" title="タップで社内技術開発(R&D)を開く">
+    <button type="button" id="rp-float" title="タップで社内技術開発(R&D)を開く">
       <canvas id="rp-icon" width="16" height="16"></canvas>
       <span id="hud-rp">15</span>
-    </div>
+    </button>
     <div id="top-right-badges">
       <div id="rank-badge" title="タップで工場名を変更">浜風金型工業 (4×4)</div>
       <div id="trend-badge"></div>
@@ -109,9 +109,11 @@
         <span>相性 <b id="hud-syn">0</b></span>
         <span>専門 <b id="hud-spec">0</b></span>
       </div>
+      <button id="idle-order" type="button"></button>
       <div class="k-bug"><canvas class="px-ico" id="ico-bug" width="12" height="12" style="width:15px;height:15px;"></canvas><span id="st-bug">0</span></div>
     </div>
     <div class="progress-track"><div class="progress-fill" id="proj-fill"></div></div>
+    <div id="trial-note" hidden></div>
     <div class="proj-actions" id="proj-actions" style="display:none;">
       <button class="prio-btn" id="btn-prio">▶通常</button>
       <button class="staff-quick-btn" id="btn-staff-quick">👷人員</button>
@@ -153,6 +155,6 @@
 <script src="sprites.js?v=20270101n"></script>
 <script src="sim.js?v=20270103f"></script>
 <script src="render.js?v=20270103d"></script>
-<script src="ui.js?v=20270103g"></script>
+<script src="ui.js?v=20270103h"></script>
 </body>
 </html>

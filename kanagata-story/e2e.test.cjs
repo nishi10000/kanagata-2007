@@ -330,7 +330,12 @@ async function runE2E() {
     await sleep(150);
 
     // Open R&D via #rp-float tap
-    await evalJs(`document.getElementById('rp-float').click()`);
+    const researchPoint = await evalJs(`(()=>{
+      const r=document.querySelector('#hud-rp').getBoundingClientRect();
+      return [r.left+r.width/2,r.top+r.height/2];
+    })()`);
+    assert.ok(await evalJs('document.querySelector("#rp-float").classList.contains("ready")'));
+    await tapScreen(...researchPoint);
     await sleep(180);
     const rdTitle = await evalJs(`document.getElementById('modal-body').textContent`);
     assert.ok(rdTitle.includes('社内技術開発ツリー'), 'tapping #rp-float must open R&D tech tree');
@@ -373,7 +378,7 @@ async function runE2E() {
     await sleep(260);
 
     // 8a. Tap CAD(0,1), MC(1,0), Polish(2,2), Empty(1,1)
-    const tapTileCenter = async (c, r) => {
+    const tapTileCenter = async (c, r, keepOpen = false) => {
       const pt = await evalJs(`(() => {
         const cv = document.getElementById('factory-canvas');
         const rect = cv.getBoundingClientRect();
@@ -391,6 +396,7 @@ async function runE2E() {
       await tapScreen(pt.x, pt.y);
       await sleep(100);
       const t = await evalJs(`document.getElementById('modal-title').textContent`);
+      if (keepOpen) return t;
       await evalJs(`document.getElementById('modal-close').click()`);
       await sleep(80);
       return t;
@@ -1307,7 +1313,7 @@ async function runE2E() {
       await seedLife(`g.companyName='浜風精密金型工業株式会社';
         g.serviceOrders=[];g.nextRequestWeek=0;g.speed=4;`);
       await press('#btn-pause');
-      await sleep(900);
+      for (let i=0;i<40 && !await evalJs('document.querySelector("#toast.show")?.textContent.includes("修理・補給")');i++) await sleep(100);
       const bounds=await evalJs(`(()=>{
         const toast=document.querySelector('#toast.show');
         if (!toast) return null;
@@ -1330,6 +1336,71 @@ async function runE2E() {
     await evalJs('document.querySelector("#growth-hint").scrollIntoView({block:"center"})');
     await saveShot('growth.png');
     console.log('PASS E2E 32: equipment hint for repeated small parts in year three');
+
+    await seedLife(`g.speed=4;g.serviceOrders=[];g.nextRequestWeek=999;
+      g.placed[0].cond=35;g.placed[1].cond=40;g.rp=0;`);
+    assert.ok(await evalJs('!document.querySelector("#rp-float.ready")'));
+    await press('#btn-pause');
+    const dateIdle=await evalJs('document.querySelector("#hud-date").textContent');
+    await sleep(900);
+    assert.strictEqual(await evalJs('document.querySelector("#hud-date").textContent'),dateIdle);
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
+    assert.strictEqual((await saved()).speed,4);
+    await saveShot('idle.png');
+    await press('#btn-speed');
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'4x');
+    await press('#btn-pause');
+    await tapTileCenter(1,0,true);
+    const costs=await evalJs(`(()=>{
+      const s=KG.sim,g=JSON.parse(localStorage.getItem(s.SAVE_KEY));
+      return g.placed.filter(p=>p.cond<98).reduce((sum,p)=>sum+s.getFacilityMaintCost(g,p),0);
+    })()`);
+    const beforeMaint=await saved();
+    await saveShot('maintenance.png');
+    await press('#btn-maint-all');
+    const repaired=await saved();
+    assert.ok(repaired.placed.every(p=>p.cond===100));
+    assert.strictEqual(beforeMaint.money-repaired.money,costs);
+    await press('#modal-close');
+    await press('#idle-order');await press('#btn-to-dir');await press('#btn-dir-go');await press('[data-assign]');
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'4x');
+    await seedLife('g.money=-1100;');
+    await press('#idle-order');assert.ok(await evalJs('!!document.querySelector("[data-spot]")'));
+    console.log('PASS E2E 33: idle slowdown and override, credit shortcut, point inspection and bulk maintenance');
+
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true},sessionId);
+    await seedLife(`g.speed=4;g.serviceOrders=[];g.nextRequestWeek=999;
+      const job=s.startMainProject(g).project;
+      job.phase='tryout';job.bugs=1;job.progress=100;
+      job.gatesDone={dr40:true,fin80:true,shot100:true};g.milestoneQueue=[];`);
+    assert.ok(await evalJs('document.querySelector("#trial-note").innerText.includes("残1件")'));
+    assert.ok(await evalJs('document.querySelector("#btn-ship-now").innerText.includes("減点")'));
+    await saveShot('trial-320.png');
+    assert.ok(await evalJs('document.querySelector("#proj-bar").scrollWidth<=document.querySelector("#proj-bar").clientWidth+1'));
+    await press('#btn-pause');
+    for(let i=0;i<35 && !await evalJs('!!document.querySelector("#btn-audit-next:not(:disabled)")');i++) await sleep(100);
+    assert.strictEqual((await saved()).projects.length,0);
+    await saveShot('audit-next.png');
+    await press('#btn-audit-next');
+    assert.ok(await evalJs('!!document.querySelector("#btn-to-dir")'));
+    await press('#modal-close');
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
+    assert.strictEqual((await saved()).history.length,2);
+    await press('#idle-order'); await press('#btn-to-dir'); await press('#btn-dir-go'); await press('[data-assign]');
+    assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'4x');
+    console.log('PASS E2E 34: automatic repair, next quote, idle after audit and speed restoration');
+
+    await send('Emulation.setDeviceMetricsOverride',{width:412,height:860,deviceScaleFactor:1,mobile:true},sessionId);
+    await seedLife(`const a=s.startMainProject(g).project,b=s.startMainProject(g).project;
+      a.elapsedWeeks=a.deadlineWeeks-3;a.bugs=1;b.waitWeeks=2;g.activeProjId=a.id;g.milestoneQueue=[];`);
+    await press('#btn-prio');await press('#btn-prio');
+    assert.ok(await evalJs('document.querySelector("#sec-bubble").textContent.includes("納期まであと3週")'));
+    await press('.proj-tab:not(.active)');
+    assert.ok(await evalJs('document.querySelector(".proj-tab.hold.due").textContent.startsWith("⏸")'));
+    assert.ok(await evalJs('document.querySelector(".proj-tab.hold").textContent.includes("🐞")'));
+    assert.ok(await evalJs('document.querySelector(".proj-tab.active").textContent.includes("⏳")'));
+    await saveShot('held.png');
+    console.log('PASS E2E 35: held deadline alert and status markers for background projects');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

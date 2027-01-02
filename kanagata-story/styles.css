@@ -630,3 +630,30 @@ button.hud-money-wrap { border:0; padding:0 3px; background:none; cursor:pointer
 }
 #dock-spot.recovery { background:#ccffe5; border-color:#08704b; color:#06432f; }
 #auto-lead[aria-pressed=true] { background:#d3f9dd; border-color:#117040; }
+
+/* Keep the idle action above the dock, even with project details folded. */
+#idle-order { display:none; }
+#proj-bar.idle { background:#fff3ce; border-top-color:#c76a0d; }
+#proj-bar.idle .proj-row2 {
+  display:grid; grid-template-columns:1fr auto; gap:1px 4px; padding:0 2px;
+}
+#proj-bar.idle .k-pct { color:#843b08; }
+#proj-bar.idle .k-mid-info { justify-content:flex-start; font-size:10px; }
+#proj-bar.idle #idle-order {
+  display:block; grid-column:2; grid-row:1 / 3; background:#a64109; color:white;
+  padding:4px 9px; min-height:36px; font-size:12px; font-weight:bold; border:2px solid #713009;
+  box-shadow:inset 1px 1px #ffb964, 1px 1px #713009;
+}
+#dock-new.awaiting { border-color:#ae4500; box-shadow:inset 0 0 0 2px #ff920e,2px 2px #803709; }
+#rp-float { min-height:32px; }
+#rp-float.ready::after {
+  content:''; position:absolute; right:-5px; top:-4px; width:8px; height:8px;
+  border-radius:50%; background:#07804a; border:2px solid white; box-shadow:0 0 0 1px #164536;
+}
+#trial-note { margin-top:3px; font-size:11px; font-weight:700; color:#773008; }
+#btn-ship-now { flex:1.6; padding-inline:2px; font-size:11px; }
+.proj-tab.hold { opacity:1; border-color:#b56516; }
+.proj-tab.hold:not(.active) { background:#ffedbf; color:#712c04; }
+.proj-tab.due { box-shadow:inset 0 -3px #e44216; }
+#btn-audit-next { flex:1.8; }
+#btn-audit-ok:has(+ #btn-audit-next) { flex:1; width:auto; }
