@@ -219,6 +219,7 @@
       hallOfFameCount: 0,
       cleared15: false,
       ngPlusCount: carry?.ngPlusCount || 0,
+      detailedMenus: !!carry?.ngPlusCount, guidesSeen: [],
       ticker: '🏭 4×4の小さな町工場から創業！',
       eventCooldown: 8,
       rushOffer: null,
@@ -390,6 +391,8 @@
       throw new Error('Unsupported save version');
     const G = { ...base, ...parsed };
     G.schemaVersion = SCHEMA_VERSION;
+    G.detailedMenus = typeof parsed.detailedMenus === 'boolean' ? parsed.detailedMenus : G.ngPlusCount > 0;
+    G.guidesSeen = Array.isArray(parsed.guidesSeen) ? parsed.guidesSeen.filter(k=>typeof k==='string') : [];
     if (prevSchema < 9) {
       G.dies = {};
       G.nextEventSeq = 1;
@@ -3056,7 +3059,32 @@
     );
   }
 
+  // Derive availability from the ledger, not from which screens the player visited.
+  function menuAccess(G) {
+    const all = G.detailedMenus;
+    const delivered = G.history.length > 0;
+    const people = G.handoffs.length || G.retirees.length || G.departure || G.ownerId ||
+      G.manual || Object.values(G.office).some(Boolean) || G.staff.some(s=>s.rank);
+    return {
+      buyer: all || delivered || !!G.draft?.negotiated || !!G.referral || Object.keys(G.contacts).length > 0,
+      market: all || G.year >= 2,
+      quality: all || Object.keys(G.reports).length > 0 || lessons(G).length > 0,
+      supply: all || Object.values(G.vendorStats).some(v=>v.orders > 0 || v.state),
+      people: all || !!people || delivered,
+      story: all || !!people || G.history.length >= 2 || G.journal.length > 1,
+      ceo: all || !!G.cleared15 || !!G.successor
+    };
+  }
+
+  function negotiation(G, draft) {
+    const normal = previewNewProjectQuote(G, {...draft, negotiated:false});
+    const deal = previewNewProjectQuote(G, {...draft, negotiated:true});
+    return {normal, deal, difference:deal.baseContractPay-normal.baseContractPay,
+      weeks:deal.deadlineWeeks-normal.deadlineWeeks};
+  }
+
   KG.sim = {
+    menuAccess, negotiation,
     lessons, writeReport, designReuse, vendorInfo, manageVendor, market, monthlyCash, borrow,
     handOver, milestone, completeTerm,
     career, canTeach, alumni, partner, partnerCost, rehireReason, remember, chronicle,

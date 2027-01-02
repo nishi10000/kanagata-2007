@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&family=DotGothic16&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=20270103h">
+<link rel="stylesheet" href="styles.css?v=20270103i">
 </head>
 <body>
 <div id="app">
@@ -79,7 +79,7 @@
     <div id="sec-float" title="タップして秘書のヒント表示">
       <div id="sec-avatar"><canvas id="sec-live" width="32" height="26"></canvas></div>
       <div id="tut-hint" hidden><button id="tut-skip">ガイド終了</button></div>
-      <div id="sec-bubble"><b>新規案件</b>で最初の金型を作ろう！</div>
+      <div id="sec-bubble"><b>受注</b>で最初の金型を作ろう！</div>
     </div>
     <div id="ticker"><span id="ticker-text">🏭 4×4の小さな町工場から創業！</span></div>
 
@@ -118,17 +118,17 @@
       <button class="prio-btn" id="btn-prio">▶通常</button>
       <button class="staff-quick-btn" id="btn-staff-quick">👷人員</button>
       <button class="proc-btn" id="btn-procure" style="display:none;">部品・外注</button>
-      <button class="ship-now-btn" id="btn-ship-now" style="display:none;">強行出荷</button>
+      <button class="ship-now-btn" id="btn-ship-now" style="display:none;">不具合を残して出荷（減点）</button>
     </div>
   </section>
 
   <!-- Bottom Bevel Dock -->
   <nav id="dock">
-    <button class="dock-btn primary" id="dock-new"><canvas class="px-ico" id="ico-new" width="12" height="12" style="width:19px;height:19px;"></canvas><span>新規案件</span></button>
-    <button class="dock-btn" id="dock-spot"><canvas class="px-ico" id="ico-spot" width="12" height="12" style="width:19px;height:19px;"></canvas><span>スポット</span></button>
+    <button class="dock-btn primary" id="dock-new"><canvas class="px-ico" id="ico-new" width="12" height="12" style="width:19px;height:19px;"></canvas><span>受注</span></button>
+    <button class="dock-btn" id="dock-spot"><canvas class="px-ico" id="ico-spot" width="12" height="12" style="width:19px;height:19px;"></canvas><span>小仕事</span></button>
     <button class="dock-btn" id="dock-staff"><canvas class="px-ico" id="ico-staff" width="12" height="12" style="width:19px;height:19px;"></canvas><span>社員</span></button>
-    <button class="dock-btn" id="dock-equip"><canvas class="px-ico" id="ico-equip" width="12" height="12" style="width:19px;height:19px;"></canvas><span>設備・拡張</span></button>
-    <button class="dock-btn" id="dock-info"><canvas class="px-ico" id="ico-info" width="12" height="12" style="width:19px;height:19px;"></canvas><span>図鑑・目標</span></button>
+    <button class="dock-btn" id="dock-equip"><canvas class="px-ico" id="ico-equip" width="12" height="12" style="width:19px;height:19px;"></canvas><span>工場</span></button>
+    <button class="dock-btn" id="dock-info"><canvas class="px-ico" id="ico-info" width="12" height="12" style="width:19px;height:19px;"></canvas><span>経営</span></button>
   </nav>
 
   <!-- Modal -->
@@ -153,8 +153,8 @@
 
 <script src="data.js?v=20270101n"></script>
 <script src="sprites.js?v=20270101n"></script>
-<script src="sim.js?v=20270103f"></script>
+<script src="sim.js?v=20270103i"></script>
 <script src="render.js?v=20270103d"></script>
-<script src="ui.js?v=20270103h"></script>
+<script src="ui.js?v=20270103i"></script>
 </body>
 </html>

@@ -657,3 +657,34 @@ button.hud-money-wrap { border:0; padding:0 3px; background:none; cursor:pointer
 .proj-tab.due { box-shadow:inset 0 -3px #e44216; }
 #btn-audit-next { flex:1.8; }
 #btn-audit-ok:has(+ #btn-audit-next) { flex:1; width:auto; }
+
+/* Progressive menus: actions, choices, investment and reference links. */
+.management h3 { margin:14px 0 6px; font-size:14px; color:#244468; }
+.management h3:first-child { margin-top:0; }
+.menu-grid, .deal-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; }
+.menu-grid button, .urgent button, .plain-link {
+  font:inherit; font-size:13px; font-weight:700; cursor:pointer; min-height:40px;
+  border:1px solid #86afd2; border-radius:6px; color:#184f87; background:#eaf6ff;
+}
+.menu-grid button:active { background:#cce5ff; }
+.records button { border-color:#b3bec8; background:#f2f5f8; color:#3e5367; }
+.urgent { padding:10px; border-radius:6px; background:#fff1cf; border:1px solid #d89137; }
+.urgent h3, .urgent button { color:#893800; }
+.urgent button { background:#fffaf1; display:block; width:100%; border-color:#e3ac62; margin-top:4px; }
+.plain-link, .ops .plain-link, #succession.plain-link {
+  width:auto; border:0; background:transparent; color:#435b72; text-decoration:underline;
+  text-underline-offset:3px; padding:5px 3px; margin:0; font-size:12px; min-height:36px;
+}
+.staff-tools, .menu-option { display:flex; gap:6px; align-items:center; flex-wrap:wrap; justify-content:space-between; }
+.menu-option { justify-content:flex-start; min-height:42px; }
+.staff-tools .pick-btn { font-size:12px; min-height:36px; }
+.pick-btn.selected, .pick-btn[aria-pressed=true], #negotiate[aria-pressed=false] {
+  background:linear-gradient(#3087cb,#115398); color:white; border-color:#123657;
+}
+.coach { margin:7px 0; padding:7px 9px; background:#edf7ff; color:#214e77; border-left:4px solid #398acd; font-size:12px; line-height:1.6; }
+.coach b { display:inline-block; margin-right:3px; }
+.deal-grid { grid-template-columns:auto 1fr; margin:6px 0; }
+.deal-grid b { text-align:right; }
+.deal[open] { background:#f4faff; border-color:#74a8d6; }
+#quote-options > summary, .deal > summary { line-height:1.55; overflow-wrap:anywhere; }
+#btn-ship-now { white-space:normal; line-height:1.15; height:auto; }

@@ -263,7 +263,7 @@ async function runE2E() {
     console.log('PASS E2E 5: 特急オファーバッジ→交渉モーダル→3枠目割り込み受諾');
 
     // 6. Combo dictionary shows unlocked unverified names & toast does not overlap close button
-    await evalJs(`document.getElementById('dock-info').click()`);
+    await evalJs(`document.getElementById('dock-info').click();document.querySelector('[data-it=combo]').click()`);
     await sleep(180);
     const infoBody = await evalJs(`document.getElementById('modal-body').textContent`);
     assert.ok(infoBody.includes('受注可能・未検証'), 'combo dictionary must show unlocked unverified section');
@@ -969,7 +969,9 @@ async function runE2E() {
       await seedLife('g.speed=4;');
       assert.strictEqual(await evalJs('document.querySelector("#btn-speed").textContent'),'1x');
       assert.ok(await evalJs('document.querySelector("#inbox").innerText.includes("等速中")'));
-      await press('#dock-new'); await press('#negotiate'); await press('#previous summary');
+      await press('#dock-new');
+      assert.ok(await evalJs('!document.querySelector("#buyer-deal").open'));
+      await press('#buyer-deal summary'); await press('#negotiate'); await press('#previous summary');
       assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("個人信頼＋2")'));
       assert.ok(await evalJs('document.querySelector("#previous").innerText.includes("205万")'));
       const fits = () => evalJs('document.querySelector("#modal-body").scrollWidth <= document.querySelector("#modal-body").clientWidth+1');
@@ -1097,7 +1099,7 @@ async function runE2E() {
       job.phase='tryout';job.progress=100;job.bugs=0;
       s.finishProject(g,job);
       g.milestoneQueue=[];g.speed=4;`);
-    await press('#dock-new');
+    await press('#dock-new'); await press('#buyer-deal summary');
     assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("購買課長")'));
     await press('#modal-close');
     await advanceSaved(84);
@@ -1154,7 +1156,7 @@ async function runE2E() {
     console.log('PASS E2E 22: report, design reuse and prevention');
     await seedLife(`g.vendorStats[0]={state:'crisis',orders:5,until:s.weekIndex(g)+6,late:1,incorrect:1,bugs:0};
       g.vendorStats[1]={state:'closed',orders:6,late:0,incorrect:0,bugs:2};g.money=1500;`);
-    await press('#dock-info'); await press('#open-desk');
+    await press('#dock-info'); await press('.urgent [data-manage=supply]');
     await saveShot('supply.png');
     await press('[data-supply=support]'); await press('[data-supply=buy][data-index="1"]');
     const company=await saved();
@@ -1191,9 +1193,11 @@ async function runE2E() {
     assert.strictEqual((await saved()).rankings.length,2);
     await saveShot('thirty.png');
     await reloadGame(); await press('#btn-title-continue'); await press('#end-ng');
+    assert.ok(await evalJs('document.querySelector("#intro-detail").checked'));
     await evalJs('document.querySelector("#game-mode").value="easy"');
     await press('#btn-intro-go');
     const round=await saved();
+    assert.strictEqual(round.detailedMenus,true);
     assert.strictEqual(round.money,1200);
     assert.strictEqual(round.successor,null);
     assert.strictEqual(round.rankings.length,2);
@@ -1272,7 +1276,7 @@ async function runE2E() {
       job.phase='tryout';job.progress=100;job.bugs=0;s.finishProject(g,job);
       g.milestoneQueue=[];`);
     assert.ok(await evalJs('document.querySelector("#dock-info").classList.contains("has-notice")'));
-    await press('#dock-info'); await press('#open-desk');
+    await press('#dock-info'); await press('.urgent [data-manage=quality]');
     assert.ok(await evalJs('!!document.querySelector("[data-report]")'));
     await press('#modal-close'); await press('#cam-reset');
     assert.ok(await evalJs('document.querySelector("#toast.show").getBoundingClientRect().top>=document.querySelector("#hud").getBoundingClientRect().bottom'));
@@ -1401,6 +1405,58 @@ async function runE2E() {
     assert.ok(await evalJs('document.querySelector(".proj-tab.active").textContent.includes("⏳")'));
     await saveShot('held.png');
     console.log('PASS E2E 35: held deadline alert and status markers for background projects');
+
+    await send('Emulation.setDeviceMetricsOverride',{width:412,height:860,deviceScaleFactor:1,mobile:true},sessionId);
+    await evalJs(`(()=>{
+      const s=KG.sim,g=s.createInitialState();
+      g.introShown=true;g.tutDone=true;g.paused=true;
+      localStorage.setItem(s.SAVE_KEY,JSON.stringify(g));
+    })()`);
+    await reloadGame(); await press('#btn-title-continue'); await press('#dock-new');
+    assert.ok(await evalJs('!document.querySelector("#buyer-deal,.market-strip,#quote-risk,#previous,#quote-options[open]")'));
+    await saveShot('first-quote.png');
+    await press('[data-jump="quote-treatment"]');
+    assert.ok(await evalJs('document.querySelector("#quote-options").open'));
+    await press('#modal-close'); await press('#dock-info');
+    assert.ok(await evalJs('!document.querySelector(".urgent,#chronicle,[data-manage=supply],[data-manage=quality],[data-manage=ceo]")'));
+    await saveShot('first-menu.png');
+    await press('#modal-close'); await press('#dock-staff');
+    assert.ok(await evalJs('!document.querySelector("#auto-lead,#succession")'));
+    await press('[data-st=hire]');
+    assert.ok(await evalJs('document.querySelector("[data-hire]").getBoundingClientRect().height>0'));
+    await press('#modal-close'); await press('#dock-equip');
+    assert.ok(await evalJs('!!document.querySelector("[data-place]")'));
+    await press('[data-et=oem]');
+    assert.ok(await evalJs('!document.querySelector("#buyers")'));
+    await press('#modal-close'); await press('#dock-info');
+    await press('[data-it=sys]'); await press('#menu-detail'); await press('#to-menu');
+    assert.ok(await evalJs('!!document.querySelector("[data-manage=supply]")'));
+    await press('#modal-close'); await press('#dock-new');
+    assert.ok(await evalJs('document.querySelector("#quote-options").open && !!document.querySelector("#buyer-deal")'));
+    console.log('PASS E2E 36: first order and detailed menu preference');
+
+    await seedLife(`delete g.guidesSeen;delete g.detailedMenus;
+      g.vendorStats[0]={state:'crisis',orders:5,until:s.weekIndex(g)+6,late:0,incorrect:0,bugs:0};`,2);
+    await press('#dock-new');
+    assert.ok(await evalJs('!!document.querySelector("[data-guide=buyer]") && !!document.querySelector(".market-strip")'));
+    await press('#buyer-deal summary');
+    assert.ok(await evalJs('document.querySelector("#negotiate").innerText.includes("納期-2週")'));
+    await saveShot('buyer-quote.png');
+    const normalTerms=await evalJs('document.querySelector("#quote-start").innerText');
+    await press('#negotiate');
+    assert.notStrictEqual(await evalJs('document.querySelector("#quote-start").innerText'),normalTerms);
+    await press('#negotiate');
+    assert.strictEqual(await evalJs('document.querySelector("#quote-start").innerText'),normalTerms);
+    await reloadGame(); await press('#btn-title-continue'); await press('#dock-new');
+    assert.ok(await evalJs('!document.querySelector("[data-guide=buyer]")'));
+    await press('#modal-close'); await press('#dock-info');
+    assert.ok(await evalJs('document.querySelector(".urgent").innerText.includes("あと6週") && !!document.querySelector("[data-manage=quality]")'));
+    await saveShot('urgent-menu.png');
+    await send('Emulation.setDeviceMetricsOverride',{width:320,height:568,deviceScaleFactor:1,mobile:true},sessionId);
+    assert.ok(await evalJs('document.querySelector("#modal-body").scrollWidth<=document.querySelector("#modal-body").clientWidth+1'));
+    await press('[data-manage=cash]'); await press('#to-menu'); await press('[data-manage=oem]');
+    assert.ok(await evalJs('!!document.querySelector("#buyers")'));
+    console.log('PASS E2E 37: legacy unlocks, one-time guide, reversible negotiation and management routes');
 
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');

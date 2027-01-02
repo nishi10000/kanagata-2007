@@ -1599,3 +1599,48 @@ test('不況だけ修理・補給の間隔を短縮。保存復帰後も初回12
   advanceLife(g,12);assert.equal(sim.market(g).serviceGap,12);
   assert.equal(sim.market(g).repeatGap,48);
 });
+
+test('段階表示は設備や人員の購入条件を変えず、過去の納品と取引から復元する',()=>{
+  const g=sim.createInitialState();
+  assert.ok(Object.values(sim.menuAccess(g)).every(v=>v===false));
+  const quote=sim.previewNewProjectQuote(g,g.draft);
+  g.detailedMenus=true;
+  assert.ok(Object.values(sim.menuAccess(reloadLedger(g))).every(Boolean));
+  assert.deepStrictEqual(sim.previewNewProjectQuote(g,g.draft),quote);
+  const old=veteranShop(2);
+  delete old.guidesSeen; delete old.detailedMenus;
+  old.year=2;
+  old.vendorStats[0]={orders:1,late:0,incorrect:0,bugs:0};
+  const restored=reloadLedger(old), access=sim.menuAccess(restored);
+  assert.deepStrictEqual(restored.guidesSeen,[]);
+  assert.ok(access.buyer && access.market && access.people && access.story && access.supply);
+  assert.ok(!access.ceo && !access.quality);
+  restored.guidesSeen.push('buyer');
+  restored.cleared15=true;
+  assert.ok(sim.menuAccess(restored).ceo);
+  assert.deepStrictEqual(reloadLedger(restored).guidesSeen,['buyer']);
+});
+
+test('初納品から交渉、同じ型だけ前回比較、実際に手戻りがあった型に対策書',()=>{
+  const g=dieShop();
+  assert.ok(sim.menuAccess(g).buyer);
+  assert.ok(!sim.menuAccess(g).market && !sim.menuAccess(g).supply);
+  assert.strictEqual(sim.previousDie(g,g.draft).dieId,g.history[0].dieId);
+  assert.ok(!sim.previousDie(g,{...g.draft,partId:'inner_panel'}));
+  g.history[0].incidentLog=[{eventId:'draw_split',title:'割れ',cost:10}];
+  assert.ok(sim.menuAccess(g).quality);
+});
+
+test('交渉の表示額と納期は担当交代後も契約に一致し、比較だけでは見積りを変更しない',()=>{
+  for(const year of [1,3,5]){
+    const g=sim.createInitialState();g.year=year;
+    const before=JSON.stringify(g);
+    const n=sim.negotiation(g,g.draft);
+    assert.strictEqual(JSON.stringify(g),before);
+    if(year===1) assert.deepStrictEqual([n.difference,n.weeks],[43,-2]);
+    if(year===5) assert.ok(n.difference<0 && n.weeks===3);
+    const p=sim.startMainProject(g,{...g.draft,negotiated:true}).project;
+    assert.equal(p.baseContractPay,n.normal.baseContractPay+n.difference);
+    assert.equal(p.deadlineWeeks,n.normal.deadlineWeeks+n.weeks);
+  }
+});
