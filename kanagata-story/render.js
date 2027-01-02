@@ -23,7 +23,9 @@
     const popups = [], sparks = [];
     let pressAnim = 0, shakeMag = 0, lastPressBeat = 0, animTime = 0;
     let cranePos = 0.3, craneDir = 1;
-    let truckState = 'idle', truckT = 0;
+    let shipmentTime = null;
+    const dockInset = 0.16, dockR = 1.8, bedOffset = 0.22;
+    const arriveAt = 2.4, lowerAt = 3.2, landAt = 4.3, leaveAt = 5.2;
 
     function getDefaultZoom(grid) {
       if (grid <= 4) return 1.06;
@@ -70,8 +72,7 @@
       }
     }
     function triggerTruckShipment() {
-      if (truckState !== 'idle') return;
-      truckState = 'arriving'; truckT = 0;
+      if (shipmentTime === null) shipmentTime = 0;
     }
 
     function updateBufferSize(grid) {
@@ -718,19 +719,17 @@
       }
       drawIsoHedge(c, 0.95, -1.2, grid - 0.2, -1.2);
 
-      // Loading apron linking factory gate to road
+      // Recessed loading bay outside the last buildable tile (edge at grid - 0.5).
       fillIsoPoly(c, [
-        isoToPx(grid - 0.5, 0.8), isoToPx(cMainRoad - 0.86, 0.8),
-        isoToPx(cMainRoad - 0.86, 2.8), isoToPx(grid - 0.5, 2.8)
-      ], '#cbd5e1', '#64748b');
-      fillIsoPoly(c, [
-        isoToPx(grid - 0.45, 0.9), isoToPx(cMainRoad - 0.9, 0.9),
-        isoToPx(cMainRoad - 0.9, 1.04), isoToPx(grid - 0.45, 1.04)
-      ], '#eab308');
-      fillIsoPoly(c, [
-        isoToPx(grid - 0.45, 2.56), isoToPx(cMainRoad - 0.9, 2.56),
-        isoToPx(cMainRoad - 0.9, 2.7), isoToPx(grid - 0.45, 2.7)
-      ], '#eab308');
+        isoToPx(grid - 0.5, 0.6), isoToPx(grid + 0.56, 0.9),
+        isoToPx(grid + 0.56, 2.7), isoToPx(grid - 0.5, 3)
+      ], '#94a3b8', '#64748b');
+      for (const r of [dockR - 0.98, dockR + 0.9]) {
+        fillIsoPoly(c, [
+          isoToPx(grid - 0.45, r), isoToPx(grid + 0.5, r),
+          isoToPx(grid + 0.5, r + 0.09), isoToPx(grid - 0.45, r + 0.09)
+        ], '#facc15');
+      }
 
       // Back-side trees (strictly behind roads & moving cars)
       const backTrees = [
@@ -798,7 +797,35 @@
       c.restore();
     }
 
-    function drawOverheadCrane(c, grid, G) {
+    function smoothStep(x) {
+      const t = Math.max(0, Math.min(1, x));
+      return t * t * (3 - 2 * t);
+    }
+
+    // One clock keeps the truck bed, trolley and hook aligned, even at low FPS.
+    function advanceShipment(dt, grid) {
+      if (shipmentTime === null) return null;
+      const prev = shipmentTime;
+      shipmentTime += dt;
+      const t = shipmentTime;
+      if ((prev < arriveAt && t >= arriveAt) || (prev < leaveAt && t >= leaveAt)) SFX.horn();
+      const drive = Math.max(0, t - leaveAt);
+      const r = dockR - 8 * Math.max(0, 1 - t / arriveAt) ** 2
+        + 3.6 * drive * Math.min(1, drive / 1.2);
+      if (r > grid + 16) { shipmentTime = null; return null; }
+      // Truck half-width is 0.36. Even at its closest the body clears the grid by 0.30.
+      const c = grid + dockInset + (0.55 - dockInset) * smoothStep(Math.abs(r - dockR) / 2);
+      const reach = smoothStep((t - arriveAt) / (lowerAt - arriveAt));
+      const retract = smoothStep((t - landAt) / (leaveAt - landAt));
+      return {
+        c, r, loaded: t >= landAt, moving: t < arriveAt || t >= leaveAt,
+        align: smoothStep(t / arriveAt) * (1 - smoothStep(drive / 1.6)),
+        reach: reach * (1 - smoothStep(drive / 1.2)),
+        drop: smoothStep((t - lowerAt) / (landAt - lowerAt)) * (1 - retract)
+      };
+    }
+
+    function drawOverheadCrane(c, grid, G, shipment) {
       const pBack0 = isoToPx(-0.4, -0.4);
       const pBack1 = isoToPx(-0.4, grid - 0.6);
       const pFront0 = isoToPx(grid - 0.6, -0.4);
@@ -819,19 +846,25 @@
       c.strokeStyle = 'rgba(234,179,8,0.85)'; c.lineWidth = 1;
       c.beginPath(); c.moveTo(pFront0.x, pFront0.y - h); c.lineTo(pFront1.x, pFront1.y - h); c.stroke();
 
-      const craneR = -0.1 + cranePos * (grid - 0.9);
+      const normalR = -0.1 + cranePos * (grid - 0.9);
+      const align = shipment?.align || 0;
+      const craneR = normalR + (dockR - bedOffset - normalR) * align;
       const gA = isoToPx(-0.35, craneR);
-      const gB = isoToPx(grid - 0.65, craneR);
+      const gB = isoToPx(grid - 0.65 + align * (0.85 + dockInset), craneR);
       c.strokeStyle = '#1e293b'; c.lineWidth = 6;
       c.beginPath(); c.moveTo(gA.x, gA.y - h); c.lineTo(gB.x, gB.y - h); c.stroke();
       c.strokeStyle = '#facc15'; c.lineWidth = 3;
       c.beginPath(); c.moveTo(gA.x, gA.y - h); c.lineTo(gB.x, gB.y - h); c.stroke();
 
-      const tc = 0.8 + (Math.sin(animTime * 0.9) * 0.5 + 0.5) * Math.max(1.2, grid - 2.0);
+      const normalC = 0.8 + (Math.sin(animTime * 0.9) * 0.5 + 0.5) * Math.max(1.2, grid - 2.0);
+      const tc = normalC + (grid - 0.9 + (0.9 + dockInset) * (shipment?.reach || 0) - normalC) * align;
       const tPt = isoToPx(tc, craneR);
       const tx = Math.round(tPt.x), ty = Math.round(tPt.y - h);
-      const liftingDie = (G.projects || []).some(p => p.type === 'main' && p.priority !== 'hold' && (p.phase === 'machining' || p.phase === 'tryout')) || truckState === 'loading';
-      const cableLen = liftingDie ? Math.round(24 + Math.sin(animTime * 2.2) * 5) : 14;
+      const carrying = shipment && !shipment.loaded && align > 0.05;
+      const liftingDie = align > 0 ? carrying : (G.projects || []).some(p => p.type === 'main' && p.priority !== 'hold' && (p.phase === 'machining' || p.phase === 'tryout'));
+      // Hook + slings + die occupy 32 pixels below the trolley.
+      const cableLen = align > 0 ? Math.round(6 + (h - 32 - 6) * shipment.drop + (shipment.loaded ? 8 * (1 - shipment.drop) : 0))
+        : liftingDie ? Math.round(24 + Math.sin(animTime * 2.2) * 5) : 14;
 
       c.fillStyle = '#1e293b'; c.fillRect(tx - 6, ty - 4, 12, 9);
       const blink = Math.floor(animTime * 5) % 2 === 0;
@@ -839,7 +872,12 @@
       c.fillStyle = '#475569'; c.fillRect(tx, ty + 5, 2, cableLen);
       const hy = ty + 5 + cableLen;
       c.fillStyle = '#eab308'; c.fillRect(tx - 4, hy, 9, 3);
-      if (liftingDie) {
+      if (carrying) {
+        drawShippingDie(c, tc, craneR, tPt.y - hy - 27);
+        c.strokeStyle = '#92400e'; c.lineWidth = 2;
+        c.beginPath(); c.moveTo(tx - 11, hy + 13); c.lineTo(tx, hy + 2);
+        c.lineTo(tx + 11, hy + 13); c.stroke();
+      } else if (liftingDie) {
         c.fillStyle = '#f59e0b';
         c.fillRect(tx - 6, hy + 3, 2, 5); c.fillRect(tx + 5, hy + 3, 2, 5);
         c.fillStyle = '#1f2937'; c.fillRect(tx - 10, hy + 8, 21, 11);
@@ -848,27 +886,24 @@
       }
     }
 
-    function drawShippingTruck(c, grid, dt) {
-      if (truckState === 'idle') return;
-      truckT += dt;
-      const cRoad = grid + 0.55;
-      const stop = 1.8;
-      let rPos = stop;
-      if (truckState === 'arriving') {
-        // Slow down at the loading point.
-        rPos -= 8 * (1 - Math.min(1, truckT / 2.4)) ** 2;
-        if (truckT >= 2.4) { truckState = 'loading'; truckT = 0; SFX.horn(); }
-      } else if (truckState === 'loading') {
-        if (truckT >= 1.8) { truckState = 'leaving'; truckT = 0; SFX.horn(); }
-      } else {
-        rPos += 3.6 * truckT * Math.min(1, truckT / 1.2);
-        if (rPos > grid + 16) { truckState = 'idle'; truckT = 0; return; }
+    function drawShippingDie(c, cRoad, centerR, lift) {
+      function corner(col, row) {
+        const pt = isoToPx(col, row);
+        return { x: pt.x, y: pt.y - lift };
       }
-      const hasDie = truckState === 'leaving' || (truckState === 'loading' && truckT > 0.6);
+      const dTop = [
+        corner(cRoad - 0.2, centerR - 0.3), corner(cRoad + 0.2, centerR - 0.3),
+        corner(cRoad + 0.2, centerR + 0.3), corner(cRoad - 0.2, centerR + 0.3)
+      ].map(p => ({ x: p.x, y: p.y - 14 }));
+      const dBotR = [corner(cRoad + 0.2, centerR - 0.3), corner(cRoad + 0.2, centerR + 0.3)];
+      fillIsoPoly(c, [dTop[1], dTop[2], dBotR[1], dBotR[0]], '#475569', '#1e293b');
+      const dBotF = [corner(cRoad - 0.2, centerR + 0.3), corner(cRoad + 0.2, centerR + 0.3)];
+      fillIsoPoly(c, [dTop[3], dTop[2], dBotF[1], dBotF[0]], '#64748b', '#1e293b');
+      fillIsoPoly(c, dTop, '#cbd5e1', '#1e293b');
+    }
 
-      const pt = isoToPx(cRoad, rPos);
-      const tx = Math.round(pt.x), ty = Math.round(pt.y);
-
+    function drawShippingTruck(c, shipment) {
+      const { c: cRoad, r: rPos, loaded, moving } = shipment;
       fillIsoPoly(c, [
         isoToPx(cRoad - 0.36, rPos - 0.72), isoToPx(cRoad + 0.36, rPos - 0.72),
         isoToPx(cRoad + 0.36, rPos + 0.78), isoToPx(cRoad - 0.36, rPos + 0.78)
@@ -880,17 +915,7 @@
       const b1 = isoToPx(cRoad + 0.32, rPos - 0.68), b2 = isoToPx(cRoad + 0.32, rPos + 0.25);
       fillIsoPoly(c, [b1, b2, { x: b2.x, y: b2.y + 7 }, { x: b1.x, y: b1.y + 7 }], '#94a3b8', '#1e293b');
 
-      if (hasDie) {
-        const dTop = [
-          isoToPx(cRoad - 0.2, rPos - 0.52), isoToPx(cRoad + 0.2, rPos - 0.52),
-          isoToPx(cRoad + 0.2, rPos + 0.08), isoToPx(cRoad - 0.2, rPos + 0.08)
-        ].map(p => ({ x: p.x, y: p.y - 14 }));
-        const dBotR = [isoToPx(cRoad + 0.2, rPos - 0.52), isoToPx(cRoad + 0.2, rPos + 0.08)];
-        fillIsoPoly(c, [dTop[1], dTop[2], dBotR[1], dBotR[0]], '#475569', '#1e293b');
-        const dBotF = [isoToPx(cRoad - 0.2, rPos + 0.08), isoToPx(cRoad + 0.2, rPos + 0.08)];
-        fillIsoPoly(c, [dTop[3], dTop[2], dBotF[1], dBotF[0]], '#64748b', '#1e293b');
-        fillIsoPoly(c, dTop, '#cbd5e1', '#1e293b');
-      }
+      if (loaded) drawShippingDie(c, cRoad, rPos - bedOffset, 0);
 
       const cabH = 21;
       const cTop = [
@@ -918,7 +943,7 @@
         c.fillStyle = '#0f172a'; c.fillRect(Math.round(wp.x) - 3, Math.round(wp.y) + 2, 7, 6);
         c.fillStyle = '#94a3b8'; c.fillRect(Math.round(wp.x) - 1, Math.round(wp.y) + 4, 3, 2);
       });
-      if (truckState === 'leaving' || truckState === 'arriving') {
+      if (moving) {
         const puff = Math.floor(animTime * 6) % 3;
         const ex = isoToPx(cRoad - 0.1, rPos - 0.78);
         c.fillStyle = 'rgba(241,245,249,0.75)';
@@ -1439,8 +1464,9 @@
         }
       });
 
-      drawOverheadCrane(bctx, grid, G);
-      drawShippingTruck(bctx, grid, dt);
+      const shipment = advanceShipment(modalOpen && shipmentTime === 0 ? 0 : dt, grid);
+      if (shipment) drawShippingTruck(bctx, shipment);
+      drawOverheadCrane(bctx, grid, G, shipment);
       drawKairoForegroundWorld(bctx, grid, horizonY);
 
       for (let i = sparks.length - 1; i >= 0; i--) {
