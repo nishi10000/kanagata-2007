@@ -23,7 +23,7 @@
     const popups = [], sparks = [];
     let pressAnim = 0, shakeMag = 0, lastPressBeat = 0, animTime = 0;
     let cranePos = 0.3, craneDir = 1;
-    let truckState = 'parked', truckT = 0;
+    let truckState = 'idle', truckT = 0;
 
     function getDefaultZoom(grid) {
       if (grid <= 4) return 1.06;
@@ -70,7 +70,8 @@
       }
     }
     function triggerTruckShipment() {
-      truckState = 'loading'; truckT = 0; SFX.horn();
+      if (truckState !== 'idle') return;
+      truckState = 'arriving'; truckT = 0;
     }
 
     function updateBufferSize(grid) {
@@ -848,21 +849,22 @@
     }
 
     function drawShippingTruck(c, grid, dt) {
-      if (truckState === 'loading') {
-        truckT += dt;
-        if (truckT > 1.8) { truckState = 'leaving'; truckT = 0; SFX.horn(); }
-      } else if (truckState === 'leaving') {
-        truckT += dt;
-        if (truckT > 3.2) { truckState = 'arriving'; truckT = 0; }
-      } else if (truckState === 'arriving') {
-        truckT += dt;
-        if (truckT > 2.6) { truckState = 'parked'; truckT = 0; }
-      }
+      if (truckState === 'idle') return;
+      truckT += dt;
       const cRoad = grid + 0.55;
-      let rPos = 1.8, hasDie = false;
-      if (truckState === 'loading') { rPos = 1.8; hasDie = truckT > 0.6; }
-      else if (truckState === 'leaving') { rPos = 1.8 + truckT * 2.8; hasDie = true; }
-      else if (truckState === 'arriving') { rPos = -4.2 + (truckT / 2.6) * 6.0; hasDie = false; }
+      const stop = 1.8;
+      let rPos = stop;
+      if (truckState === 'arriving') {
+        // Slow down at the loading point.
+        rPos -= 8 * (1 - Math.min(1, truckT / 2.4)) ** 2;
+        if (truckT >= 2.4) { truckState = 'loading'; truckT = 0; SFX.horn(); }
+      } else if (truckState === 'loading') {
+        if (truckT >= 1.8) { truckState = 'leaving'; truckT = 0; SFX.horn(); }
+      } else {
+        rPos += 3.6 * truckT * Math.min(1, truckT / 1.2);
+        if (rPos > grid + 16) { truckState = 'idle'; truckT = 0; return; }
+      }
+      const hasDie = truckState === 'leaving' || (truckState === 'loading' && truckT > 0.6);
 
       const pt = isoToPx(cRoad, rPos);
       const tx = Math.round(pt.x), ty = Math.round(pt.y);

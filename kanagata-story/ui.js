@@ -685,7 +685,6 @@
         delete G.activeIncident;
       } else if (G.pendingAudits.length) {
         const done = G.pendingAudits.shift();
-        renderer.triggerTruckShipment();
         openAuditModal(done);
       } else if (G.milestoneQueue?.length) {
         openMilestone(G.milestoneQueue.shift());
@@ -2049,6 +2048,7 @@
       unlocks.forEach(u => showToast(u));
       announceMissions(doneMissions);
       delete G.activeAudit;
+      renderer.triggerTruckShipment();
       saveGame(); closeModal();
     });
   }
@@ -2740,7 +2740,6 @@
     if (!p) return;
     SFX.tap();
     const done = sim.finishProject(G, p);
-    renderer.triggerTruckShipment();
     openAuditModal(done);
   });
 
