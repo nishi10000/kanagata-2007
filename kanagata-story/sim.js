@@ -207,7 +207,6 @@
         fire: 0, bubble: '', bubbleT: 0
       })),
       nextStaffId: INITIAL_STAFF_DEFS.length + 1,
-      lastAssignedId: null,
       projects: [],
       nextProjId: 1,
       activeProjId: null,
@@ -257,15 +256,41 @@
       throw new Error('Invalid order estimate');
   }
 
+  const leadStyles = {
+    normal: { name:'標準', desc:'同じ工程が続くと徐々に低下', rates:[1.25,1.15,1,0.85,0.7] },
+    steady: { name:'職人気質', desc:'同じ工程でも2回目までは低下なし', rates:[1.25,1.25,1.15,1,0.85,0.7] },
+    restless: { name:'飽き性', desc:'同じ工程で低下が早い。2回目で1.00倍', rates:[1.25,1,0.85,0.7] },
+    curious: { name:'好奇心旺盛', desc:'工程を替えたときは1.40倍', switchRate:1.4 },
+    specialist: { name:'専門家肌', desc:'同じ工程で習熟。最大1.40倍', rates:[1.25,1.3,1.35,1.4] }
+  };
+  function leadStyle(staff) {
+    return Object.hasOwn(leadStyles,staff.leadStyle) ? leadStyles[staff.leadStyle] : leadStyles.normal;
+  }
+  function validLeadRun(run) {
+    return ['design','machining','finishing'].includes(run?.phase) &&
+      Number.isSafeInteger(run.count) && run.count>0 && run.count<Number.MAX_SAFE_INTEGER;
+  }
+  // Preview, automatic selection and actual assignment must use the same rates.
+  function previewLead(staff, phase) {
+    const style=leadStyle(staff), rates=style.rates || leadStyles.normal.rates;
+    const last=validLeadRun(staff.leadRun) ? staff.leadRun : null;
+    const changed=!!last && last.phase!==phase;
+    const count=last && !changed ? last.count+1 : 1;
+    const mult=changed && style.switchRate || rates[Math.min(count,rates.length)-1];
+    return {count,changed,mult};
+  }
+
   // The phase in a queued assignment can differ from p.phase after an outsource jump.
   function assignPhaseLead(G, p, phase, staffId) {
     const staff = G.staff.find(s => s.id === staffId);
     if (!staff || !G.projects.includes(p) || p.type !== 'main' ||
         !['design', 'machining', 'finishing'].includes(phase)) return false;
+    if (p.phaseLeads[phase]) return false;
+    const {count,mult}=previewLead(staff,phase);
+    staff.leadRun={phase,count};
     p.phaseLeads[phase] = { staffId, name: staff.name };
     p.leadId = staffId;
-    p.leadMult = staffId === G.lastAssignedId ? 0.7 : 1.25;
-    G.lastAssignedId = staffId;
+    p.leadMult = mult;
     return true;
   }
 
@@ -391,6 +416,8 @@
       throw new Error('Unsupported save version');
     const G = { ...base, ...parsed };
     G.schemaVersion = SCHEMA_VERSION;
+    // A global previous ID cannot reconstruct each person's assignment order.
+    delete G.lastAssignedId;
     G.detailedMenus = typeof parsed.detailedMenus === 'boolean' ? parsed.detailedMenus : G.ngPlusCount > 0;
     G.guidesSeen = Array.isArray(parsed.guidesSeen) ? parsed.guidesSeen.filter(k=>typeof k==='string') : [];
     if (prevSchema < 9) {
@@ -510,6 +537,8 @@
         jobLv: s.jobLv || { [s.job || 'cad']: 1 },
         certLv: s.certLv || 0,
         subTrait: s.subTrait || null,
+        leadStyle: poolDef?.leadStyle || 'normal',
+        leadRun: validLeadRun(s.leadRun) ? {...s.leadRun} : null,
         trait: s.trait || poolDef?.trait || STAFF_TRAITS[idx % STAFF_TRAITS.length].id,
         assignedProjId: s.assignedProjId ?? null,
         fire: s.fire || 0, bubble: s.bubble || '', bubbleT: s.bubbleT || 0
@@ -2664,7 +2693,7 @@
     if (action==='rehire' && (!r.independent || call) && !rehireReason(G,r)) {
       const {c,r:row}=findFreeFloorTile(G,1,2);
       G.money-=80;
-      G.staff.push({...r.profile,joinedWeek:weekIndex(G),assignedProjId:null,c,r:row,tc:c,tr:row,
+      G.staff.push({...r.profile,leadRun:null,leadStyle:HIRE_POOL.find(h=>h.name===r.profile.name)?.leadStyle || 'normal',joinedWeek:weekIndex(G),assignedProjId:null,c,r:row,tc:c,tr:row,
         energy:100,fire:0,workT:0,bubble:'ただいま！',bubbleT:2});
       G.retirees=G.retirees.filter(a=>a!==r);
       remember(G,'人材',r.name+'を再雇用（−80万）',[id]);
@@ -3106,7 +3135,7 @@
     computeAuditPillars, estimateProjectScore, estimateCompletionProjection, computeProjectQCD, previewNewProjectQuote,
     startMainProject, startSpotProject, generateRushOffer, acceptRushOffer, declineRushOffer,
     enqueueGate, advanceProjectProgress, applyOutsource, outsourceCost, officeUpgrades, installOfficeUpgrade,
-    resolveWeeklyAssignments, assignPhaseLead, trainStaff, checkUnlocks, checkMissions,
+    resolveWeeklyAssignments, leadStyle, previewLead, assignPhaseLead, trainStaff, checkUnlocks, checkMissions,
     finishProject, evaluateYearAwards, getShopIncident, resolveShopChoice, validateIncidents, beginIncident, resolveIncident, pickContextualEvent, stepWeek, calcClearScore
   };
 

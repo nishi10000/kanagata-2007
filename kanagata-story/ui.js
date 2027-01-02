@@ -803,7 +803,13 @@
     }
   }
 
+  function leadStyleInfo(staff) {
+    const style=sim.leadStyle(staff);
+    return style.name==='標準' ? '' : `<div class="item-sub"><b>${style.name}</b>　${style.desc}</div>`;
+  }
+
   function openAssignModal(p, phase, title) {
+    if (p.phaseLeads[phase]) return;
     const key = { design: 'des', machining: 'mac', finishing: 'fin' }[phase];
     const lbl = { design: '設計', machining: '加工', finishing: '仕上' }[phase];
     function assign(st) {
@@ -819,7 +825,7 @@
       return true;
     }
     if (G.year >= 2 && G.autoLead === true) {
-      const score = s => s[key] * (0.6 + s.energy / 200) * (s.id === G.lastAssignedId ? 0.7 : 1.25);
+      const score = s => s[key] * (0.6 + s.energy / 200) * sim.previewLead(s,phase).mult;
       const candidates = G.staff.filter(s => !s.assignedProjId || s.assignedProjId === p.id);
       const lead = candidates.sort((a,b) => score(b) - score(a))[0];
       if (assign(lead)) {
@@ -833,12 +839,15 @@
       }
     }
     const list = G.staff.map(s => {
-      const isPrev = s.id === G.lastAssignedId;
+      const {count,changed,mult}=sim.previewLead(s,phase);
+      const state=changed ? '工程変更・リフレッシュ' : count===1 ? lbl+'初回' :
+        lbl+count+'回連続'+(mult>1.25?'・習熟':mult<1.25?'・マンネリ':'');
+      const badge=`<div class="lead-preview" data-lead="${s.id}"><span class="tag ${mult<1.25?'tag-prev':'tag-s'}">${state}　${mult.toFixed(2)}倍</span></div>`;
       const tr = sim.getTrait(s.trait);
       const subTr = s.subTrait ? sim.getTrait(s.subTrait) : null;
-      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}${isPrev ? '<span class="tag tag-prev">前回(0.7倍)</span>' : ''}</div><div class="item-sub">${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
+      return `<div class="item-card">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : 'walk', 'sm')}<div class="item-info"><div class="item-name">${s.name} <span class="tag tag-b">${sim.getJob(s.job).name}</span><span class="tag tag-a">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>${badge}${leadStyleInfo(s)}<div class="item-sub">${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, key, true)}</div><button class="btn orange" data-assign="${s.id}">指名</button></div>`;
     }).join('');
-    const hint = G.year >= 2 ? '社員画面で担当指名をおまかせにできます' : '秘書・生産管理デスク';
+    const hint = '本人が別の工程を担当するとリフレッシュ。倍率は今回の指名に適用されます。';
     openModal(title, `<div class="card-list">${list}</div>`, '', false, hint);
     mBody.querySelectorAll('[data-assign]').forEach(btn => btn.addEventListener('click', () => {
       SFX.tap();
@@ -1637,7 +1646,7 @@
         return `<div class="item-card" style="flex-direction:column;align-items:stretch;">
           <div style="display:flex;gap:7px;align-items:center;">${makeStaffActorWin(s, s.energy < 40 ? 'tired' : (s.fire > 0 ? 'fire' : 'walk'), 'sm')}
             <div class="item-info"><div class="item-name">${s.name} ${cert.badge ? `<span class="tag tag-cert">${cert.badge}</span>` : ''}<span class="tag tag-a">${sim.getJob(s.job).name} Lv${s.jobLv[s.job] || 1}</span> <span class="tag tag-s">${tr.name}</span>${subTr ? `<span class="tag tag-s">${subTr.name}</span>` : ''}</div>
-            <div class="item-sub">月給:${s.sal || 20}万 ｜ ${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${makeStaffStatBarsHtml(s, null, true)}</div>
+            <div class="item-sub">月給:${s.sal || 20}万 ｜ ${tr.desc}${subTr ? ` ／ ${subTr.desc}` : ''}</div>${leadStyleInfo(s)}${s.leadRun?`<div class="item-sub">直近の指名　${({design:'設計',machining:'加工',finishing:'仕上げ'})[s.leadRun.phase]} × ${s.leadRun.count}回</div>`:''}${makeStaffStatBarsHtml(s, null, true)}</div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;margin-top:4px;font-size:11.5px;font-weight:700;">専任割当:<select data-assign-proj="${s.id}" style="flex:1;font-family:inherit;font-size:11.5px;border:2px solid #5e84b5;padding:3px;">${opts}</select></div>
         </div>`;
@@ -1700,7 +1709,7 @@
       content = (G.money < 0 ? '<div class="quote-box bad">⚠ 赤字のため新規採用は停止中です。</div>' : '') +
         `<div class="card-list">` + (avail.length ? avail.map(h => {
           const tr = sim.getTrait(h.trait);
-          return `<div class="item-card">${makeStaffActorWin(h, 'happy', 'sm')}<div class="item-info"><div class="item-name">${h.name} <span class="tag tag-b">${sim.getJob(h.job).name}</span> <span class="tag tag-s">${tr.name}</span></div><div class="item-sub">${h.bio || ''} ｜ 月給:${h.sal}万</div>${makeStaffStatBarsHtml(h, null, false)}</div><button class="btn orange" data-hire="${h.name}" ${!canHire || G.money < h.hireCost ? 'disabled' : ''}>採用 ${h.hireCost}万</button></div>`;
+          return `<div class="item-card">${makeStaffActorWin(h, 'happy', 'sm')}<div class="item-info"><div class="item-name">${h.name} <span class="tag tag-b">${sim.getJob(h.job).name}</span> <span class="tag tag-s">${tr.name}</span></div><div class="item-sub">${h.bio || ''} ｜ 月給:${h.sal}万</div>${leadStyleInfo(h)}${makeStaffStatBarsHtml(h, null, false)}</div><button class="btn orange" data-hire="${h.name}" ${!canHire || G.money < h.hireCost ? 'disabled' : ''}>採用 ${h.hireCost}万</button></div>`;
         }).join('') : '<div class="item-sub">候補者はいません。</div>') + `</div>`;
     }
     const people=sim.menuAccess(G).people;
@@ -1709,7 +1718,7 @@
     const auto = G.year >= 2 ? `<button class="pick-btn" id="auto-lead" aria-pressed="${G.autoLead === true}">担当おまかせ　${G.autoLead ? 'ON' : 'OFF'}</button>` : '';
     const link = people ? '<button class="plain-link" id="succession">育成・技能継承・改善 ›</button>' : '';
     const tools=staffTab==='list'?`${guide||''}<div class="staff-tools">${auto}${link}</div>
-      ${auto?'<details class="item-sub"><summary>おまかせの選び方</summary>設計・加工・仕上げの能力、体力、連続指名の減点で選びます。検図と初ショットは手動です。</details>':''}`:'';
+      ${auto?'<details class="item-sub"><summary>おまかせの選び方</summary>工程の能力、体力、本人の連続担当回数と気質による倍率で選びます。検図と初ショットは手動です。</details>':''}`:'';
     openModal('社員', tabs + tools + content);
     document.getElementById('auto-lead')?.addEventListener('click', () => {
       commitOps(g => { g.autoLead = g.autoLead !== true; return true; }, openStaffModal);
@@ -1761,7 +1770,7 @@
       if (!cand || G.money < cand.hireCost || G.staff.length >= sim.getFactory(G).maxStaff) return;
       G.money -= cand.hireCost;
       const spawn = sim.findFreeFloorTile(G, 1, 2);
-      G.staff.push({ id: G.nextStaffId++, joinedWeek:sim.weekIndex(G), birthWeek:sim.weekIndex(G)-(23+data.HIRE_POOL.indexOf(cand)%15)*48, name: cand.name, job: cand.job, jobLv: { [cand.job]: 1 }, certLv: 0, subTrait: null, trait: cand.trait, des: cand.des, mac: cand.mac, fin: cand.fin, adj: cand.adj, sal: cand.sal, energy: 100, color: cand.color, hat: cand.hat, glass: cand.glass, assignedProjId: null, c: spawn.c, r: spawn.r, tc: spawn.c, tr: spawn.r, dir: 'se', workT: 0, fire: 2.0, bubble: 'よろしく!', bubbleT: 2.5 });
+      G.staff.push({ id: G.nextStaffId++, joinedWeek:sim.weekIndex(G), birthWeek:sim.weekIndex(G)-(23+data.HIRE_POOL.indexOf(cand)%15)*48, name: cand.name, job: cand.job, jobLv: { [cand.job]: 1 }, certLv: 0, subTrait: null, trait: cand.trait, leadStyle: cand.leadStyle || 'normal', des: cand.des, mac: cand.mac, fin: cand.fin, adj: cand.adj, sal: cand.sal, energy: 100, color: cand.color, hat: cand.hat, glass: cand.glass, assignedProjId: null, c: spawn.c, r: spawn.r, tc: spawn.c, tr: spawn.r, dir: 'se', workT: 0, fire: 2.0, bubble: 'よろしく!', bubbleT: 2.5 });
       sim.remember(G,'人材',cand.name+'が入社',[G.staff.at(-1).id]);
       SFX.coin(); showToast(`🎉 ${cand.name}が入社！`); saveGame(); openStaffModal();
     }));

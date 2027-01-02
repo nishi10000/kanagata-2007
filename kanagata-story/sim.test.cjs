@@ -921,7 +921,7 @@ test('工程の指名と実際の配属を区別し、同じ社員を複数案�
   assert.ok(sim.assignPhaseLead(g, a, 'design', lead.id));
   assert.strictEqual(a.leadMult, 1.25);
   assert.ok(sim.assignPhaseLead(g, b, 'design', lead.id));
-  assert.strictEqual(b.leadMult, 0.7);
+  assert.strictEqual(b.leadMult, 1.15);
   lead.assignedProjId = b.id;
   worker.assignedProjId = a.id;
   sim.stepWeek(g, {rng: () => 0.9});
@@ -1643,4 +1643,64 @@ test('交渉の表示額と納期は担当交代後も契約に一致し、比�
     assert.equal(p.baseContractPay,n.normal.baseContractPay+n.difference);
     assert.equal(p.deadlineWeeks,n.normal.deadlineWeeks+n.weeks);
   }
+});
+
+test('仕上げ指名は本人の担当順だけを数え、別の社員や再読込に左右されない',()=>{
+  let g=sim.createInitialState();
+  g.money=100000;
+  for (const [i,mult] of [1.25,1.15,1,0.85,0.7,0.7].entries()) {
+    const p=sim.startMainProject(g).project;
+    assert.ok(sim.assignPhaseLead(g,p,'machining',2));
+    const before=JSON.stringify(g);
+    assert.deepStrictEqual(sim.previewLead(g.staff[0],'finishing'),{count:i+1,changed:false,mult});
+    assert.strictEqual(JSON.stringify(g),before);
+    assert.ok(sim.assignPhaseLead(g,p,'finishing',1));
+    assert.strictEqual(p.leadMult,mult);
+    assert.ok(!sim.assignPhaseLead(g,p,'finishing',1));
+    assert.strictEqual(g.staff[0].leadRun.count,i+1);
+    p.phase='tryout';p.progress=100;p.bugs=0;
+    sim.finishProject(g,p,()=>0.99);g.milestoneQueue=[];
+    g=reloadLedger(g);
+  }
+  const p=sim.startMainProject(g).project;
+  assert.ok(sim.assignPhaseLead(g,p,'design',1));
+  assert.strictEqual(p.leadMult,1.25);
+  assert.deepStrictEqual(g.staff[0].leadRun,{phase:'design',count:1});
+  assert.strictEqual(g.staff[1].leadRun.count,6);
+});
+
+test('4つの気質で連続指名と工程変更の効果が変わる',()=>{
+  const hires=require('./data.js').HIRE_POOL;
+  for(const [style,rates] of Object.entries({
+    steady:[1.25,1.25,1.15,1,0.85,0.7],
+    restless:[1.25,1,0.85,0.7,0.7],
+    specialist:[1.25,1.3,1.35,1.4,1.4],
+    curious:[1.25,1.15,1,0.85,0.7]
+  })){
+    const cand=hires.find(h=>h.leadStyle===style);
+    assert.ok(cand);
+    const g=sim.createInitialState();
+    const s={...g.staff[0],...cand,id:3};
+    g.staff.push(s);g.nextStaffId=4;
+    rates.forEach((mult,i)=>{
+      s.leadRun=i?{phase:'design',count:i}:null;
+      assert.strictEqual(sim.previewLead(s,'design').mult,mult);
+    });
+    const restored=reloadLedger(g),p=sim.startMainProject(restored).project;
+    assert.ok(sim.assignPhaseLead(restored,p,'machining',3));
+    assert.strictEqual(p.leadMult,style==='curious'?1.4:1.25);
+  }
+});
+
+test('旧セーブの全社共通IDは捨て、進行中の補正と担当者は維持する',()=>{
+  const g=sim.createInitialState(),p=sim.startMainProject(g).project;
+  sim.assignPhaseLead(g,p,'design',1);
+  p.leadMult=0.7;g.lastAssignedId=1;
+  delete g.staff[0].leadRun;
+  g.staff[1].leadRun={phase:'finishing',count:-1};
+  const r=reloadLedger(g);
+  assert.ok(!('lastAssignedId' in r));
+  assert.strictEqual(r.projects[0].leadMult,0.7);
+  assert.strictEqual(r.projects[0].phaseLeads.design.staffId,1);
+  assert.ok(r.staff.every(s=>sim.previewLead(s,'finishing').mult===1.25));
 });

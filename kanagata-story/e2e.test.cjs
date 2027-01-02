@@ -1463,6 +1463,40 @@ async function runE2E() {
     assert.ok(await evalJs('!!document.querySelector("#buyers")'));
     console.log('PASS E2E 37: legacy unlocks, one-time guide, reversible negotiation and management routes');
 
+    await seedLife(`const a=s.startMainProject(g).project,b=s.startMainProject(g).project;
+      s.assignPhaseLead(g,a,'finishing',1);
+      s.assignPhaseLead(g,b,'machining',2);
+      b.phase='finishing'; b.progress=80;g.milestoneQueue=[{type:'fin80',projId:b.id}];`);
+    const leadLabel=id=>evalJs(`document.querySelector('[data-lead="${id}"]').innerText`);
+    assert.ok((await leadLabel(1)).includes('仕上2回連続') && (await leadLabel(1)).includes('1.15倍'));
+    assert.ok((await leadLabel(2)).includes('リフレッシュ') && (await leadLabel(2)).includes('1.25倍'));
+    assert.ok(await evalJs('document.querySelector("#modal-body").scrollWidth<=document.querySelector("#modal-body").clientWidth+1'));
+    await saveShot('finish-lead-320.png');
+    await press('[data-assign="1"]');
+    const assigned=await saved();
+    assert.deepStrictEqual(assigned.staff[0].leadRun,{phase:'finishing',count:2});
+    assert.strictEqual(assigned.projects.find(p=>p.phaseLeads.machining).leadMult,1.15);
+    await reloadGame(); await press('#btn-title-continue'); await press('#dock-staff');
+    assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("仕上げ × 2回")'));
+    await press('[data-st=hire]');
+    assert.ok(await evalJs('document.querySelector("#modal-body").innerText.includes("好奇心旺盛")'));
+    await press('[data-hire]');
+    assert.strictEqual((await saved()).staff[2].leadStyle,'curious');
+    console.log('PASS E2E 38: independent finishing streak, refresh, reload and hire traits');
+
+    await seedLife(`g.autoLead=true;
+      const job=s.startMainProject(g).project;
+      job.phase='finishing'; job.progress=80;
+      g.staff[0].fin=22;g.staff[1].fin=17;g.staff.forEach(x=>x.energy=100);
+      g.staff[0].leadRun={phase:'finishing',count:4};
+      g.staff[1].leadRun={phase:'machining',count:2};
+      g.milestoneQueue=[{type:'fin80',projId:job.id}];`,2);
+    const automatic=await saved();
+    assert.strictEqual(automatic.projects[0].phaseLeads.finishing.staffId,2);
+    assert.strictEqual(automatic.projects[0].leadMult,1.25);
+    assert.strictEqual(automatic.staff[0].leadRun.count,4);
+    console.log('PASS E2E 39: automatic assignment weighs personal streak and energy');
+
     assert.strictEqual(errors.length, 0, `JS errors detected: ${JSON.stringify(errors)}`);
     console.log('ALL E2E TESTS PASSED (0 JS errors)');
   } finally {

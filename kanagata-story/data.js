@@ -271,24 +271,24 @@
   ];
 
   const HIRE_POOL = [
-    { name: '吉田 花子', job: 'polish', trait: 'eco_worker', des: 14, mac: 14, fin: 23, adj: 18, sal: 18, hireCost: 110, color: '#259e5a', hat: '#e0f2fe', glass: '#1e293b', bio: '細かいバリ取りが得意な若手' },
+    { name: '吉田 花子', leadStyle: 'curious', job: 'polish', trait: 'eco_worker', des: 14, mac: 14, fin: 23, adj: 18, sal: 18, hireCost: 110, color: '#259e5a', hat: '#e0f2fe', glass: '#1e293b', bio: '細かいバリ取りが得意な若手' },
     { name: '佐藤 健太', job: 'cad', trait: 'setup_pro', des: 24, mac: 14, fin: 12, adj: 16, sal: 22, hireCost: 140, color: '#2f74d0', hat: '#f8fafc', glass: '#2563eb', bio: '真面目なCADモデラー' },
-    { name: '藤田 リキ', job: 'mc', trait: 'firefighter', des: 12, mac: 25, fin: 16, adj: 14, sal: 22, hireCost: 150, color: '#ea580c', hat: '#1e293b', glass: '#facc15', bio: '元バイク屋で手先が器用' },
+    { name: '藤田 リキ', leadStyle: 'restless', job: 'mc', trait: 'firefighter', des: 12, mac: 25, fin: 16, adj: 14, sal: 22, hireCost: 150, color: '#ea580c', hat: '#1e293b', glass: '#facc15', bio: '元バイク屋で手先が器用' },
     { name: '鈴木 美咲', job: 'mc', trait: 'heavy_cut', des: 15, mac: 26, fin: 15, adj: 12, sal: 24, hireCost: 160, color: '#d94c8a', hat: '#fde047', glass: '#1e293b', bio: '工具選定にセンスあり' },
-    { name: '森下 あかり', job: 'cad', trait: 'cad_ace', des: 27, mac: 15, fin: 14, adj: 18, sal: 25, hireCost: 175, color: '#0ea5e9', hat: '#ffffff', glass: '#1e3a8a', bio: '3D設計が爆速の新鋭' },
-    { name: '高橋 鉄男', job: 'polish', trait: 'mirror', des: 12, mac: 18, fin: 28, adj: 16, sal: 26, hireCost: 180, color: '#e68a19', hat: '#ffffff', glass: '#1e293b', bio: '砥石にこだわる職人肌' },
+    { name: '森下 あかり', leadStyle: 'curious', job: 'cad', trait: 'cad_ace', des: 27, mac: 15, fin: 14, adj: 18, sal: 25, hireCost: 175, color: '#0ea5e9', hat: '#ffffff', glass: '#1e3a8a', bio: '3D設計が爆速の新鋭' },
+    { name: '高橋 鉄男', leadStyle: 'steady', job: 'polish', trait: 'mirror', des: 12, mac: 18, fin: 28, adj: 16, sal: 26, hireCost: 180, color: '#e68a19', hat: '#ffffff', glass: '#1e293b', bio: '砥石にこだわる職人肌' },
     { name: '渡辺 匠', job: 'tryout', trait: 'stethoscope', des: 18, mac: 16, fin: 18, adj: 28, sal: 28, hireCost: 220, color: '#259e5a', hat: '#e0f2fe', glass: '#334155', bio: '音を聞いて当たりを読む' },
-    { name: '木村 翔太', job: 'cad', trait: 'cad_ace', des: 32, mac: 20, fin: 14, adj: 26, sal: 34, hireCost: 340, color: '#4f46e5', hat: '#cbd5e1', glass: '#38bdf8', bio: '高専出身のCAEオタク' },
+    { name: '木村 翔太', leadStyle: 'specialist', job: 'cad', trait: 'cad_ace', des: 32, mac: 20, fin: 14, adj: 26, sal: 34, hireCost: 340, color: '#4f46e5', hat: '#cbd5e1', glass: '#38bdf8', bio: '高専出身のCAEオタク' },
     { name: '松本 さくら', job: 'polish', trait: 'mirror', des: 18, mac: 22, fin: 36, adj: 24, sal: 38, hireCost: 420, color: '#ec4899', hat: '#fef08a', glass: '#831843', bio: '鏡面磨きの達人' },
     { name: '伊藤 剛史', job: 'mc', trait: 'heavy_cut', des: 22, mac: 38, fin: 24, adj: 20, sal: 42, hireCost: 480, color: '#7c52d9', hat: '#ffffff', glass: '#0f172a', bio: '重切削を恐れない男' },
-    { name: '黒田 権蔵', job: 'tryout', trait: 'firefighter', des: 22, mac: 26, fin: 30, adj: 38, sal: 45, hireCost: 540, color: '#475569', hat: '#fde047', glass: '#0f172a', bio: '叩き上げのベテラン親方' },
-    { name: '山本 凛', job: 'cad', trait: 'setup_pro', des: 42, mac: 22, fin: 20, adj: 30, sal: 48, hireCost: 620, color: '#149bb5', hat: '#fef08a', glass: '#1e3a8a', bio: '誤差0.01mmを許さない女史' },
+    { name: '黒田 権蔵', leadStyle: 'steady', job: 'tryout', trait: 'firefighter', des: 22, mac: 26, fin: 30, adj: 38, sal: 45, hireCost: 540, color: '#475569', hat: '#fde047', glass: '#0f172a', bio: '叩き上げのベテラン親方' },
+    { name: '山本 凛', leadStyle: 'steady', job: 'cad', trait: 'setup_pro', des: 42, mac: 22, fin: 20, adj: 30, sal: 48, hireCost: 620, color: '#149bb5', hat: '#fef08a', glass: '#1e3a8a', bio: '誤差0.01mmを許さない女史' },
     { name: '小林 鉄丸', job: 'mc', trait: 'heavy_cut', des: 26, mac: 48, fin: 30, adj: 28, sal: 56, hireCost: 780, color: '#1d4ed8', hat: '#93c5fd', glass: '#0f172a', bio: '同時5軸の鬼オペレーター' },
-    { name: '中村 源蔵', job: 'polish', trait: 'mirror', des: 25, mac: 34, fin: 48, adj: 36, sal: 62, hireCost: 950, color: '#d63b3b', hat: '#d6d3d1', glass: '#111827', bio: '昭和の伝説的仕上げ職人' },
+    { name: '中村 源蔵', leadStyle: 'specialist', job: 'polish', trait: 'mirror', des: 25, mac: 34, fin: 48, adj: 36, sal: 62, hireCost: 950, color: '#d63b3b', hat: '#d6d3d1', glass: '#111827', bio: '昭和の伝説的仕上げ職人' },
     { name: '井上 誠一', job: 'tryout', trait: 'stethoscope', des: 36, mac: 34, fin: 36, adj: 50, sal: 68, hireCost: 1200, color: '#0f766e', hat: '#f8fafc', glass: '#115e59', bio: '元大手OEM工場長' },
-    { name: 'ハンス・マイヤー', job: 'mc', trait: 'setup_pro', des: 48, mac: 62, fin: 48, adj: 52, sal: 80, hireCost: 2200, color: '#334155', hat: '#eab308', glass: '#38bdf8', bio: 'ドイツ招聘の金型マイスター', secretLv: 2 },
-    { name: '鋼鉄チンパンジー', job: 'polish', trait: 'eco_worker', des: 52, mac: 55, fin: 68, adj: 58, sal: 40, hireCost: 2800, color: '#78350f', hat: '#facc15', glass: '#ef4444', bio: 'なぜか図面が読める名物枠', secret: true },
-    { name: 'カイロ鉄工ロボ', job: 'tryout', trait: 'firefighter', des: 68, mac: 72, fin: 65, adj: 75, sal: 95, hireCost: 3500, color: '#e6b800', hat: '#ffd43b', glass: '#ef4444', bio: '究極の自律試打ちロボット', secret: true }
+    { name: 'ハンス・マイヤー', leadStyle: 'curious', job: 'mc', trait: 'setup_pro', des: 48, mac: 62, fin: 48, adj: 52, sal: 80, hireCost: 2200, color: '#334155', hat: '#eab308', glass: '#38bdf8', bio: 'ドイツ招聘の金型マイスター', secretLv: 2 },
+    { name: '鋼鉄チンパンジー', leadStyle: 'restless', job: 'polish', trait: 'eco_worker', des: 52, mac: 55, fin: 68, adj: 58, sal: 40, hireCost: 2800, color: '#78350f', hat: '#facc15', glass: '#ef4444', bio: 'なぜか図面が読める名物枠', secret: true },
+    { name: 'カイロ鉄工ロボ', leadStyle: 'specialist', job: 'tryout', trait: 'firefighter', des: 68, mac: 72, fin: 65, adj: 75, sal: 95, hireCost: 3500, color: '#e6b800', hat: '#ffd43b', glass: '#ef4444', bio: '究極の自律試打ちロボット', secret: true }
   ];
 
   const SPOT_JOBS = [
